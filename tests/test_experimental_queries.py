@@ -657,7 +657,7 @@ def test_header_and_session_configuration_matches_common_ctrip_mechanism():
         assert ctrip[key] == ca[key]
     assert ca["extra_headers"] == {"Accept-Language": "zh-CN,zh;q=0.9"}
     assert ctrip["storage_state_file"] != ca["storage_state_file"]
-    assert not ca["enabled"]
+    assert ca["enabled"] is True
 
 
 def test_api_and_web_entry_with_no_real_browser(tmp_path, monkeypatch):

@@ -138,7 +138,7 @@ class DashboardBuilderTests(unittest.TestCase):
             origin="PEK",
             destination="SHA",
             departure_date="2026-05-01",
-            providers=["ctrip", "airchina"],
+            providers=["ctrip", "custom_generic"],
         )
         provider = ProviderConfig(
             name="ctrip",
@@ -158,12 +158,12 @@ class DashboardBuilderTests(unittest.TestCase):
             routes=[route],
             providers={
                 "ctrip": provider,
-                "airchina": ProviderConfig(
-                    name="airchina",
+                "custom_generic": ProviderConfig(
+                    name="custom_generic",
                     enabled=True,
                     login_url="https://example.test/login",
                     search_url_template="https://example.test/search",
-                    storage_state_file=Path("airchina.json"),
+                    storage_state_file=Path("generic.json"),
                     selectors={},
                     timeout_ms=1000,
                     extra_headers={},

@@ -65,6 +65,10 @@ document.getElementById("returnDateInput").addEventListener("input", () => {
 document.getElementById("passengersInput").addEventListener("input", syncProviderCapabilities);
 document.getElementById("transferPolicySelect").addEventListener("change", syncProviderCapabilities);
 document.getElementById("airlinesInput").addEventListener("input", syncProviderCapabilities);
+document.getElementById("originInput").addEventListener("input", syncProviderCapabilities);
+document.getElementById("originInput").addEventListener("change", syncProviderCapabilities);
+document.getElementById("destinationInput").addEventListener("input", syncProviderCapabilities);
+document.getElementById("destinationInput").addEventListener("change", syncProviderCapabilities);
 document.getElementById("addSegmentBtn").addEventListener("click", () => addSegmentRow({}));
 document.getElementById("routeGroupEnabled").addEventListener("change", () => {
   syncRouteFormVisibility();
@@ -73,8 +77,14 @@ document.getElementById("routeGroupEnabled").addEventListener("change", () => {
   renderRouteExpansionPreview();
 });
 document.getElementById("routeGroupLabelInput").addEventListener("input", renderRouteExpansionPreview);
-document.getElementById("originOptionsInput").addEventListener("input", renderRouteExpansionPreview);
-document.getElementById("destinationOptionsInput").addEventListener("input", renderRouteExpansionPreview);
+document.getElementById("originOptionsInput").addEventListener("input", () => {
+  renderRouteExpansionPreview();
+  syncProviderCapabilities();
+});
+document.getElementById("destinationOptionsInput").addEventListener("input", () => {
+  renderRouteExpansionPreview();
+  syncProviderCapabilities();
+});
 document.getElementById("expansionModeSelect").addEventListener("change", renderRouteExpansionPreview);
 document.getElementById("segmentRows").addEventListener("click", (event) => {
   const button = event.target.closest(".segment-remove");
@@ -87,10 +97,46 @@ document.getElementById("segmentRows").addEventListener("input", renderRouteExpa
 document.getElementById("providerFilter").addEventListener("change", () => renderTasks(dashboardState.data.tasks || []));
 document.getElementById("cabinFilter").addEventListener("change", () => renderTasks(dashboardState.data.tasks || []));
 document.getElementById("routeSearchInput").addEventListener("input", () => renderTasks(dashboardState.data.tasks || []));
+document.getElementById("airchinaGateBanner")?.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-airchina-banner-action]");
+  if (!button) return;
+  const action = button.dataset.airchinaBannerAction;
+  if (action === "open-workspace") {
+    setWorkspaceTab("experiments");
+    return;
+  }
+  if (action === "resume-policy") {
+    const ok = await confirmAction(
+      "确认已人工检查国航访问状态？解除本地暂停不会自动提交查询。",
+      { title: "解除国航查询暂停", confirmText: "确认解除" },
+    );
+    if (!ok) return;
+    button.disabled = true;
+    try {
+      const response = await fetchApi("/api/experiments/airchina/policy/resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmed: true }),
+      });
+      if (!response.ok) {
+        throw new Error(await responseErrorMessage(response, "解除国航暂停失败"));
+      }
+      await fetchDashboard();
+      notifyComplete("已解除国航查询暂停");
+    } catch (error) {
+      handleUiError(error, "解除国航暂停失败");
+      button.disabled = false;
+    }
+  }
+});
 document.getElementById("taskTableBody").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-task-action]");
   if (!button) return;
   const action = button.dataset.taskAction;
+  if (action === "open-airchina-tools") {
+    setWorkspaceTab("experiments");
+    return;
+  }
   if (action === "show-detail") {
     showTaskDetail(button.dataset.key, button.dataset.provider);
     return;

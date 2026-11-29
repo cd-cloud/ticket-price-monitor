@@ -2469,3 +2469,48 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
   font-size: 12px;
   line-height: 1.5;
 }
+
+.price-change-pill.tax-excluded {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.tax-scope-banner {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.airchina-gate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  color: #9a3412;
+  font-size: 13px;
+}
+
+.airchina-gate-banner strong {
+  margin-right: 8px;
+}
+
+.link-btn {
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}

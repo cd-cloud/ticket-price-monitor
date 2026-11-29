@@ -383,7 +383,25 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
   assert.ok(row.innerHTML.includes('上次：CNY 880'));
   assert.ok(row.innerHTML.includes('query timed out'));
   assert.ok(!row.innerHTML.includes('<script>x</script>'));
+
+  const acRow = vm.runInContext(`renderTaskRow(${JSON.stringify({
+    status: 'ok',
+    provider: 'airchina',
+    route_key: 'PEK|SHA|2099-06-01||economy|any|1',
+    route_type: 'one_way',
+    origin: 'PEK',
+    destination: 'SHA',
+    departure_date: '2099-06-01',
+    cabin: 'economy',
+    transfer_policy: 'any',
+    preferred_airlines: [],
+    latest_price: 720,
+    currency: 'CNY',
+    quote_terms: {price_basis: 'per_person', tax_included: false, priced_passengers: 1},
+  })})`, ctx);
+  assert.ok(acRow.innerHTML.includes('不含税起价'));
 });
+
 
 
 

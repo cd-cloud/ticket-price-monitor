@@ -436,3 +436,127 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 cancel = client.post("/api/run-once/cancel")
                 self.assertEqual(200, cancel.status_code)
                 self.assertEqual({"cancelling": False}, cancel.json())
+
+    def test_airchina_formal_query_route_validation_snapshot_and_tax_excluded_terms(self) -> None:
+        import asyncio
+        import threading
+        from unittest.mock import AsyncMock
+
+        from core.config_manager import ConfigManager
+        from services.query_service import QueryService
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            _write_config(config_path)
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            raw["providers"]["airchina"] = {
+                "enabled": True,
+                "login_url": "https://www.airchina.com.cn/zh-CN",
+                "search_url_template": "https://www.airchina.com.cn/flight/oneway/{origin}-{destination}/{departure_date}",
+                "storage_state_file": "./runtime/airchina_state.json",
+                "timeout_ms": 10000,
+                "min_delay_seconds": 0,
+                "max_delay_seconds": 0,
+            }
+            config_path.write_text(json.dumps(raw), encoding="utf-8")
+
+            with TestClient(create_app(str(config_path))) as client:
+                # Rejects city-only aggregate code BJS for airchina.
+                bad_city = client.post(
+                    "/api/routes",
+                    json={
+                        "origin": "BJS",
+                        "destination": "SHA",
+                        "departure_date": "2099-07-01",
+                        "providers": ["airchina"],
+                    },
+                )
+                self.assertEqual(400, bad_city.status_code)
+                self.assertIn("explicit airport", bad_city.json()["detail"])
+
+                # Rejects transfer_only for airchina.
+                bad_transfer = client.post(
+                    "/api/routes",
+                    json={
+                        "origin": "PEK",
+                        "destination": "SHA",
+                        "departure_date": "2099-07-01",
+                        "transfer_policy": "transfer_only",
+                        "providers": ["airchina"],
+                    },
+                )
+                self.assertEqual(400, bad_transfer.status_code)
+
+                # Accepts explicit one-way single-passenger route.
+                ok = client.post(
+                    "/api/routes",
+                    json={
+                        "origin": "PEK",
+                        "destination": "SHA",
+                        "departure_date": "2099-07-01",
+                        "cabin": "economy",
+                        "passengers": 1,
+                        "providers": ["airchina"],
+                    },
+                )
+                self.assertEqual(200, ok.status_code)
+                route_key = ok.json()["route"]["route_key"]
+
+            # Run formal QueryService through the dedicated Air China channel with a mocked validated report.
+            manager = ConfigManager(config_path=config_path)
+            cfg = manager.load()
+            repo = PriceRepository(cfg.database_path)
+            repo.initialize()
+            qs = QueryService(
+                config_manager=manager,
+                repository=repo,
+                run_lock=threading.Lock(),
+                get_config=lambda: cfg,
+                refresh_config=lambda: None,
+            )
+            fake_report = {
+                "state": "reference_fares_observed",
+                "message": "ok",
+                "reference_preview": {
+                    "offers": [
+                        {
+                            "flight_no": "CA1501",
+                            "marketing_airline": "CA",
+                            "departure_date": "2099-07-01",
+                            "departure_time": "08:30",
+                            "arrival_time": "10:45",
+                            "departure_airport_text": "PEK T3",
+                            "arrival_airport_text": "SHA T2",
+                            "cabin": "economy",
+                            "reference_fare": 720.0,
+                        }
+                    ]
+                },
+                "query_policy": {"source": "live"},
+            }
+            with patch.object(qs, "inspect_airchina_experiment", new=AsyncMock(return_value=fake_report)) as mock_inspect:
+                summary = asyncio.run(qs.run_once(provider_filter="airchina"))
+            self.assertEqual(1, summary["saved"])
+            self.assertEqual([], summary["errors"])
+            mock_inspect.assert_awaited_once()
+            self.assertEqual("form", mock_inspect.await_args.kwargs["entry_mode"])
+            self.assertIsNone(mock_inspect.await_args.kwargs["manual_handler"])
+
+            snaps = repo.fetch_snapshots(provider="airchina", route_key=route_key)
+            self.assertEqual(1, len(snaps))
+            self.assertEqual(720.0, snaps[0]["price"])
+            raw_payload = json.loads(snaps[0]["raw_payload"])
+            self.assertEqual("per_person", raw_payload["quote_terms"]["price_basis"])
+            self.assertIs(False, raw_payload["quote_terms"]["tax_included"])
+            self.assertEqual(1, raw_payload["quote_terms"]["priced_passengers"])
+
+            # Paused/blocked report surfaces clean error without saving a snapshot.
+            paused_report = {
+                "state": "provider_paused",
+                "message": "国航自动查询已暂停；请人工检查后明确恢复。",
+            }
+            with patch.object(qs, "inspect_airchina_experiment", new=AsyncMock(return_value=paused_report)):
+                paused_summary = asyncio.run(qs.run_once(provider_filter="airchina"))
+            self.assertEqual(0, paused_summary["saved"])
+            self.assertEqual(1, len(paused_summary["errors"]))
+            self.assertIn("国航自动查询已暂停", paused_summary["errors"][0])

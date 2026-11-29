@@ -14,11 +14,100 @@ from providers.airchina_result_wait import wait_for_results
 from providers.airchina_notices import NoticeHandler
 from providers.airchina_form import FormEntry, validate_entry
 from providers.airchina_requery import ResultsRequery
+from providers.base import ParsedProviderResult, ProviderQueryOutcome
+from tail.tail_quotes import quote_terms
 
 
 name = "airchina"
 supports_multi_city = False
 supports_tail_discovery = False
+
+
+def outcome_from_inspection_report(route, report: dict) -> ProviderQueryOutcome:
+    """Convert a validated Air China inspection report into a formal snapshot outcome.
+
+    Never accepts unverified/paused/blocked pages; marks price explicitly as
+    per-adult tax-excluded starting fare so cross-provider comparison stays safe.
+    """
+    state = str((report or {}).get("state") or "")
+    message = str((report or {}).get("message") or "").strip()
+    if state not in {"reference_fares_observed", "fare_products_observed"}:
+        raise RuntimeError(message or f"国航查询未获得有效报价（状态：{state or 'unknown'}）。")
+
+    preview = (report or {}).get("reference_preview") or {}
+    offers = preview.get("offers") or []
+    if not offers:
+        raise RuntimeError(message or "国航未返回符合当前舱位与航司条件的直飞报价。")
+
+    best = min(
+        offers,
+        key=lambda item: (
+            float(item["reference_fare"]),
+            str(item.get("departure_time") or ""),
+            str(item.get("flight_no") or ""),
+        ),
+    )
+    price = float(best["reference_fare"])
+    flight_no = best.get("flight_no")
+    dep_time = best.get("departure_time")
+    arr_time = best.get("arrival_time")
+    dep_airport = best.get("departure_airport_text") or route.origin
+    arr_airport = best.get("arrival_airport_text") or route.destination
+    airline = best.get("marketing_airline") or (flight_no[:2] if isinstance(flight_no, str) and len(flight_no) >= 2 else "CA")
+    row_text = (
+        f"Air China | {flight_no or '-'} | {dep_time or '-'} | {dep_airport} | "
+        f"{arr_time or '-'} | {arr_airport} | ¥{price:g} 起(不含税)"
+    )
+    flight_details = [
+        {
+            "segment_index": 1,
+            "origin": route.origin,
+            "destination": route.destination,
+            "departure_date": best.get("departure_date") or route.departure_date,
+            "airline": airline,
+            "flight_no": flight_no,
+            "cabin": best.get("cabin") or route.cabin,
+            "seat_class": None,
+            "departure_time": dep_time,
+            "departure_airport": dep_airport,
+            "arrival_time": arr_time,
+            "arrival_airport": arr_airport,
+            "aircraft": None,
+        }
+    ]
+    final_url = build_search_url(route)
+    return ParsedProviderResult(
+        provider="airchina",
+        price=price,
+        final_url=final_url,
+        title=f"国航 {route.origin}->{route.destination} {route.departure_date}",
+        departure_time=dep_time,
+        row_text=row_text,
+        flight_details=flight_details,
+        parser="airchina_visible_oneway",
+        confidence="medium",
+        extra_payload={
+            "detail_quality": "complete",
+            "detail_source": "airchina_official_dom",
+            "price_kind": "starting_fare",
+            "alternatives_count": len(offers),
+            "query_policy": (report or {}).get("query_policy"),
+            "quote_terms": quote_terms(
+                "airchina",
+                route.passengers,
+                "CNY",
+                price_basis="per_person",
+                tax_included=False,
+                priced_passengers=1,
+                source_price_field="visible_starting_fare",
+            ),
+            "validation": {
+                "status": "valid",
+                "scope": "direct_oneway_starting_fare_excl_tax",
+                "version": 1,
+            },
+        },
+    ).to_outcome()
 
 
 def validate_inspection(route, *, flight_no=None, manual_wait_seconds=0):

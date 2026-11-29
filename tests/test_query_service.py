@@ -263,7 +263,7 @@ class QueryServiceTests(unittest.TestCase):
             write_config(config_path)
             service, repository, _summaries = self.make_service(config_path)
 
-            result = asyncio.run(service.run_once(provider_filter="airchina"))
+            result = asyncio.run(service.run_once(provider_filter="unknown_provider"))
 
             self.assertEqual(result["saved"], 0)
             self.assertIn("Unknown provider", result["errors"][0])

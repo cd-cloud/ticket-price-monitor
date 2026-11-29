@@ -53,7 +53,7 @@ def test_defaults_are_fresh_and_example_enables_same_values():
     example = json.loads((Path(__file__).resolve().parents[1] / "config.example.json").read_text())
     provider = example["providers"]["airchina"]
     assert provider["browser_environment"]["fingerprint"] == default_fingerprint()
-    assert provider["enabled"] is False  # Does not enable production flight queries.
+    assert provider["enabled"] is True
 
 
 @pytest.mark.parametrize("raw", [

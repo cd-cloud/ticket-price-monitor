@@ -29,6 +29,7 @@ def build_dashboard_payload(
     auto_query_interval_hours: int,
     auto_query_min_gap_minutes: int,
     session_hints: list[dict[str, Any]] | None = None,
+    airchina_query_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     latest_by_pair, previous_by_pair = build_snapshot_history_maps(snapshots)
 
@@ -154,6 +155,7 @@ def build_dashboard_payload(
             "min_gap_minutes": auto_query_min_gap_minutes,
         },
         "session_hints": session_hints or [],
+        "airchina_query_policy": airchina_query_policy,
     }
     return sanitize_payload_urls(payload)
 

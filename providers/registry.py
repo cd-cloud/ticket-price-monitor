@@ -19,8 +19,11 @@ class ProviderDefinition:
     supports_multi_city: bool = False
     max_passengers: int = 1
     supports_transfer_filter: bool = False
+    supports_transfer_only: bool = False
     supports_airline_filter: bool = False
     requires_credentials: bool = False
+    requires_explicit_airport: bool = False
+    tax_included_by_default: bool | None = None
 
 
 PROVIDERS: dict[str, ProviderDefinition] = {
@@ -35,7 +38,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         supports_multi_city=True,
         max_passengers=9,
         supports_transfer_filter=True,
+        supports_transfer_only=True,
         supports_airline_filter=True,
+        tax_included_by_default=True,
     ),
     "priceline": ProviderDefinition(
         name="priceline",
@@ -53,15 +58,24 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         supports_credentials=False,
         supports_saved_session=False,
         supports_transfer_filter=True,
+        supports_transfer_only=True,
         supports_airline_filter=True,
     ),
     "airchina": ProviderDefinition(
         name="airchina",
         display_name="Air China",
-        status="generic",
-        has_handler=False,
+        status="experimental",
+        has_handler=True,
         supports_credentials=True,
         supports_saved_session=True,
+        supports_round_trip=False,
+        supports_multi_city=False,
+        max_passengers=1,
+        supports_transfer_filter=True,
+        supports_transfer_only=False,
+        supports_airline_filter=True,
+        requires_explicit_airport=True,
+        tax_included_by_default=False,
     ),
 }
 
@@ -86,8 +100,11 @@ def provider_registry_payload() -> list[dict[str, object]]:
             "supports_multi_city": item.supports_multi_city,
             "max_passengers": item.max_passengers,
             "supports_transfer_filter": item.supports_transfer_filter,
+            "supports_transfer_only": item.supports_transfer_only,
             "supports_airline_filter": item.supports_airline_filter,
             "requires_credentials": item.requires_credentials,
+            "requires_explicit_airport": item.requires_explicit_airport,
+            "tax_included_by_default": item.tax_included_by_default,
         }
         for item in PROVIDERS.values()
     ]

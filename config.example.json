@@ -133,7 +133,7 @@
       }
     },
     "airchina": {
-      "enabled": false,
+      "enabled": true,
       "browser_environment": {
         "fingerprint": {
           "mode": "fixed-v1",

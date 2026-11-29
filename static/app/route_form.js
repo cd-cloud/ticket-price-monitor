@@ -193,6 +193,33 @@ function providerDefinitionMap() {
   return map;
 }
 
+const EXPLICIT_AIRPORT_DISALLOWED_CITY_CODES = new Set([
+  "BJS", "TYO", "OSA", "SEL", "LON", "PAR", "NYC", "CHI",
+  "WAS", "YTO", "YMQ", "ROM", "MIL", "MOW", "SPK", "JKT",
+]);
+
+function selectedRouteAirportCodes() {
+  const isMultiCity = document.getElementById("routeTypeSelect")?.value === "multi_city";
+  if (isMultiCity) {
+    return collectSegmentRows().flatMap((seg) => [
+      ...(seg.origin_options || []),
+      ...(seg.destination_options || []),
+      seg.origin,
+      seg.destination,
+    ]).filter(Boolean);
+  }
+  if (isRouteGroupEnabled()) {
+    return [
+      ...parseCityList(document.getElementById("originOptionsInput")?.value || ""),
+      ...parseCityList(document.getElementById("destinationOptionsInput")?.value || ""),
+    ];
+  }
+  return [
+    normalizeCode(document.getElementById("originInput")?.value || ""),
+    normalizeCode(document.getElementById("destinationInput")?.value || ""),
+  ].filter(Boolean);
+}
+
 function providerIncompatibilityReason(providerName) {
   const def = providerDefinitionMap().get(String(providerName || "").toLowerCase());
   if (!def) return "";
@@ -207,7 +234,14 @@ function providerIncompatibilityReason(providerName) {
   if (hasReturn && !def.supports_round_trip) return "仅支持单程";
   if (passengers > Number(def.max_passengers || 1)) return `最多 ${def.max_passengers || 1} 人`;
   if (transferPolicy !== "any" && !def.supports_transfer_filter) return "不支持中转筛选";
+  if (transferPolicy === "transfer_only" && def.supports_transfer_only === false) return "仅支持直飞";
   if (airlines.length > 0 && !def.supports_airline_filter) return "不支持航司筛选";
+  if (def.requires_explicit_airport) {
+    const cityCodes = selectedRouteAirportCodes().filter((code) => EXPLICIT_AIRPORT_DISALLOWED_CITY_CODES.has(String(code).toUpperCase()));
+    if (cityCodes.length) {
+      return `需明确机场码（如 PEK/PKX，不支持 ${cityCodes[0]}）`;
+    }
+  }
   return "";
 }
 

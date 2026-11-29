@@ -439,6 +439,12 @@ class FlightPriceApplication:
     def dashboard_payload(self) -> dict[str, Any]:
         snapshots = self.repository.fetch_recent_snapshots_per_route(per_pair_limit=4)
         report_paths = self.report_service.artifact_paths()
+        airchina_policy = None
+        if "airchina" in self.config.providers:
+            try:
+                airchina_policy = self.query_service.airchina_query_gate().status()
+            except Exception:
+                airchina_policy = None
         return build_dashboard_payload(
             config=self.config,
             routes=self.list_routes(),
@@ -448,6 +454,7 @@ class FlightPriceApplication:
             auto_query_interval_hours=self.AUTO_QUERY_INTERVAL_HOURS,
             auto_query_min_gap_minutes=self.AUTO_QUERY_MIN_GAP_MINUTES,
             session_hints=self.browser_profile_service.browser_session_hints(),
+            airchina_query_policy=airchina_policy,
         )
 
     def browser_session_hints(self) -> list[dict[str, Any]]:

@@ -188,11 +188,11 @@ class RouteServiceTests(unittest.TestCase):
             config_path = Path(tmp_dir) / "config.json"
             write_config(config_path)
             payload = json.loads(config_path.read_text(encoding="utf-8"))
-            payload["providers"]["airchina"] = {
+            payload["providers"]["custom_generic"] = {
                 "enabled": True,
                 "login_url": "https://example.test/login",
                 "search_url_template": "https://example.test/search",
-                "storage_state_file": "./runtime/airchina_state.json",
+                "storage_state_file": "./runtime/generic_state.json",
             }
             config_path.write_text(json.dumps(payload), encoding="utf-8")
             service, _rebalanced = self.make_service(config_path)
@@ -203,7 +203,7 @@ class RouteServiceTests(unittest.TestCase):
                         "origin": "SHA",
                         "destination": "PEK",
                         "departure_date": FUTURE_DATE,
-                        "providers": ["airchina"],
+                        "providers": ["custom_generic"],
                     }
                 )
 

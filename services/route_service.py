@@ -24,6 +24,7 @@ from services.route_expander import (
     expand_route_payload,
     payload_has_city_groups,
 )
+from providers.airchina_page import CITY_ONLY_CODES as AIRCHINA_CITY_ONLY_CODES
 from providers.registry import provider_definition
 
 
@@ -415,8 +416,17 @@ class RouteService:
                 )
             if route.transfer_policy != "any" and not definition.supports_transfer_filter:
                 raise ValueError(f"Provider does not support verified transfer filters: {provider}.")
+            if route.transfer_policy == "transfer_only" and not definition.supports_transfer_only:
+                raise ValueError(f"Provider supports direct flights only (transfer_only is unsupported): {provider}.")
             if route.preferred_airlines and not definition.supports_airline_filter:
                 raise ValueError(f"Provider does not support verified airline filters: {provider}.")
+            if definition.requires_explicit_airport and (
+                route.origin.upper() in AIRCHINA_CITY_ONLY_CODES
+                or route.destination.upper() in AIRCHINA_CITY_ONLY_CODES
+            ):
+                raise ValueError(
+                    f"Provider {provider} requires explicit airport codes (e.g. PEK/PKX instead of BJS)."
+                )
 
         for code in route.preferred_airlines or []:
             if not AIRLINE_CODE_PATTERN.fullmatch(code):

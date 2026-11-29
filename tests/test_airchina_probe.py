@@ -176,7 +176,9 @@ def test_no_generic_fare_fallback_even_if_invoked_directly():
     ]:
         with pytest.raises(RuntimeError, match="尚未完成"):
             asyncio.run(coroutine)
-    assert not PROVIDERS["airchina"].has_handler
+    assert PROVIDERS["airchina"].has_handler
+    assert PROVIDERS["airchina"].requires_explicit_airport
+    assert PROVIDERS["airchina"].tax_included_by_default is False
     assert not supports_tail_discovery("airchina")
 
 

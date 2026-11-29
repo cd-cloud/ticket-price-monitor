@@ -303,12 +303,18 @@ function showTaskDetail(routeKey, provider) {
   if (!drawer || !task) return;
 
   const title = taskRouteDisplay(task);
-  const price = task.latest_price ? `${task.currency} ${task.latest_price}` : "暂无价格";
+  const isTaxExcluded = task.quote_terms?.tax_included === false || task.provider === "airchina";
+  const price = task.latest_price
+    ? `${task.currency} ${task.latest_price}${isTaxExcluded ? "（不含税起价）" : ""}`
+    : "暂无价格";
   const queryTime = formatQueryTime(task.last_query_time);
   const transferPolicy = transferPolicyLabel(task.transfer_policy || "any");
   const airlines = task.preferred_airlines?.length ? task.preferred_airlines.join(", ") : "不限";
   const targetMeta = task.target_price != null
     ? ` · 目标价 ≤ ${task.currency} ${task.target_price}${task.target_price_hit ? "（已达标）" : ""}`
+    : "";
+  const taxScopeNotice = isTaxExcluded
+    ? '<p class="tax-scope-banner">口径说明：该报价为每成人不含税直飞起价，实际出票需另加机建燃油费，且不与含税平台自动混排。</p>'
     : "";
   const errorNotice = task.last_error
     ? `<p class="task-error-banner" role="alert">最近查询失败：${escapeHtml(task.last_error)}</p>`
@@ -319,6 +325,7 @@ function showTaskDetail(routeKey, provider) {
   document.getElementById("drawerTitle").textContent = cleanDisplayText(title);
   document.getElementById("drawerBody").innerHTML = `
     ${errorNotice}
+    ${taxScopeNotice}
     <div class="detail-kpis">
       <div><span>最新价格</span><strong>${escapeHtml(price)}</strong></div>
       <div><span>最近查询</span><strong>${escapeHtml(queryTime)}</strong></div>
@@ -390,17 +397,18 @@ function renderProviderOptions(providers) {
 
   for (const provider of providers) {
     const isChecked = !hadExisting || previouslyChecked.has(provider);
+    const labelText = provider === "airchina" ? `${providerLabel(provider)}（不含税起价）` : providerLabel(provider);
     const wrapper = document.createElement("label");
     wrapper.className = "provider-pill";
     wrapper.innerHTML = `
       <input type="checkbox" name="providers" value="${escapeHtml(provider)}"${isChecked ? " checked" : ""} />
-      <span>${escapeHtml(provider)}</span>
+      <span>${escapeHtml(labelText)}</span>
     `;
     container.appendChild(wrapper);
 
     const option = document.createElement("option");
     option.value = provider;
-    option.textContent = provider;
+    option.textContent = providerLabel(provider);
     filter.appendChild(option);
   }
   filter.value = selectedFilter;
@@ -748,6 +756,43 @@ function groupStatusBadge(summary) {
   return statusBadge("idle");
 }
 
+function renderTaxScopePill(task) {
+  if (!task) return "";
+  if (task.quote_terms?.tax_included === false || (task.provider === "airchina" && task.latest_price)) {
+    return '<span class="price-change-pill tax-excluded">不含税起价</span>';
+  }
+  return "";
+}
+
+function renderAirChinaGateBanner(policy) {
+  const banner = document.getElementById("airchinaGateBanner");
+  if (!banner) return;
+  if (!policy || !policy.paused) {
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+  const reasons = {
+    needs_verification: "触发人工验证",
+    blocked: "访问受限 / 432",
+    rate_limited: "服务端限流",
+    interrupted: "上次查询异常中断",
+  };
+  const reasonLabel = reasons[policy.pause_reason] || "需人工检查";
+  const waitText = policy.retry_after_seconds ? `（冷却剩余 ${policy.retry_after_seconds} 秒）` : "";
+  banner.hidden = false;
+  banner.innerHTML = `
+    <div>
+      <strong>国航查询保护已暂停</strong>
+      <span>原因：${escapeHtml(reasonLabel)}${escapeHtml(waitText)}。携程与飞猪不受影响。</span>
+    </div>
+    <div class="actions">
+      <button type="button" class="ghost compact" data-airchina-banner-action="open-workspace">前往国航工具</button>
+      <button type="button" class="secondary compact" data-airchina-banner-action="resume-policy" ${policy.active || policy.retry_after_seconds ? "disabled" : ""}>已人工检查，解除暂停</button>
+    </div>
+  `;
+}
+
 function renderTargetPricePill(task) {
   if (task.target_price == null) return "";
   if (task.target_price_hit) {
@@ -783,7 +828,10 @@ function renderTaskErrorSnippet(task) {
   if (!task.last_error) return "";
   const full = String(task.last_error);
   const short = full.length > 72 ? `${full.slice(0, 72)}...` : full;
-  return `<div class="task-error-note" title="${escapeHtml(full)}">${escapeHtml(short)}</div>`;
+  const actionLink = task.provider === "airchina"
+    ? ' <button type="button" class="link-btn" data-task-action="open-airchina-tools">去处理</button>'
+    : "";
+  return `<div class="task-error-note" title="${escapeHtml(full)}">${escapeHtml(short)}${actionLink}</div>`;
 }
 
 function renderTaskRow(task) {
@@ -812,6 +860,7 @@ function renderTaskRow(task) {
     <td>
       <div class="price-cell">
         ${priceContent}
+        ${renderTaxScopePill(task)}
         ${renderPriceChangePill(task)}
         ${renderTargetPricePill(task)}
       </div>
@@ -863,6 +912,7 @@ function renderTaskGroupRow(group) {
     <td>
       <div class="price-cell">
         <strong>${bestLabel}</strong>
+        ${best ? renderTaxScopePill(best) : ""}
         ${hitBadge}
         <span class="muted">${summary.priced.length}/${summary.tasks.length} 已有价格</span>
       </div>
@@ -894,6 +944,7 @@ function renderTaskGroupDetailRow(group) {
       </div>
       <div class="price-cell">
         <strong>${task.latest_price ? `${escapeHtml(task.currency)} ${escapeHtml(task.latest_price)}` : "暂无"}</strong>
+        ${renderTaxScopePill(task)}
         ${renderPriceChangePill(task)}
         ${renderTargetPricePill(task)}
       </div>
@@ -1110,6 +1161,7 @@ function renderDashboard(data) {
     }
   }
   renderTasks(data.tasks || []);
+  renderAirChinaGateBanner(data.airchina_query_policy || null);
   renderRunProgressSummary(data.run_feedback?.progress || {});
   renderGlobalRunStatus(data.run_feedback?.progress || {});
   renderResultChangeSummary(data.run_feedback || {});

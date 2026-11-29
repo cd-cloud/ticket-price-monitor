@@ -404,8 +404,13 @@ class QueryService:
             }
         )
         CLI_PROVIDERS = {"feizhu"}
+        AIRCHINA_PROVIDERS = {"airchina"}
         cli_targets = [target for target in targets if target[1] in CLI_PROVIDERS]
-        browser_targets = [target for target in targets if target[1] not in CLI_PROVIDERS]
+        airchina_targets = [target for target in targets if target[1] in AIRCHINA_PROVIDERS]
+        browser_targets = [
+            target for target in targets
+            if target[1] not in CLI_PROVIDERS and target[1] not in AIRCHINA_PROVIDERS
+        ]
 
         if cli_targets:
             (
@@ -547,6 +552,30 @@ class QueryService:
                 )
                 logging.error(message)
 
+        if airchina_targets and not self._cancel_event.is_set():
+            (
+                ac_saved,
+                ac_completed,
+                ac_pairs,
+                ac_successes,
+                ac_failures,
+            ) = await self._query_airchina_provider_routes(
+                config,
+                airchina_targets,
+                errors,
+                total_targets=total_targets,
+                completed_offset=completed_targets,
+                saved_offset=saved,
+                saved_pairs_seed=saved_pairs,
+                recent_successes_seed=recent_successes,
+                recent_failures_seed=recent_failures,
+            )
+            saved += ac_saved
+            completed_targets += ac_completed
+            saved_pairs.extend(ac_pairs)
+            recent_successes = (recent_successes + ac_successes)[-8:]
+            recent_failures = (recent_failures + ac_failures)[-8:]
+
         if self._cancel_event.is_set():
             cancelled = True
         self._cancel_event.clear()
@@ -566,6 +595,157 @@ class QueryService:
         }
         self._set_summary(summary)
         return summary
+
+    async def _query_airchina_provider_routes(
+        self,
+        config: AppConfig,
+        targets: list[tuple[RouteQuery, str, Any]],
+        errors: list[str],
+        *,
+        total_targets: int,
+        completed_offset: int = 0,
+        saved_offset: int = 0,
+        saved_pairs_seed: list[dict[str, Any]] | None = None,
+        recent_successes_seed: list[dict[str, Any]] | None = None,
+        recent_failures_seed: list[dict[str, Any]] | None = None,
+    ) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        from providers import airchina
+
+        saved = 0
+        completed_targets = 0
+        saved_pairs: list[dict[str, Any]] = []
+        recent_successes: list[dict[str, Any]] = []
+        recent_failures: list[dict[str, Any]] = []
+
+        for route, provider_name, provider_cfg in targets:
+            if self._cancel_event.is_set():
+                break
+            self._set_summary(
+                {
+                    **self.last_run_summary,
+                    "running": True,
+                    "current_target": self._target_payload(route, provider_name),
+                    "completed_targets": completed_offset + completed_targets,
+                    "total_targets": total_targets,
+                    "saved": saved_offset + saved,
+                    "errors": list(errors),
+                    "saved_pairs": [*(saved_pairs_seed or []), *saved_pairs],
+                    "recent_successes": ([*(recent_successes_seed or []), *recent_successes])[-8:],
+                    "recent_failures": ([*(recent_failures_seed or []), *recent_failures])[-8:],
+                }
+            )
+            try:
+                timeout_seconds = max(
+                    120.0,
+                    min(240.0, self._provider_query_timeout_seconds(config, provider_cfg, backend_override="chrome")),
+                )
+                report = await self.inspect_airchina_experiment(
+                    route,
+                    flight_no=None,
+                    progress=lambda _stage: None,
+                    manual_handler=None,
+                    cancel_event=self._cancel_event,
+                    timeout_seconds=timeout_seconds,
+                    auto_confirm_notices=True,
+                    entry_mode="form",
+                    session_mode="fresh",
+                    reference_cache=True,
+                )
+                outcome = airchina.outcome_from_inspection_report(route, report)
+                raw_payload = dict(outcome.extra_payload)
+                raw_payload.setdefault("search_url", outcome.final_url)
+                raw_payload.setdefault("final_url", outcome.final_url)
+                raw_payload.setdefault("title", outcome.title)
+                raw_payload.setdefault("browser_backend", "chrome")
+                raw_payload.setdefault(
+                    "best_offer",
+                    {
+                        "price": outcome.price,
+                        "departure_time": outcome.departure_time,
+                        "row_text": outcome.row_text,
+                    },
+                )
+                raw_payload.setdefault("flight_details", outcome.flight_details)
+                snapshot_result = ProviderSnapshotResult(
+                    provider=provider_name,
+                    price=outcome.price,
+                    currency="CNY",
+                    observed_at=self.repository.now_iso(),
+                    notes=[outcome.title] if outcome.title else [],
+                    raw_payload=raw_payload,
+                )
+                self._insert_snapshot(route, snapshot_result)
+                saved += 1
+                saved_pair = {
+                    "provider": provider_name,
+                    "route_key": route.route_key,
+                    "price": outcome.price,
+                    "observed_at": snapshot_result.observed_at,
+                }
+                saved_pairs.append(saved_pair)
+                recent_successes.append(
+                    {
+                        "provider": provider_name,
+                        "route_key": route.route_key,
+                        "route_display": getattr(route, "display_label", route.route_key),
+                        "price": outcome.price,
+                        "currency": "CNY",
+                        "observed_at": snapshot_result.observed_at,
+                    }
+                )
+                recent_successes[:] = recent_successes[-8:]
+                logging.info(
+                    "saved Air China snapshot route=%s price=%s (tax_excluded)",
+                    route.route_key,
+                    outcome.price,
+                )
+            except asyncio.CancelledError:
+                if self._cancel_event.is_set():
+                    break
+                raise
+            except asyncio.TimeoutError:
+                message = f"provider={provider_name} route={route.route_key} failed: 国航查询超时"
+                errors.append(message)
+                recent_failures.append(
+                    {
+                        "provider": provider_name,
+                        "route_key": route.route_key,
+                        "route_display": getattr(route, "display_label", route.route_key),
+                        "error": "国航查询超时",
+                    }
+                )
+                recent_failures[:] = recent_failures[-8:]
+                logging.error(message)
+            except Exception as exc:
+                safe_error = sanitize_sensitive_text(exc)
+                message = f"provider={provider_name} route={route.route_key} failed: {safe_error}"
+                errors.append(message)
+                recent_failures.append(
+                    {
+                        "provider": provider_name,
+                        "route_key": route.route_key,
+                        "route_display": getattr(route, "display_label", route.route_key),
+                        "error": safe_error,
+                    }
+                )
+                recent_failures[:] = recent_failures[-8:]
+                logging.error(message)
+            completed_targets += 1
+            self._set_summary(
+                {
+                    **self.last_run_summary,
+                    "running": True,
+                    "current_target": self._target_payload(route, provider_name),
+                    "completed_targets": completed_offset + completed_targets,
+                    "total_targets": total_targets,
+                    "saved": saved_offset + saved,
+                    "errors": list(errors),
+                    "saved_pairs": [*(saved_pairs_seed or []), *saved_pairs],
+                    "recent_successes": ([*(recent_successes_seed or []), *recent_successes])[-8:],
+                    "recent_failures": ([*(recent_failures_seed or []), *recent_failures])[-8:],
+                }
+            )
+        return saved, completed_targets, saved_pairs, recent_successes, recent_failures
 
     async def _query_cli_provider_routes(
         self,
