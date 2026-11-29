@@ -1,8 +1,9 @@
 from contextlib import nullcontext
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from core.config_manager import RouteQuery
 
@@ -42,12 +43,16 @@ class AutoQueryWorker:
         try:
             self.service.refresh_config()
             now = utc_now()
+            expired_keys = self._disable_expired_auto_routes(now)
+            if expired_keys:
+                logging.info("disabled auto query for expired routes=%s", expired_keys)
             next_allowed = self.next_allowed_at()
             due_routes = [
                 route
                 for route in self.service.config.routes
                 if route.auto_query_enabled and route.auto_query_next_run_at
                 and parse_iso_datetime(route.auto_query_next_run_at) <= now
+                and not _route_is_expired(route, today=_today_for_config(self.service.config, now))
             ]
             due_routes.sort(key=lambda item: parse_iso_datetime(item.auto_query_next_run_at))
 
@@ -80,6 +85,31 @@ class AutoQueryWorker:
             return result
         finally:
             self._cycle_lock.release()
+
+    def _disable_expired_auto_routes(self, now: datetime) -> list[str]:
+        today = _today_for_config(getattr(self.service, "config", None), now)
+        routes = list(getattr(getattr(self.service, "config", None), "routes", []) or [])
+        expired = [
+            route for route in routes
+            if getattr(route, "auto_query_enabled", False) and _route_is_expired(route, today=today)
+        ]
+        if not expired:
+            return []
+        lock = getattr(getattr(self.service, "config_manager", None), "lock", None)
+        with lock if lock is not None else nullcontext():
+            self.service.refresh_config()
+            fresh_routes = list(self.service.config.routes)
+            disabled_keys: list[str] = []
+            for route in fresh_routes:
+                if getattr(route, "auto_query_enabled", False) and _route_is_expired(route, today=today):
+                    route.auto_query_enabled = False
+                    route.auto_query_next_run_at = None
+                    disabled_keys.append(route.route_key)
+            if disabled_keys:
+                self.rebalance(fresh_routes)
+                self.service.config_manager.save_routes(fresh_routes)
+                self.service.refresh_config()
+            return disabled_keys
 
     def update_route_next_run(self, route_key: str, started_at: datetime) -> None:
         lock = getattr(self.service.config_manager, "lock", None)
@@ -158,6 +188,31 @@ def rebalance_auto_query_schedule(
             scheduled = cursor
         route.auto_query_next_run_at = format_iso_datetime(scheduled)
         cursor = scheduled + min_gap
+
+
+def _today_for_config(config: Any, now: datetime) -> date:
+    tz_name = str(getattr(config, "timezone", "") or "Asia/Shanghai")
+    try:
+        return now.astimezone(ZoneInfo(tz_name)).date()
+    except Exception:
+        return now.date()
+
+
+def _route_is_expired(route: Any, *, today: date) -> bool:
+    candidates: list[str] = []
+    if getattr(route, "return_date", None):
+        candidates.append(str(route.return_date))
+    if getattr(route, "segments", None):
+        candidates.extend(str(segment.departure_date) for segment in (route.segments or []))
+    if getattr(route, "departure_date", None):
+        candidates.append(str(route.departure_date))
+    parsed: list[date] = []
+    for value in candidates:
+        try:
+            parsed.append(datetime.strptime(value, "%Y-%m-%d").date())
+        except ValueError:
+            continue
+    return bool(parsed and max(parsed) < today)
 
 
 def utc_now() -> datetime:

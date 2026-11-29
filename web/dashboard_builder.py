@@ -119,10 +119,19 @@ def build_dashboard_payload(
             )
 
     task_groups = build_task_groups(tasks)
+    route_display_map = {
+        route.route_key: (
+            f"{route.display_label} ({route.departure_date}"
+            + (f" / {route.return_date}" if route.return_date and not route.is_multi_city else "")
+            + ")"
+        )
+        for route in config.routes
+    }
     run_feedback = build_run_feedback(
         latest_by_pair=latest_by_pair,
         previous_by_pair=previous_by_pair,
         last_run_summary=last_run_summary,
+        route_display_map=route_display_map,
     )
     payload = {
         "tasks": tasks,
@@ -175,8 +184,10 @@ def build_run_feedback(
     latest_by_pair: dict[str, dict[str, Any]],
     previous_by_pair: dict[str, dict[str, Any]],
     last_run_summary: dict[str, Any],
+    route_display_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     saved_pairs = [item for item in (last_run_summary.get("saved_pairs") or []) if isinstance(item, dict)]
+    display_map = route_display_map or {}
     changes: list[dict[str, Any]] = []
     for item in saved_pairs:
         key = f"{item.get('provider')}::{item.get('route_key')}"
@@ -194,10 +205,12 @@ def build_run_feedback(
                 direction = "up"
             else:
                 direction = "same"
+        route_key = item.get("route_key")
         changes.append(
             {
                 "provider": item.get("provider"),
-                "route_key": item.get("route_key"),
+                "route_key": route_key,
+                "route_display": display_map.get(str(route_key or ""), route_key),
                 "latest_price": latest_price,
                 "previous_price": previous_price,
                 "currency": (latest or {}).get("currency") or "CNY",
@@ -224,6 +237,7 @@ def build_run_feedback(
     return {
         "progress": {
             "running": bool(last_run_summary.get("running")),
+            "cancelled": bool(last_run_summary.get("cancelled")),
             "saved": int(last_run_summary.get("saved", 0) or 0),
             "errors": list(last_run_summary.get("errors") or []),
             "completed_targets": int(last_run_summary.get("completed_targets", 0) or 0),

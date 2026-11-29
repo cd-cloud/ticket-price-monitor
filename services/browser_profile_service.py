@@ -22,7 +22,10 @@ class BrowserProfileService:
     def _profile_available(provider) -> bool:
         # Air China experiments intentionally remain outside production queries,
         # but still need the same manual profile preparation entry as Ctrip.
-        return provider is not None and (provider.enabled or provider.name == "airchina")
+        # Pure CLI providers (feizhu) never launch a browser profile.
+        if provider is None or provider.name == "feizhu":
+            return False
+        return bool(provider.enabled or provider.name == "airchina")
 
     def browser_session_hints(self) -> list[dict[str, Any]]:
         if self.config.browser_backend != "chrome":

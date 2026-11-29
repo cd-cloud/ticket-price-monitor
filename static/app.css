@@ -2396,3 +2396,76 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
   background: #b91c1c;
   color: #fff;
 }
+
+.status-badge.error {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.task-error-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #991b1b;
+  max-width: 280px;
+  word-break: break-word;
+}
+
+.task-error-banner {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.stale-price-hint {
+  font-size: 11px;
+}
+
+.route-edit-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(15, 118, 110, 0.1);
+  border: 1px solid rgba(15, 118, 110, 0.25);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.log-panel-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.log-panel-head input[type="search"] {
+  width: 220px;
+  min-width: 140px;
+  padding: 8px 12px;
+}
+
+.log-error-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.log-error-toggle input {
+  width: auto;
+}
+
+.profile-lock-tip {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}

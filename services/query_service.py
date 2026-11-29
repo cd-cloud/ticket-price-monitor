@@ -77,6 +77,13 @@ class QueryService:
         self.automation_factory = automation_factory or self._default_automation_factory
         self.provider_query_timeout_seconds = provider_query_timeout_seconds
         self.last_run_summary: dict[str, Any] = self.summary_store.get()
+        self._cancel_event = threading.Event()
+
+    def request_cancel(self) -> bool:
+        if not self.run_lock.locked():
+            return False
+        self._cancel_event.set()
+        return True
 
     async def run_once(
         self,
@@ -379,6 +386,8 @@ class QueryService:
         recent_successes: list[dict[str, Any]] = []
         recent_failures: list[dict[str, Any]] = []
         started_at = self._now_iso()
+        self._cancel_event.clear()
+        cancelled = False
         self._set_summary(
             {
                 "running": True,
@@ -422,7 +431,7 @@ class QueryService:
             recent_successes = (recent_successes + cli_successes)[-8:]
             recent_failures = (recent_failures + cli_failures)[-8:]
 
-        if browser_targets:
+        if browser_targets and not self._cancel_event.is_set():
             try:
                 credentials = self._credentials_for_targets(browser_targets)
                 automation_context = self.automation_factory(config, credentials)
@@ -430,6 +439,9 @@ class QueryService:
                     automation_context.backend_override = backend_override
                 async with automation_context as automation:
                     for route, provider_name, provider_cfg in browser_targets:
+                        if self._cancel_event.is_set():
+                            cancelled = True
+                            break
                         self._set_summary(
                             {
                                 **self.last_run_summary,
@@ -469,6 +481,7 @@ class QueryService:
                                     "route_key": route.route_key,
                                     "route_display": getattr(route, "display_label", route.route_key),
                                     "price": result.price,
+                                    "currency": getattr(result, "currency", None) or config.default_currency,
                                     "observed_at": result.observed_at,
                                 }
                             )
@@ -534,8 +547,12 @@ class QueryService:
                 )
                 logging.error(message)
 
+        if self._cancel_event.is_set():
+            cancelled = True
+        self._cancel_event.clear()
         summary = {
             "running": False,
+            "cancelled": cancelled,
             "saved": saved,
             "errors": errors,
             "completed_targets": completed_targets,
@@ -571,6 +588,8 @@ class QueryService:
         runtime = CliProviderRuntime()
         modules: dict[str, Any] = {}
         for route, provider_name, provider_cfg in targets:
+            if self._cancel_event.is_set():
+                break
             provider_module = modules.get(provider_name)
             if provider_module is None:
                 provider_module = importlib.import_module(f"providers.{provider_name}")
@@ -624,6 +643,7 @@ class QueryService:
                         "route_key": route.route_key,
                         "route_display": getattr(route, "display_label", route.route_key),
                         "price": result.price,
+                        "currency": config.default_currency,
                         "observed_at": snapshot_result.observed_at,
                     }
                 )

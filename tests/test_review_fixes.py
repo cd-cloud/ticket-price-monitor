@@ -336,3 +336,103 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
             parse_json_or_jsonp('mtopjsonp1({"data":{"adultPrice":620}});'),
         )
         self.assertIsNone(parse_json_or_jsonp("not-json"))
+
+    def test_single_route_with_null_options_does_not_become_group(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            _write_config(config_path)
+
+            with TestClient(create_app(str(config_path))) as client:
+                created = client.post(
+                    "/api/routes",
+                    json={
+                        "route_batch": False,
+                        "route_type": "one_way",
+                        "origin": "PEK",
+                        "destination": "SHA",
+                        "origin_options": None,
+                        "destination_options": None,
+                        "departure_date": "2099-07-01",
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(200, created.status_code)
+                body = created.json()
+                self.assertIn("route", body)
+                self.assertIsNone(body["route"]["group_id"])
+                self.assertIsNone(body["route"]["group_label"])
+
+    def test_single_route_group_supports_paired_expansion(self) -> None:
+        from services.route_expander import expand_route_payload
+
+        routes = expand_route_payload(
+            {
+                "route_batch": True,
+                "route_type": "one_way",
+                "expansion_mode": "paired",
+                "origin_options": ["PEK", "SHA", "CAN"],
+                "destination_options": ["NRT", "ICN", "SIN"],
+                "departure_date": "2099-07-01",
+                "providers": ["ctrip"],
+            },
+            auto_query_interval_hours=12,
+        )
+        self.assertEqual(
+            [("PEK", "NRT"), ("SHA", "ICN"), ("CAN", "SIN")],
+            [(r.origin, r.destination) for r in routes],
+        )
+
+    def test_auto_worker_disables_expired_auto_query_routes(self) -> None:
+        from scheduling.auto_worker import AutoQueryWorker
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            _write_config(config_path)
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            raw["routes"] = [
+                {
+                    "origin": "PEK",
+                    "destination": "SHA",
+                    "departure_date": "2020-01-01",
+                    "route_type": "one_way",
+                    "cabin": "economy",
+                    "transfer_policy": "any",
+                    "passengers": 1,
+                    "providers": ["ctrip"],
+                    "auto_query_enabled": True,
+                    "auto_query_interval_hours": 12,
+                    "auto_query_next_run_at": "2020-01-01T00:00:00Z",
+                }
+            ]
+            config_path.write_text(json.dumps(raw), encoding="utf-8")
+
+            from core.config_manager import ConfigManager
+            from services.app_service import FlightPriceApplication
+
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            worker = AutoQueryWorker(app, interval_hours=12, min_gap_minutes=10)
+            result = worker.process()
+            self.assertEqual(0, result.get("saved", 0))
+            app.refresh_config()
+            self.assertFalse(app.config.routes[0].auto_query_enabled)
+            self.assertIsNone(app.config.routes[0].auto_query_next_run_at)
+
+    def test_browser_profiles_excludes_cli_only_feizhu_and_report_download_works(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            _write_config(config_path)
+
+            with TestClient(create_app(str(config_path))) as client:
+                profiles = client.get("/api/browser-profiles")
+                self.assertEqual(200, profiles.status_code)
+                names = [item["provider"] for item in profiles.json()["providers"]]
+                self.assertIn("ctrip", names)
+                self.assertNotIn("feizhu", names)
+
+                report = client.get("/download/report")
+                self.assertEqual(200, report.status_code)
+                self.assertIn("Flight Price Report", report.text)
+
+                cancel = client.post("/api/run-once/cancel")
+                self.assertEqual(200, cancel.status_code)
+                self.assertEqual({"cancelling": False}, cancel.json())

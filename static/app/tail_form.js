@@ -565,6 +565,14 @@ function ensureTailDiscoveryPanel() {
   enhanceAirportInputs(panel);
 
   restoreTailForm();
+  const tailDateInput = document.getElementById("tailDateInput");
+  if (tailDateInput) {
+    const todayStr = formatDateInputValue(new Date());
+    tailDateInput.min = todayStr;
+    if (tailDateInput.value && tailDateInput.value < todayStr) {
+      tailDateInput.value = "";
+    }
+  }
   updateTailSearchScope();
   updateTailFormSummary();
   const form = document.getElementById("tailDiscoveryForm");
@@ -677,12 +685,20 @@ function ensureTailDiscoveryPanel() {
     tailState.form.touched = true;
     saveTailSchedule().catch(error => showTailError(error.message));
   });
-  document.getElementById("tailScheduleList").addEventListener("click", event => {
+  document.getElementById("tailScheduleList").addEventListener("click", async event => {
     const button = event.target.closest("button[data-tail-schedule-action]");
     if (!button) return;
     const item = button.closest("[data-schedule-id]");
     if (!item) return;
     const action = button.dataset.tailScheduleAction;
+    if (action === "delete") {
+      const ok = await confirmAction("确定删除这条甩尾定时查询计划？", {
+        title: "删除定时计划",
+        confirmText: "确认删除",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     button.disabled = true;
     showTailError("");
     const operation = action === "toggle"

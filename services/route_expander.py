@@ -135,30 +135,30 @@ def payload_has_city_groups(payload: dict[str, Any]) -> bool:
     validate_raw_payload_bounds(payload)
     if payload.get("route_batch"):
         return True
-    origin_value = payload.get("origin_options") if "origin_options" in payload else payload.get("origin")
+    has_origin_options = payload.get("origin_options") not in (None, "")
+    has_destination_options = payload.get("destination_options") not in (None, "")
+    origin_value = payload.get("origin_options") if has_origin_options else payload.get("origin")
     destination_value = (
         payload.get("destination_options")
-        if "destination_options" in payload
+        if has_destination_options
         else payload.get("destination")
     )
     origins = parse_city_list(origin_value)
     destinations = parse_city_list(destination_value)
-    if "origin_options" in payload or "destination_options" in payload:
+    if has_origin_options or has_destination_options:
         return True
     segments = _raw_segments(payload)
     for segment in segments:
         if not isinstance(segment, dict):
             continue
-        if "origin_options" in segment or "destination_options" in segment:
+        seg_has_origins = segment.get("origin_options") not in (None, "")
+        seg_has_dests = segment.get("destination_options") not in (None, "")
+        if seg_has_origins or seg_has_dests:
             parse_city_list(
-                segment.get("origin_options")
-                if "origin_options" in segment
-                else segment.get("origin")
+                segment.get("origin_options") if seg_has_origins else segment.get("origin")
             )
             parse_city_list(
-                segment.get("destination_options")
-                if "destination_options" in segment
-                else segment.get("destination")
+                segment.get("destination_options") if seg_has_dests else segment.get("destination")
             )
             return True
     if len(origins) > 1 or len(destinations) > 1:
@@ -201,10 +201,28 @@ def _expand_single_or_return(
         raise ValueError("Route group requires at least one origin.")
     if not destinations:
         raise ValueError("Route group requires at least one destination.")
-    if len(origins) * len(destinations) > MAX_EXPANDED_ROUTES:
-        raise ValueError(f"Route group cannot expand beyond {MAX_EXPANDED_ROUTES} routes.")
+    expansion_mode = str(payload.get("expansion_mode") or "cartesian")
+    if expansion_mode not in {"paired", "cartesian"}:
+        raise ValueError("expansion_mode must be paired or cartesian.")
+    if expansion_mode == "paired":
+        if len(origins) > 1 and len(destinations) > 1 and len(origins) != len(destinations):
+            raise ValueError("Paired expansion requires equal origin and destination counts.")
+        count = max(len(origins), len(destinations))
+        if count > MAX_EXPANDED_ROUTES:
+            raise ValueError(f"Route group cannot expand beyond {MAX_EXPANDED_ROUTES} routes.")
+        pairs = [
+            (
+                origins[index] if len(origins) > 1 else origins[0],
+                destinations[index] if len(destinations) > 1 else destinations[0],
+            )
+            for index in range(count)
+        ]
+    else:
+        if len(origins) * len(destinations) > MAX_EXPANDED_ROUTES:
+            raise ValueError(f"Route group cannot expand beyond {MAX_EXPANDED_ROUTES} routes.")
+        pairs = list(itertools.product(origins, destinations))
     routes: list[RouteQuery] = []
-    for origin, destination in itertools.product(origins, destinations):
+    for origin, destination in pairs:
         routes.append(_base_route(payload, group_id, group_label, auto_query_interval_hours, origin, destination))
     return routes
 

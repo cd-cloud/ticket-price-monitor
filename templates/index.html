@@ -26,8 +26,12 @@
       <section class="grid route-grid">
         <div class="panel">
           <div class="panel-head">
-            <h2>查询航线</h2>
-            <button id="resetRouteBtn" class="ghost">清空表单</button>
+            <h2 id="routeFormHeading">新增监控航线</h2>
+            <button id="resetRouteBtn" class="ghost" type="button">清空表单</button>
+          </div>
+          <div id="routeEditBanner" class="route-edit-banner" hidden>
+            <span id="routeEditBannerText"></span>
+            <button id="cancelEditRouteBtn" class="ghost compact" type="button">取消编辑</button>
           </div>
           <form id="routeForm" class="route-form" novalidate>
             <input type="hidden" id="previousRouteKey" />
@@ -138,7 +142,7 @@
             </fieldset>
 
             <div class="span-2 form-actions">
-              <button type="submit" class="primary">保存航线</button>
+              <button id="saveRouteBtn" type="submit" class="primary">保存航线</button>
             </div>
           </form>
         </div>
@@ -160,7 +164,9 @@
           </div>
           <div class="actions">
             <button id="runAllBtn" class="primary" type="button">立即查询全部</button>
+            <button id="cancelRunBtn" class="ghost danger" type="button" hidden>停止查询</button>
             <button id="reportBtn" class="secondary" type="button">刷新报告</button>
+            <a class="secondary linkish" href="/download/report">下载报告</a>
             <a class="secondary linkish" href="{{ csv_url }}">下载 CSV</a>
             <button id="reloadBtn" class="ghost" type="button">刷新数据</button>
           </div>
@@ -209,9 +215,16 @@
 
       <section class="grid log-workspace">
         <div class="panel">
-          <div class="panel-head">
+          <div class="panel-head log-panel-head">
             <h2>最近日志</h2>
-            <button id="reloadLogBtn" class="ghost">刷新日志</button>
+            <div class="actions">
+              <input id="logFilterInput" type="search" placeholder="筛选关键词，如 error / ctrip" aria-label="筛选日志关键词" />
+              <label class="inline-toggle log-error-toggle">
+                <input id="logErrorOnlyInput" type="checkbox" />
+                <span>仅看异常</span>
+              </label>
+              <button id="reloadLogBtn" class="ghost" type="button">刷新日志</button>
+            </div>
           </div>
           <pre id="logBox">加载中...</pre>
         </div>

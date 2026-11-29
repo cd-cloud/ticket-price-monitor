@@ -5,6 +5,7 @@ function isRouteGroupEnabled() {
 function routeExpansionCount() {
   if (!isRouteGroupEnabled()) return 1;
   const routeType = document.getElementById("routeTypeSelect").value;
+  const mode = document.getElementById("expansionModeSelect")?.value || "cartesian";
   if (routeType === "multi_city") {
     const counts = collectSegmentRows().map((segment) => {
       const origins = segment.origin_options?.length ? segment.origin_options : [segment.origin].filter(Boolean);
@@ -12,21 +13,31 @@ function routeExpansionCount() {
       return Math.max(1, origins.length) * Math.max(1, destinations.length);
     }).filter((count) => count > 0);
     if (!counts.length) return 1;
-    if (document.getElementById("expansionModeSelect").value === "paired") {
+    if (mode === "paired") {
       return Math.max(...counts, 1);
     }
     return counts.reduce((total, count) => total * count, 1);
   }
   const origins = parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value);
   const destinations = parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value);
+  if (mode === "paired") {
+    return Math.max(1, origins.length, destinations.length);
+  }
   return Math.max(1, origins.length) * Math.max(1, destinations.length);
 }
 
 function routeExpansionIssue() {
   if (!isRouteGroupEnabled()) return "";
   const routeType = document.getElementById("routeTypeSelect").value;
-  if (routeType !== "multi_city" || document.getElementById("expansionModeSelect").value !== "paired") {
+  if (document.getElementById("expansionModeSelect").value !== "paired") {
     return "";
+  }
+  if (routeType !== "multi_city") {
+    const origins = parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value);
+    const destinations = parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value);
+    return (origins.length > 1 && destinations.length > 1 && origins.length !== destinations.length)
+      ? "，按顺序配对要求多个出发地与多个目的地的数量一致"
+      : "";
   }
   const optionCounts = collectSegmentRows()
     .map((segment) => {
@@ -257,6 +268,18 @@ function syncRouteTypeMode() {
   renderRouteExpansionPreview();
 }
 
+function updateRouteFormEditingBanner(label = "") {
+  const banner = document.getElementById("routeEditBanner");
+  const text = document.getElementById("routeEditBannerText");
+  const heading = document.getElementById("routeFormHeading");
+  const saveBtn = document.getElementById("saveRouteBtn");
+  const editing = Boolean(label);
+  if (banner) banner.hidden = !editing;
+  if (text) text.textContent = editing ? `正在编辑：${label}` : "";
+  if (heading) heading.textContent = editing ? "编辑监控航线" : "新增监控航线";
+  if (saveBtn) saveBtn.textContent = editing ? "更新航线" : "保存航线";
+}
+
 function resetRouteForm() {
   document.getElementById("routeForm").reset();
   document.getElementById("previousRouteKey").value = "";
@@ -267,6 +290,7 @@ function resetRouteForm() {
   document.getElementById("destinationOptionsInput").value = "";
   const targetInput = document.getElementById("targetPriceInput");
   if (targetInput) targetInput.value = "";
+  updateRouteFormEditingBanner("");
   renderSegmentRows();
   for (const checkbox of document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')) {
     delete checkbox.dataset.wasCheckedBeforeDisable;
@@ -307,6 +331,7 @@ function fillRouteForm(routeKey) {
   syncRouteTypeMode();
   renderRouteExpansionPreview();
   enhanceAirportInputs(document.getElementById("routeForm"));
+  updateRouteFormEditingBanner(`${routeLabel(route)} (${route.departure_date})`);
   document.getElementById("routeForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -376,6 +401,7 @@ function fillRouteGroupForm(groupId) {
   syncRouteTypeMode();
   renderRouteExpansionPreview();
   enhanceAirportInputs(document.getElementById("routeForm"));
+  updateRouteFormEditingBanner(`航线组「${first.group_label || groupId}」（${routes.length} 条）`);
   document.getElementById("routeForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -416,8 +442,12 @@ async function submitRouteForm(event) {
     route_type: routeType,
     origin: isMultiCity ? firstSegment.origin : normalizeCode(document.getElementById("originInput").value),
     destination: isMultiCity ? lastSegment.destination : normalizeCode(document.getElementById("destinationInput").value),
-    origin_options: groupEnabled && !isMultiCity ? parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value) : null,
-    destination_options: groupEnabled && !isMultiCity ? parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value) : null,
+    ...(groupEnabled && !isMultiCity
+      ? {
+          origin_options: parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value),
+          destination_options: parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value),
+        }
+      : {}),
     departure_date: isMultiCity ? firstSegment.departure_date : document.getElementById("departureDateInput").value,
     return_date: isMultiCity ? lastSegment.departure_date : (document.getElementById("returnDateInput").value || null),
     cabin: document.getElementById("cabinSelect").value,

@@ -19,6 +19,21 @@ document.getElementById("runAllBtn")?.addEventListener("click", () => {
   runAsyncQuery("/api/run-once", "已开始查询全部航线", "启动全部查询失败")
     .catch((error) => handleUiError(error, "启动全部查询失败"));
 });
+document.getElementById("cancelRunBtn")?.addEventListener("click", async () => {
+  const btn = document.getElementById("cancelRunBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const response = await fetchApi("/api/run-once/cancel", { method: "POST" });
+    if (!response.ok) {
+      throw new Error(await responseErrorMessage(response, "中止查询失败"));
+    }
+    notifyComplete("已发送停止信号，当前航线结束后将中止剩余查询");
+    scheduleDashboardPolling(800);
+  } catch (error) {
+    handleUiError(error, "中止查询失败");
+    if (btn) btn.disabled = false;
+  }
+});
 document.getElementById("reportBtn")?.addEventListener("click", () => {
   runAction("/api/report", "报告已刷新")
     .catch((error) => handleUiError(error, "刷新报告失败"));
@@ -27,7 +42,10 @@ document.getElementById("reloadBtn")?.addEventListener("click", () => {
   fetchDashboard().catch((error) => handleUiError(error, "刷新数据失败"));
 });
 document.getElementById("reloadLogBtn")?.addEventListener("click", fetchLog);
+document.getElementById("logFilterInput")?.addEventListener("input", renderLogLines);
+document.getElementById("logErrorOnlyInput")?.addEventListener("change", renderLogLines);
 document.getElementById("resetRouteBtn").addEventListener("click", resetRouteForm);
+document.getElementById("cancelEditRouteBtn")?.addEventListener("click", resetRouteForm);
 document.getElementById("routeForm").addEventListener("submit", (event) => {
   submitRouteForm(event).catch((error) => handleUiError(error, "保存航线失败"));
 });
@@ -142,6 +160,17 @@ document.getElementById("routeList").addEventListener("click", async (event) => 
   const routeKey = button.dataset.key;
   if (action === "edit") {
     fillRouteForm(routeKey);
+    return;
+  }
+  if (action === "run-route") {
+    button.disabled = true;
+    try {
+      await runSingleRoute(routeKey, "");
+    } catch (error) {
+      handleUiError(error, "查询此航线失败");
+    } finally {
+      button.disabled = false;
+    }
     return;
   }
   if (action === "edit-group") {

@@ -350,4 +350,40 @@ test('syncRoundTripDateBounds does not auto-fill returnDate for one-way edits', 
   assert.equal(elements.returnDateInput.value, '2099-06-11');
 });
 
+test('renderTaskRow surfaces error reason, stale price and round-trip return date', () => {
+  const commonSource = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
+  const dashboardSource = fs.readFileSync(path.join(__dirname, '../static/app/dashboard.js'), 'utf8');
+  const ctx = vm.createContext({
+    window: {}, Intl, Date, JSON, Number, String, Boolean, Array, Set, Map,
+    document: {createElement: () => ({className: '', innerHTML: ''})},
+    airportCodeDisplayText: code => String(code || ''),
+  });
+  vm.runInContext(commonSource, ctx);
+  vm.runInContext(dashboardSource, ctx);
+
+  const row = vm.runInContext(`renderTaskRow(${JSON.stringify({
+    status: 'error',
+    provider: 'ctrip',
+    route_key: 'PEK|SHA|2099-06-01|2099-06-05|economy|any|1',
+    route_type: 'one_way',
+    origin: 'PEK',
+    destination: 'SHA',
+    departure_date: '2099-06-01',
+    return_date: '2099-06-05',
+    cabin: 'economy',
+    transfer_policy: 'any',
+    preferred_airlines: [],
+    latest_price: null,
+    stale_latest_price: 880,
+    currency: 'CNY',
+    last_error: 'query timed out <script>x</script>',
+  })})`, ctx);
+  assert.ok(row.innerHTML.includes('查询失败'));
+  assert.ok(row.innerHTML.includes('2099-06-01 -&gt; 2099-06-05'));
+  assert.ok(row.innerHTML.includes('上次：CNY 880'));
+  assert.ok(row.innerHTML.includes('query timed out'));
+  assert.ok(!row.innerHTML.includes('<script>x</script>'));
+});
+
+
 

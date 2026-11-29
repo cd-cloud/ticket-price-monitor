@@ -17,22 +17,27 @@ function ensureBrowserProfilePanel() {
     <div id="browserProfileList" class="profile-list"></div>
   `;
   anchor.insertAdjacentElement("afterend", panel);
-  document.getElementById("browserProfileRefreshBtn")?.addEventListener("click", fetchBrowserProfiles);
+  document.getElementById("browserProfileRefreshBtn")?.addEventListener("click", () => {
+    fetchBrowserProfiles().catch((error) => {
+      notifyComplete(error?.message || "读取浏览器档案失败", { kind: "warning", durationMs: 4200 });
+    });
+  });
   panel.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-profile-action]");
     if (!button) return;
     const provider = button.dataset.provider;
     const action = button.dataset.profileAction;
+    const providerName = typeof providerLabel === "function" ? providerLabel(provider) : provider;
     try {
       if (action === "open") {
         await postBrowserProfileAction(provider, "open", { profile: button.dataset.profile || "selected" });
-        notifyComplete("已打开 Chrome 档案，请在新窗口维护登录态");
+        notifyComplete("已打开 Chrome 档案；完成登录后请先关闭该 Chrome 窗口再发起查询。", { durationMs: 5200 });
       } else if (action === "switch") {
         await postBrowserProfileAction(provider, "switch", { profile: button.dataset.profile || "primary" });
         notifyComplete(button.dataset.profile === "recovery" ? "已切到 recovery 档案" : "已切回主档案");
       } else if (action === "reset-recovery") {
         const ok = await confirmAction(
-          "确定重置 recovery 档案？这会删除备用 Chrome 档案里的登录态和缓存。",
+          `确定重置 ${providerName} 的 recovery 档案？这会删除备用 Chrome 档案里的登录态和缓存。`,
           { title: "重置 recovery 档案", confirmText: "确认重置", danger: true },
         );
         if (!ok) return;
@@ -42,8 +47,8 @@ function ensureBrowserProfilePanel() {
         const switchToRecovery = button.dataset.switchRecovery === "true";
         const targetText = button.dataset.profile === "primary" ? "主档案" : "当前档案";
         const message = switchToRecovery
-          ? `确定清理 ${targetText} 的携程站点数据，并切到 recovery 档案？`
-          : `确定清理 ${targetText} 的携程站点数据、缓存和 Cookie？`;
+          ? `确定清理 ${providerName} ${targetText}的站点数据，并切到 recovery 档案？`
+          : `确定清理 ${providerName} ${targetText}的站点数据、缓存和 Cookie？`;
         const ok = await confirmAction(message, {
           title: "清理浏览器档案",
           confirmText: "确认清理",
@@ -107,6 +112,8 @@ function renderBrowserProfileCard(item) {
   const activity = item.activity || {};
   const selected = profile.selected_profile_name || profile.profile_name || "-";
   const isRecovery = String(selected).includes("recovery");
+  const isAirChina = item.provider === "airchina";
+  const displayName = typeof providerLabel === "function" ? `${providerLabel(item.provider)} (${item.provider})` : item.provider;
   const profiles = (profile.profiles || []).map((entry) => `
     <div class="profile-row ${entry.name === selected ? "active" : ""}">
       <div>
@@ -116,11 +123,19 @@ function renderBrowserProfileCard(item) {
       <code>${escapeHtml(entry.path || "")}</code>
     </div>
   `).join("");
+  const recoveryActions = isAirChina
+    ? ""
+    : `
+        <button class="ghost compact" type="button" data-profile-action="switch" data-profile="primary" data-provider="${escapeHtml(item.provider)}">切回主档案</button>
+        <button class="ghost compact" type="button" data-profile-action="switch" data-profile="recovery" data-provider="${escapeHtml(item.provider)}">切到 recovery</button>
+        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="primary" data-switch-recovery="true" data-provider="${escapeHtml(item.provider)}">清主档并切 recovery</button>
+        <button class="ghost compact danger" type="button" data-profile-action="reset-recovery" data-provider="${escapeHtml(item.provider)}">重置 recovery</button>
+      `;
   return `
     <article class="profile-card">
       <div class="profile-card-head">
         <div>
-          <h3>${escapeHtml(item.provider)}</h3>
+          <h3>${escapeHtml(displayName)}</h3>
           <p>${escapeHtml((item.backend_order || []).join(" -> "))}</p>
         </div>
         <span class="profile-status ${profile.ok ? "ok" : "warn"}">${profile.ok ? "主档案健康" : "主档案异常"}</span>
@@ -138,12 +153,10 @@ function renderBrowserProfileCard(item) {
       <div class="profile-actions">
         <button class="ghost compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">打开当前档案</button>
         <button class="ghost compact" type="button" data-profile-action="open" data-profile="primary" data-provider="${escapeHtml(item.provider)}">打开主档案</button>
-        <button class="ghost compact" type="button" data-profile-action="switch" data-profile="primary" data-provider="${escapeHtml(item.provider)}">切回主档案</button>
-        <button class="ghost compact" type="button" data-profile-action="switch" data-profile="recovery" data-provider="${escapeHtml(item.provider)}">切到 recovery</button>
         <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}">清理当前污染</button>
-        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="primary" data-switch-recovery="true" data-provider="${escapeHtml(item.provider)}">清主档并切 recovery</button>
-        <button class="ghost compact danger" type="button" data-profile-action="reset-recovery" data-provider="${escapeHtml(item.provider)}">重置 recovery</button>
+        ${recoveryActions}
       </div>
+      <p class="muted profile-lock-tip">${isAirChina ? "国航固定使用主档案，不会自动切换 recovery。打开 Chrome 登录后请先正常关闭窗口再查询。" : "打开 Chrome 维护登录态后，请先关闭该窗口再发起查询，避免文件锁冲突。"}</p>
       <div class="profile-path"><span>当前路径</span><code>${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}</code></div>
       <div class="profile-rows">${profiles}</div>
     </article>

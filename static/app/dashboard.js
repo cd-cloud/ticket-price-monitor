@@ -101,7 +101,7 @@ function taskRouteDisplay(task) {
 }
 
 function detailButton(task) {
-  const hasDetails = (task.lowest_flight_details || []).length || task.lowest_flight_no || task.lowest_departure_time || task.latest_price;
+  const hasDetails = (task.lowest_flight_details || []).length || task.lowest_flight_no || task.lowest_departure_time || task.latest_price || task.stale_latest_price;
   if (!hasDetails) return '<span class="muted">暂无详情</span>';
   return `
     <button class="ghost compact" type="button" data-task-action="show-detail" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}">
@@ -310,11 +310,15 @@ function showTaskDetail(routeKey, provider) {
   const targetMeta = task.target_price != null
     ? ` · 目标价 ≤ ${task.currency} ${task.target_price}${task.target_price_hit ? "（已达标）" : ""}`
     : "";
+  const errorNotice = task.last_error
+    ? `<p class="task-error-banner" role="alert">最近查询失败：${escapeHtml(task.last_error)}</p>`
+    : "";
   const details = formatFlightDetails(task) || '<p class="muted">暂无可展示的航班分段详情。</p>';
 
   if (drawer.hidden) drawer.returnFocus = document.activeElement;
   document.getElementById("drawerTitle").textContent = cleanDisplayText(title);
   document.getElementById("drawerBody").innerHTML = `
+    ${errorNotice}
     <div class="detail-kpis">
       <div><span>最新价格</span><strong>${escapeHtml(price)}</strong></div>
       <div><span>最近查询</span><strong>${escapeHtml(queryTime)}</strong></div>
@@ -502,21 +506,34 @@ function progressPercent(progress) {
 function renderRunProgressSummary(progress = {}) {
   const container = document.getElementById("runProgressSummary");
   if (!container) return;
+  const cancelBtn = document.getElementById("cancelRunBtn");
+  if (cancelBtn) {
+    cancelBtn.hidden = !progress.running;
+    cancelBtn.disabled = !progress.running;
+  }
   const current = progress.current_target || {};
   const percent = progressPercent(progress);
   const total = Number(progress.total_targets || 0);
   const completed = Number(progress.completed_targets || 0);
   const recentSuccesses = (progress.recent_successes || []).slice(-4).reverse();
   const recentFailures = (progress.recent_failures || []).slice(-3).reverse();
+  const hasActivity = Boolean(
+    progress.running || total > 0 || Number(progress.saved || 0) > 0
+    || (progress.errors || []).length > 0 || progress.finished_at
+  );
+  if (!hasActivity) {
+    container.innerHTML = "";
+    return;
+  }
   const activeLabel = progress.running
     ? `${providerLabel(current.provider || "")} · ${cleanDisplayText(current.route_display || current.route_key || "正在准备任务")}`
-    : "当前没有正在运行的查询";
+    : progress.cancelled ? "本轮查询已手动中止" : "最近一轮查询已完成";
   const logItems = [
     ...recentSuccesses.map((item) => `
       <div class="progress-log-item">
         <strong>已保存</strong>
         <span>${escapeHtml(cleanDisplayText(item.route_display || item.route_key || "-"))}</span>
-        <small>${escapeHtml(providerLabel(item.provider || ""))} · ${escapeHtml(formatCurrencyAmount("CNY", item.price))}</small>
+        <small>${escapeHtml(providerLabel(item.provider || ""))} · ${escapeHtml(formatCurrencyAmount(item.currency || "CNY", item.price))}</small>
       </div>
     `),
     ...recentFailures.map((item) => `
@@ -534,7 +551,7 @@ function renderRunProgressSummary(progress = {}) {
           <h3>查询进度</h3>
           <p class="muted">${escapeHtml(activeLabel)}</p>
         </div>
-        <span class="progress-pill">${progress.running ? "查询进行中" : "查询空闲"}</span>
+        <span class="progress-pill">${progress.running ? "查询进行中" : progress.cancelled ? "已中止" : "已完成"}</span>
       </div>
       <div class="progress-track"><div class="progress-bar" style="width:${percent}%"></div></div>
       <div class="progress-kpis">
@@ -552,6 +569,10 @@ function renderResultChangeSummary(feedback = {}) {
   const container = document.getElementById("resultChangeSummary");
   if (!container) return;
   const changes = feedback.changes || {};
+  if (!Number(changes.total_saved_pairs || 0)) {
+    container.innerHTML = "";
+    return;
+  }
   const counts = changes.counts || {};
   const topDown = changes.top_down || [];
   const topUp = changes.top_up || [];
@@ -562,7 +583,7 @@ function renderResultChangeSummary(feedback = {}) {
       const sign = delta > 0 ? "+" : "";
       return `
         <div class="change-item ${escapeHtml(item.direction || "same")}">
-          <strong>${escapeHtml(cleanDisplayText(item.route_key || "-"))}</strong>
+          <strong>${escapeHtml(cleanDisplayText(item.route_display || item.route_key || "-"))}</strong>
           <span>${escapeHtml(providerLabel(item.provider || ""))}</span>
           <small>${escapeHtml(formatCurrencyAmount(item.currency, item.previous_price))} -> ${escapeHtml(formatCurrencyAmount(item.currency, item.latest_price))} (${sign}${delta.toFixed(0)})</small>
         </div>
@@ -749,29 +770,48 @@ function toggleTaskGroupExpanded(groupKey) {
   renderTasks(dashboardState.data.tasks || []);
 }
 
+function taskDateText(task) {
+  if (task.route_type === "multi_city") {
+    return task.itinerary_summary || task.departure_date || "-";
+  }
+  return task.return_date
+    ? `${task.departure_date} -> ${task.return_date}`
+    : (task.departure_date || "-");
+}
+
+function renderTaskErrorSnippet(task) {
+  if (!task.last_error) return "";
+  const full = String(task.last_error);
+  const short = full.length > 72 ? `${full.slice(0, 72)}...` : full;
+  return `<div class="task-error-note" title="${escapeHtml(full)}">${escapeHtml(short)}</div>`;
+}
+
 function renderTaskRow(task) {
   const row = document.createElement("tr");
   if (task.target_price_hit) row.className = "target-hit-row";
   const transferPolicy = transferPolicyLabel(task.transfer_policy || "any");
   const airlines = task.preferred_airlines?.length ? task.preferred_airlines.join(", ") : "不限";
-  const dateText = task.route_type === "multi_city"
-    ? (task.itinerary_summary || task.departure_date)
-    : task.departure_date;
+  const dateText = taskDateText(task);
   const groupLine = task.group_label ? `<br><span class="muted">${escapeHtml(task.group_label)}</span>` : "";
   const runDisabled = task.is_expired ? "disabled" : "";
   const runTitle = task.is_expired ? 'title="航线日期较早，请更新日期后查询"' : "";
   const deleteAction = task.group_id
     ? `<button class="ghost compact danger" type="button" data-task-action="delete-group" data-group-id="${escapeHtml(task.group_id)}">删除整组</button>`
     : `<button class="ghost compact danger" type="button" data-task-action="delete-route" data-key="${escapeHtml(task.route_key)}">删除</button>`;
+  const priceContent = task.latest_price
+    ? `<strong>${escapeHtml(task.currency)} ${escapeHtml(task.latest_price)}</strong>`
+    : (task.last_error && task.stale_latest_price
+      ? `<strong class="muted">本次失败</strong><span class="muted stale-price-hint">上次：${escapeHtml(task.currency)} ${escapeHtml(task.stale_latest_price)}</span>`
+      : "<strong>暂无</strong>");
   row.innerHTML = `
     <td>${statusBadge(task.status)}</td>
     <td>${escapeHtml(providerLabel(task.provider))}</td>
-    <td>${escapeHtml(taskRouteDisplay(task))}${groupLine}</td>
+    <td>${escapeHtml(taskRouteDisplay(task))}${groupLine}${renderTaskErrorSnippet(task)}</td>
     <td>${escapeHtml(dateText)}</td>
     <td>${escapeHtml(cabinLabel(task.cabin))}<br><span class="muted">${escapeHtml(transferPolicy)} · ${escapeHtml(airlines)}</span></td>
     <td>
       <div class="price-cell">
-        <strong>${task.latest_price ? `${escapeHtml(task.currency)} ${escapeHtml(task.latest_price)}` : "暂无"}</strong>
+        ${priceContent}
         ${renderPriceChangePill(task)}
         ${renderTargetPricePill(task)}
       </div>
@@ -988,6 +1028,7 @@ function renderRoutes(routes) {
         <button class="ghost danger" type="button" data-action="delete-group" data-group-id="${escapeHtml(group.group_id)}">删除整组</button>
       `
       : `
+        <button class="ghost" type="button" data-action="run-route" data-key="${escapeHtml(route.route_key)}">立即查询</button>
         <button class="ghost" type="button" data-action="toggle-auto" data-enabled="${route.auto_query_enabled ? "true" : "false"}" data-key="${escapeHtml(route.route_key)}">
           ${route.auto_query_enabled ? "关闭自动查询" : "开启 12h 自动查询"}
         </button>
@@ -1052,6 +1093,21 @@ function renderDashboard(data) {
     if (typeof syncProviderCapabilities === "function") {
       syncProviderCapabilities();
     }
+    const tailProviderSelect = document.getElementById("tailProviderSelect");
+    const enabledProviders = data.provider_options || [];
+    if (
+      tailProviderSelect
+      && typeof tailState !== "undefined"
+      && !tailState.form?.touched
+      && !localStorage.getItem("tail-search-form-v1")
+      && tailProviderSelect.value === "both"
+      && enabledProviders.includes("ctrip")
+      && !enabledProviders.includes("feizhu")
+    ) {
+      tailProviderSelect.value = "ctrip";
+      if (typeof updateTailSearchScope === "function") updateTailSearchScope();
+      if (typeof updateTailFormSummary === "function") updateTailFormSummary();
+    }
   }
   renderTasks(data.tasks || []);
   renderRunProgressSummary(data.run_feedback?.progress || {});
@@ -1078,6 +1134,24 @@ async function fetchDashboard() {
   renderTasks(dashboardState.data.tasks || []);
 }
 
+let cachedLogLines = [];
+
+function renderLogLines() {
+  const logBox = document.getElementById("logBox");
+  if (!logBox) return;
+  const keyword = (document.getElementById("logFilterInput")?.value || "").trim().toLowerCase();
+  const errorOnly = Boolean(document.getElementById("logErrorOnlyInput")?.checked);
+  const filtered = cachedLogLines.filter((line) => {
+    const lowered = line.toLowerCase();
+    if (errorOnly && !/(error|failed|exception|traceback|warning|timed out)/.test(lowered)) {
+      return false;
+    }
+    return !keyword || lowered.includes(keyword);
+  });
+  logBox.textContent = filtered.length ? filtered.join("\n") : (cachedLogLines.length ? "没有匹配的日志行" : "暂无日志");
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
 async function fetchLog() {
   const logBox = document.getElementById("logBox");
   if (!logBox) return;
@@ -1085,7 +1159,8 @@ async function fetchLog() {
     const response = await fetchApi("/api/log");
     if (!response.ok) throw new Error("log request failed");
     const data = await response.json();
-    logBox.textContent = data.lines?.join("\n") || "暂无日志";
+    cachedLogLines = Array.isArray(data.lines) ? data.lines : [];
+    renderLogLines();
   } catch {
     logBox.textContent = "日志加载失败，请点击“刷新日志”重试。";
   }

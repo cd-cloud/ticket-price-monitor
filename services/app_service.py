@@ -459,6 +459,9 @@ class FlightPriceApplication:
     def browser_profiles(self) -> dict[str, Any]:
         return self.browser_profile_service.browser_profiles()
 
+    def cancel_active_query(self) -> bool:
+        return self.query_service.request_cancel()
+
     def is_query_busy(self) -> bool:
         return self._background_query_active or self._run_lock.locked()
 

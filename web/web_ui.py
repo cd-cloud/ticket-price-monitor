@@ -662,10 +662,21 @@ def create_app(config_path: str | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Route group not found")
         return {"deleted": True}
 
+    @app.post("/api/run-once/cancel")
+    async def cancel_run_once() -> dict:
+        cancelled = service.cancel_active_query()
+        return {"cancelling": cancelled}
+
     @app.get("/download/csv")
     async def download_csv() -> FileResponse:
         csv_path = await asyncio.to_thread(service.export_csv)
         return FileResponse(csv_path, filename=csv_path.name)
+
+    @app.get("/download/report")
+    async def download_report() -> FileResponse:
+        paths = await asyncio.to_thread(service.report)
+        md_path = Path(paths["markdown_path"])
+        return FileResponse(md_path, filename=md_path.name, media_type="text/markdown; charset=utf-8")
 
     @app.get("/api/log")
     async def recent_log() -> dict:
