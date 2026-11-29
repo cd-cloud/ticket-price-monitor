@@ -232,13 +232,17 @@ function ensureTaskDetailDrawer() {
 }
 
 function renderPriceHistorySparkline(points, targetPrice = null) {
-  const valid = (points || []).filter((item) => Number.isFinite(Number(item.price)));
+  const valid = (points || []).filter((item) => (
+    item && item.price !== null && item.price !== undefined && item.price !== "" && Number.isFinite(Number(item.price))
+  ));
   if (!valid.length) {
     return '<p class="muted">暂无历史价格快照。</p>';
   }
+  const hasTarget = targetPrice !== null && targetPrice !== undefined && targetPrice !== "" && Number.isFinite(Number(targetPrice));
+  const numericTarget = hasTarget ? Number(targetPrice) : null;
   const prices = valid.map((item) => Number(item.price));
-  const minVal = Math.min(...prices, ...(Number.isFinite(Number(targetPrice)) ? [Number(targetPrice)] : []));
-  const maxVal = Math.max(...prices, ...(Number.isFinite(Number(targetPrice)) ? [Number(targetPrice)] : []));
+  const minVal = Math.min(...prices, ...(hasTarget ? [numericTarget] : []));
+  const maxVal = Math.max(...prices, ...(hasTarget ? [numericTarget] : []));
   const span = Math.max(maxVal - minVal, 1);
   const width = 460;
   const height = 136;
@@ -258,8 +262,8 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
     </circle>
   `).join("");
   let targetLine = "";
-  if (targetPrice != null && Number.isFinite(Number(targetPrice))) {
-    const ty = Number((padY + innerH - ((Number(targetPrice) - minVal) / span) * innerH).toFixed(1));
+  if (hasTarget) {
+    const ty = Number((padY + innerH - ((numericTarget - minVal) / span) * innerH).toFixed(1));
     targetLine = `<line x1="${padX}" y1="${ty}" x2="${width - padX}" y2="${ty}" class="history-target-line" />`;
   }
   const currency = valid[valid.length - 1].currency || "CNY";
@@ -279,7 +283,7 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
       </svg>
       <div class="history-chart-axis">
         <span>${escapeHtml(formatQueryDate(valid[0].observed_at))}</span>
-        <span>区间 ${escapeHtml(currency)} ${Math.min(...prices).toFixed(0)} - ${Math.max(...prices).toFixed(0)}${targetPrice != null ? ` · 目标 ≤ ${escapeHtml(targetPrice)}` : ""}</span>
+        <span>区间 ${escapeHtml(currency)} ${Math.min(...prices).toFixed(0)} - ${Math.max(...prices).toFixed(0)}${hasTarget ? ` · 目标 ≤ ${escapeHtml(numericTarget)}` : ""}</span>
         <span>${escapeHtml(formatQueryDate(valid[valid.length - 1].observed_at))}</span>
       </div>
     </div>
@@ -372,14 +376,20 @@ function renderProviderOptions(providers) {
   const container = document.getElementById("providerCheckboxes");
   const filter = document.getElementById("providerFilter");
   const selectedFilter = filter.value;
+  const existingInputs = typeof container.querySelectorAll === "function"
+    ? Array.from(container.querySelectorAll('input[type="checkbox"]'))
+    : [];
+  const hadExisting = existingInputs.length > 0;
+  const previouslyChecked = new Set(existingInputs.filter((input) => input.checked).map((input) => input.value));
   container.innerHTML = "";
   filter.innerHTML = '<option value="">全部</option>';
 
   for (const provider of providers) {
+    const isChecked = !hadExisting || previouslyChecked.has(provider);
     const wrapper = document.createElement("label");
     wrapper.className = "provider-pill";
     wrapper.innerHTML = `
-      <input type="checkbox" name="providers" value="${escapeHtml(provider)}" checked />
+      <input type="checkbox" name="providers" value="${escapeHtml(provider)}"${isChecked ? " checked" : ""} />
       <span>${escapeHtml(provider)}</span>
     `;
     container.appendChild(wrapper);
@@ -797,8 +807,10 @@ function renderTaskGroupRow(group) {
   const runTitle = summary.expired ? 'title="航线日期较早，请更新日期后查询"' : "";
   const routePreview = summary.tasks.slice(0, 4).map(taskRouteDisplay).join(" / ");
   const expanded = dashboardState.expandedTaskGroups instanceof Set && dashboardState.expandedTaskGroups.has(group.key);
+  const hitCount = summary.tasks.filter((task) => task.target_price_hit).length;
+  const hitBadge = hitCount ? `<span class="price-change-pill target-hit">${hitCount} 条已达标</span>` : "";
   const row = document.createElement("tr");
-  row.className = `multi-city-group-row${expanded ? " is-expanded" : ""}`;
+  row.className = `multi-city-group-row${expanded ? " is-expanded" : ""}${hitCount ? " target-hit-row" : ""}`;
   row.innerHTML = `
     <td>${groupStatusBadge(summary)}</td>
     <td>${escapeHtml(providerLabel(group.provider))}</td>
@@ -808,7 +820,13 @@ function renderTaskGroupRow(group) {
     </td>
     <td>${escapeHtml(summary.dates.join(" / ") || "-")}</td>
     <td>${escapeHtml(cabinLabel(sampleTask.cabin))}<br><span class="muted">${escapeHtml(transferPolicyLabel(sampleTask.transfer_policy || "any"))} · ${summary.origins.length} 个出发地 / ${summary.destinations.length} 个目的地</span></td>
-    <td>${bestLabel}<br><span class="muted">${summary.priced.length}/${summary.tasks.length} 已有价格</span></td>
+    <td>
+      <div class="price-cell">
+        <strong>${bestLabel}</strong>
+        ${hitBadge}
+        <span class="muted">${summary.priced.length}/${summary.tasks.length} 已有价格</span>
+      </div>
+    </td>
     <td>${escapeHtml(formatQueryTime(best?.last_query_time || sampleTask.last_query_time))}</td>
     <td>
       <button class="ghost compact" type="button" data-task-action="toggle-group-expand" data-group-key="${escapeHtml(group.key)}" aria-expanded="${expanded ? "true" : "false"}">
@@ -834,9 +852,10 @@ function renderTaskGroupDetailRow(group) {
         <strong>${escapeHtml(taskRouteDisplay(task))}</strong>
         <span>${escapeHtml(task.itinerary_summary || task.departure_date || "-")}</span>
       </div>
-      <div>
+      <div class="price-cell">
         <strong>${task.latest_price ? `${escapeHtml(task.currency)} ${escapeHtml(task.latest_price)}` : "暂无"}</strong>
         ${renderPriceChangePill(task)}
+        ${renderTargetPricePill(task)}
       </div>
       <div>${escapeHtml(formatQueryTime(task.last_query_time))}</div>
       <div>${detailButton(task)}</div>
@@ -857,6 +876,12 @@ function renderTasks(tasks) {
   const body = document.getElementById("taskTableBody");
   renderTaskViewTabs(tasks);
   renderTaskSummary(filtered);
+  if (dashboardState.expandedTaskGroups instanceof Set) {
+    const validGroupKeys = new Set(displayRows.filter((item) => item.type === "task_group").map((item) => item.key));
+    for (const key of Array.from(dashboardState.expandedTaskGroups)) {
+      if (!validGroupKeys.has(key)) dashboardState.expandedTaskGroups.delete(key);
+    }
+  }
   const expandedKeys = dashboardState.expandedTaskGroups instanceof Set
     ? Array.from(dashboardState.expandedTaskGroups).sort()
     : [];

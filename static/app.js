@@ -5,7 +5,10 @@ function handleUiError(error, fallback = "操作失败") {
 
 document.getElementById("logoutBtn")?.addEventListener("click", async () => {
   try {
-    await fetchApi("/api/session/logout", { method: "POST" });
+    const response = await fetchApi("/api/session/logout", { method: "POST" });
+    if (!response.ok) {
+      throw new Error(await responseErrorMessage(response, "退出登录失败"));
+    }
     window.location.replace("/");
   } catch (error) {
     handleUiError(error, "退出登录失败");
@@ -34,6 +37,10 @@ document.getElementById("departureDateInput").addEventListener("change", () => {
   syncProviderCapabilities();
 });
 document.getElementById("returnDateInput").addEventListener("change", () => {
+  syncRoundTripDateBounds("return");
+  syncProviderCapabilities();
+});
+document.getElementById("returnDateInput").addEventListener("input", () => {
   syncRoundTripDateBounds("return");
   syncProviderCapabilities();
 });

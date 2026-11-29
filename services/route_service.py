@@ -14,6 +14,7 @@ from core.config_manager import (
     RouteSegment,
     normalize_airport_code,
     normalize_transfer_policy,
+    parse_target_price,
 )
 from services.route_expander import (
     MAX_GROUP_LABEL_LENGTH,
@@ -146,8 +147,13 @@ class RouteService:
                 )
             if "auto_query_enabled" in payload and type(payload["auto_query_enabled"]) is not bool:
                 raise ValueError("auto_query_enabled must be a boolean.")
+            previous_group_id = str(payload.get("previous_group_id") or "").strip()
+            effective_payload = dict(payload)
+            if previous_group_id and not str(effective_payload.get("group_id") or "").strip():
+                effective_payload["group_id"] = previous_group_id
+
             routes_to_add = expand_route_payload(
-                payload,
+                effective_payload,
                 auto_query_interval_hours=self.auto_query_interval_hours,
             )
             if not routes_to_add:
@@ -155,9 +161,27 @@ class RouteService:
             for route in routes_to_add:
                 self._validate_route(route)
 
-            previous_group_id = str(payload.get("previous_group_id") or "").strip()
             group_id = routes_to_add[0].group_id
             route_keys_to_add = {item.route_key for item in routes_to_add}
+            existing_group_routes = [
+                route for route in config.routes
+                if (previous_group_id and route.group_id == previous_group_id)
+                or (group_id and route.group_id == group_id)
+                or route.route_key in route_keys_to_add
+            ]
+            if "auto_query_enabled" not in payload and existing_group_routes:
+                existing_by_key = {route.route_key: route for route in existing_group_routes}
+                all_auto_enabled = all(route.auto_query_enabled for route in existing_group_routes)
+                for route in routes_to_add:
+                    prior = existing_by_key.get(route.route_key)
+                    if prior is not None:
+                        route.auto_query_enabled = prior.auto_query_enabled
+                        route.auto_query_interval_hours = prior.auto_query_interval_hours
+                        route.auto_query_next_run_at = prior.auto_query_next_run_at
+                    elif all_auto_enabled:
+                        route.auto_query_enabled = True
+                        route.auto_query_interval_hours = self.auto_query_interval_hours
+
             routes = [
                 route for route in config.routes
                 if not (
@@ -336,17 +360,7 @@ class RouteService:
 
     @staticmethod
     def _parse_target_price(value: Any) -> float | None:
-        if value in (None, ""):
-            return None
-        if isinstance(value, bool):
-            raise ValueError("target_price must be a positive number.")
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("target_price must be a positive number.") from exc
-        if not (0 < numeric <= 1000000):
-            raise ValueError("target_price must be between 1 and 1000000.")
-        return round(numeric, 2)
+        return parse_target_price(value)
 
     @staticmethod
     def _segments_from_payload(segments_payload: list[Any]) -> list[RouteSegment]:

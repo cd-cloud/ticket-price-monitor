@@ -78,11 +78,16 @@ function renderSessionHints(hints = []) {
   notifyComplete(loginHints[0].message, { kind: "warning", durationMs: 5200 });
 }
 
+let activeConfirmCleanup = null;
+
 function confirmAction(message, options = {}) {
   if (typeof document === "undefined" || !document.body) {
     return Promise.resolve(typeof window !== "undefined" && typeof window.confirm === "function"
       ? window.confirm(message)
       : true);
+  }
+  if (activeConfirmCleanup) {
+    activeConfirmCleanup(false);
   }
   return new Promise((resolve) => {
     let dialog = document.getElementById("appConfirmDialog");
@@ -115,7 +120,11 @@ function confirmAction(message, options = {}) {
     okBtn.className = options.danger ? "primary danger-fill" : "primary";
     dialog.hidden = false;
 
+    let settled = false;
     const finish = (accepted) => {
+      if (settled) return;
+      settled = true;
+      activeConfirmCleanup = null;
       dialog.hidden = true;
       dialog.removeEventListener("click", onClick);
       document.removeEventListener("keydown", onKeydown);
@@ -132,8 +141,25 @@ function confirmAction(message, options = {}) {
       if (event.key === "Escape") {
         event.preventDefault();
         finish(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = [cancelBtn, okBtn].filter((btn) => btn && !btn.disabled);
+      if (!controls.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
       }
     };
+    activeConfirmCleanup = finish;
     dialog.addEventListener("click", onClick);
     document.addEventListener("keydown", onKeydown);
     (options.danger ? cancelBtn : okBtn).focus({ preventScroll: true });

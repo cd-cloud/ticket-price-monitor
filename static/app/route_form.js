@@ -154,9 +154,9 @@ function syncRoundTripDateBounds(changedField = "") {
   departure.max = returnDate.value ? shiftDateInputValue(returnDate.value, -1) : "";
   returnDate.max = "";
 
-  if (changedField === "departure" && departure.value) {
+  if (changedField === "departure" && departure.value && returnDate.value) {
     const earliestReturn = shiftDateInputValue(departure.value, 1);
-    if (!returnDate.value || returnDate.value < earliestReturn) {
+    if (returnDate.value < earliestReturn) {
       returnDate.value = earliestReturn;
     }
   }
@@ -332,20 +332,35 @@ function fillRouteGroupForm(groupId) {
   if (first.route_type === "multi_city") {
     const segmentCount = Math.max(...routes.map((item) => (item.segments || []).length), 2);
     const mergedSegments = [];
+    let cartesianEstimate = 1;
+    let maxSegCount = 1;
     for (let i = 0; i < segmentCount; i += 1) {
       const segs = routes.map((item) => (item.segments || [])[i]).filter(Boolean);
       const origins = Array.from(new Set(segs.map((seg) => seg.origin).filter(Boolean)));
       const destinations = Array.from(new Set(segs.map((seg) => seg.destination).filter(Boolean)));
+      const count = Math.max(1, origins.length) * Math.max(1, destinations.length);
+      cartesianEstimate *= count;
+      maxSegCount = Math.max(maxSegCount, count);
       mergedSegments.push({
         origin: origins.join("/"),
         destination: destinations.join("/"),
         departure_date: segs[0]?.departure_date || "",
       });
     }
+    const modeSelect = document.getElementById("expansionModeSelect");
+    if (modeSelect) {
+      modeSelect.value = (cartesianEstimate > routes.length && maxSegCount === routes.length) ? "paired" : "cartesian";
+    }
     renderSegmentRows(mergedSegments);
   } else {
     const origins = Array.from(new Set(routes.map((item) => item.origin).filter(Boolean)));
     const destinations = Array.from(new Set(routes.map((item) => item.destination).filter(Boolean)));
+    const modeSelect = document.getElementById("expansionModeSelect");
+    if (modeSelect) {
+      modeSelect.value = (origins.length * destinations.length > routes.length && Math.max(origins.length, destinations.length) === routes.length)
+        ? "paired"
+        : "cartesian";
+    }
     document.getElementById("originInput").value = origins[0] || "";
     document.getElementById("destinationInput").value = destinations[0] || "";
     document.getElementById("originOptionsInput").value = origins.join("/");

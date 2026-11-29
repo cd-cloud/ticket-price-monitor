@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import tempfile
 import threading
@@ -227,7 +228,7 @@ def _read_json_with_fingerprint(path: Path) -> tuple[dict[str, Any], str]:
     return json.loads(data.decode("utf-8")), hashlib.sha256(data).hexdigest()
 
 
-def _parse_target_price(value: Any) -> float | None:
+def parse_target_price(value: Any) -> float | None:
     if value in (None, ""):
         return None
     if isinstance(value, bool):
@@ -236,9 +237,12 @@ def _parse_target_price(value: Any) -> float | None:
         numeric = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError("target_price must be a positive number.") from exc
-    if not (0 < numeric <= 1000000):
+    if not math.isfinite(numeric) or not (1 <= numeric <= 1000000):
         raise ValueError("target_price must be between 1 and 1000000.")
     return round(numeric, 2)
+
+
+_parse_target_price = parse_target_price
 
 
 def _parse_fallbacks(value: Any) -> list[str]:

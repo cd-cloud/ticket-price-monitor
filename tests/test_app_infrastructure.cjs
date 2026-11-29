@@ -300,7 +300,7 @@ test('workspace tab persistence writes and reads the same localStorage key with 
   assert.equal(vm.runInContext('workspaceState.activeTab', reloaded), 'tail');
 });
 
-test('renderPriceHistorySparkline renders SVG trend line and escapes labels', () => {
+test('renderPriceHistorySparkline renders SVG trend line, ignores null targetPrice/prices and escapes labels', () => {
   const commonSource = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
   const dashboardSource = fs.readFileSync(path.join(__dirname, '../static/app/dashboard.js'), 'utf8');
   const ctx = vm.createContext({window: {}, Intl, Date, JSON, Number, String, Boolean, Array, Set, Map});
@@ -314,5 +314,40 @@ test('renderPriceHistorySparkline renders SVG trend line and escapes labels', ()
   assert.ok(html.includes('history-chart-line'));
   assert.ok(html.includes('history-target-line'));
   assert.ok(!html.includes('<img src=x>'));
+
+  // Without targetPrice, y-axis must scale to [800, 900], NOT down to 0.
+  const noTargetHtml = vm.runInContext(`renderPriceHistorySparkline([
+    {observed_at: '2099-01-01T00:00:00Z', price: null, currency: 'CNY'},
+    {observed_at: '2099-01-02T00:00:00Z', price: 800, currency: 'CNY'},
+    {observed_at: '2099-01-03T00:00:00Z', price: 900, currency: 'CNY'}
+  ], null)`, ctx);
+  assert.ok(!noTargetHtml.includes('history-target-line'));
+  // Lowest price (800) should map to bottom of plot area (padY + innerH = 120), highest (900) to top (16).
+  assert.ok(noTargetHtml.includes('points="16,120 444,16"'));
 });
+
+test('syncRoundTripDateBounds does not auto-fill returnDate for one-way edits', () => {
+  const routeFormSource = fs.readFileSync(path.join(__dirname, '../static/app/route_form.js'), 'utf8');
+  const elements = {
+    routeTypeSelect: {value: 'one_way'},
+    departureDateInput: {value: '2099-06-10', min: '', max: ''},
+    returnDateInput: {value: '', min: '', max: ''},
+  };
+  const ctx = vm.createContext({
+    Date,
+    Number,
+    String,
+    Boolean,
+    document: {getElementById: id => elements[id] || null},
+  });
+  vm.runInContext(routeFormSource, ctx);
+  vm.runInContext('syncRoundTripDateBounds("departure")', ctx);
+  assert.equal(elements.returnDateInput.value, '');
+
+  // When returnDate IS set and earlier than departure + 1, it is pushed forward.
+  elements.returnDateInput.value = '2099-06-09';
+  vm.runInContext('syncRoundTripDateBounds("departure")', ctx);
+  assert.equal(elements.returnDateInput.value, '2099-06-11');
+});
+
 

@@ -8,7 +8,13 @@ import json
 import re
 from typing import Any
 
-from core.config_manager import RouteQuery, RouteSegment, normalize_airport_code, normalize_transfer_policy
+from core.config_manager import (
+    RouteQuery,
+    RouteSegment,
+    normalize_airport_code,
+    normalize_transfer_policy,
+    parse_target_price,
+)
 
 
 CITY_SPLIT_PATTERN = re.compile(r"[/,，、;\s]+")
@@ -296,7 +302,7 @@ def _base_route(
         auto_query_next_run_at=str(payload.get("auto_query_next_run_at") or "").strip() or None,
         group_id=group_id,
         group_label=group_label,
-        target_price=_parse_optional_target_price(payload.get("target_price")),
+        target_price=parse_target_price(payload.get("target_price")),
     )
 
 
@@ -324,22 +330,8 @@ def _multi_city_route(
         auto_query_next_run_at=str(payload.get("auto_query_next_run_at") or "").strip() or None,
         group_id=group_id,
         group_label=group_label,
-        target_price=_parse_optional_target_price(payload.get("target_price")),
+        target_price=parse_target_price(payload.get("target_price")),
     )
-
-
-def _parse_optional_target_price(value: Any) -> float | None:
-    if value in (None, ""):
-        return None
-    if isinstance(value, bool):
-        raise ValueError("target_price must be a positive number.")
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("target_price must be a positive number.") from exc
-    if not (0 < numeric <= 1000000):
-        raise ValueError("target_price must be between 1 and 1000000.")
-    return round(numeric, 2)
 
 
 def _bounded_list(value: Any, *, maximum: int, label: str) -> list[Any]:

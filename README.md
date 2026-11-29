@@ -132,15 +132,18 @@ GET /api/browser-session/diagnostics
 
 ```text
 main.py                    # CLI 入口
-web_ui.py                  # FastAPI 路由
-app_service.py             # 应用编排
-browser_automation.py      # 浏览器自动化协调
-backends/                  # 浏览器后端
-providers/                 # 各平台查询与解析
+core/                      # 配置、SQLite 存储、私密文件权限与报告分析
+services/                  # 应用编排、查询、航线 CRUD、报告与档案服务
+browser/                   # 浏览器自动化协调、环境/指纹与会话治理
+backends/                  # 浏览器后端（Chrome/Playwright/可选反检测）
+providers/                 # 各平台查询与解析（携程/飞猪/Priceline/国航）
+tail/                      # 甩尾发现模型、批次任务、历史与定时
+experiments/               # 国航隔离实验工作台与访问保护
+scheduling/                # 后台 12h 错峰轮询与定时调度
+web/                       # FastAPI 路由与控制台数据组装
+tools/                     # 本地/内部 smoke 与工具脚本
 static/                    # Web UI JS/CSS
 templates/                 # Web UI 模板
-data_storage.py            # SQLite 读写
-analyzer.py                # CSV 和 Markdown 报告
 runtime/                   # 本地运行数据，不应提交
 output/                    # 导出报告，不应提交
 ```

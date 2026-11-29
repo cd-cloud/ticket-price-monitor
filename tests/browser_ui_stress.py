@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from fastapi.testclient import TestClient
 from playwright.async_api import async_playwright
+from providers.registry import provider_registry_payload
 from web.web_ui import create_app
 from test_tail_improvements import known_terms, quote
 from test_web_ui_validation import write_config
@@ -48,14 +49,17 @@ def dashboard_payload():
             "segments": segments, "auto_query_enabled": index % 4 == 0,
             "auto_query_interval_hours": 12, "auto_query_next_run_at": "2027-06-01T01:00:00Z",
             "group_id": group, "group_label": f"长线组合 {index}" if group else None,
+            "target_price": 600 if index % 5 == 0 else None,
         }
         routes.append(route)
+        latest_price = 500 + index if index % 7 else None
         tasks.append({
             **route, "provider": provider, "route_display": f"{origin}->{destination}",
             "multi_city_segments": segments, "segment_count": 2 if multi else 1,
             "itinerary_summary": "北京 -> 上海 -> 广州" if multi else "",
             "status": "error" if index % 11 == 0 else "expired" if index % 13 == 0 else "ok",
-            "latest_price": 500 + index if index % 7 else None, "currency": "CNY",
+            "latest_price": latest_price, "currency": "CNY",
+            "target_price_hit": bool(route["target_price"] and latest_price and latest_price <= route["target_price"]),
             "last_query_time": "2027-05-01T01:00:00Z", "last_error": "模拟平台返回了一段需要展示的较长错误信息" if index % 11 == 0 else "",
             "is_expired": index % 13 == 0, "lowest_flight_no": "CA1001" if index % 7 else "",
             "lowest_departure_time": "09:00" if index % 7 else "",
@@ -63,6 +67,7 @@ def dashboard_payload():
         })
     return {
         "tasks": tasks, "routes": routes, "provider_options": ["ctrip", "feizhu"],
+        "provider_registry": provider_registry_payload(),
         "cabin_options": ["economy", "business"], "last_run": {"running": False, "saved": 0, "errors": []},
         "run_feedback": {"progress": {"running": False}, "changes": {}}, "session_hints": [],
     }
@@ -142,6 +147,18 @@ async def run(output: Path):
                     job_id = url.path.rsplit("/", 1)[-1]
                     job = next((item for item in jobs if item["job_id"] == job_id), jobs[0])
                     return await route.fulfill(status=200, json=job)
+                if url.path.startswith("/api/routes/") and url.path.endswith("/history"):
+                    return await route.fulfill(status=200, json={
+                        "route_key": "route-1",
+                        "provider": "ctrip",
+                        "target_price": 600,
+                        "stats": {"count": 3, "min_price": 510, "max_price": 680, "avg_price": 590, "latest_price": 510, "currency": "CNY"},
+                        "points": [
+                            {"id": 1, "provider": "ctrip", "price": 680, "currency": "CNY", "observed_at": "2027-04-29T01:00:00Z", "flight_no": "CA1001", "departure_time": "09:00"},
+                            {"id": 2, "provider": "ctrip", "price": 580, "currency": "CNY", "observed_at": "2027-04-30T01:00:00Z", "flight_no": "CA1001", "departure_time": "09:00"},
+                            {"id": 3, "provider": "ctrip", "price": 510, "currency": "CNY", "observed_at": "2027-05-01T01:00:00Z", "flight_no": "CA1001", "departure_time": "09:00"},
+                        ],
+                    })
                 if url.path == "/api/tail-discovery/results":
                     if slow_quotes["enabled"]:
                         await asyncio.sleep(0.05)

@@ -143,9 +143,8 @@ This directory is its own Git repository. Local runtime, output, credentials, br
 ## Known Cleanup Priorities
 
 1. Add provider modules for any provider that still relies on generic fallback behavior.
-2. Continue slimming `app_service.py` by moving route CRUD helpers or legacy CLI paths into smaller modules.
-3. Remove or quarantine legacy execution paths after confirming they are no longer needed:
-   `run_once_via_cli`, `start_run_cycle_via_cli`, `run_cycle_worker.cmd`, and possibly `scheduler.py`.
+2. Continue splitting large modules (`core/data_storage.py`, `static/app.css`) by domain as features grow.
+3. Evaluate unifying `scheduling/scheduler.py` (CLI loop) and `scheduling/auto_worker.py` (Web UI worker).
 4. Clean historical encoding artifacts in old config selectors and any remaining old template text.
 5. Archive or delete old debug artifacts in `runtime/`, especially `multi_city_probe_*` and large
    live-result JSON files.

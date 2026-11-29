@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 templates = Jinja2Templates(directory=str(ROOT / "templates"))
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 UI_TOKEN_COOKIE = "flight_tracker_ui_token"
-PUBLIC_UI_PATHS = {"/", "/api/health", "/api/session"}
+PUBLIC_UI_PATHS = {"/", "/api/health", "/api/session", "/api/session/logout"}
 LOGGER = logging.getLogger(__name__)
 
 
@@ -368,17 +368,24 @@ def create_app(config_path: str | None = None) -> FastAPI:
             routes = service.list_routes()
             if provider and not any(provider in (route.get("providers") or []) for route in routes):
                 raise HTTPException(status_code=404, detail="Provider not found in routes")
-            if service.is_query_busy():
+            if not service.try_claim_background_query():
                 raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
 
             def run_and_report() -> None:
                 try:
-                    service.run_once_blocking(provider)
-                    service.report()
+                    result = service.run_once_blocking(provider)
+                    if not (isinstance(result, dict) and result.get("running")):
+                        service.report()
                 except Exception:
                     LOGGER.exception("background run-once query failed: provider=%s", provider)
+                finally:
+                    service.release_background_query()
 
-            asyncio.create_task(asyncio.to_thread(run_and_report))
+            try:
+                asyncio.create_task(asyncio.to_thread(run_and_report))
+            except Exception:
+                service.release_background_query()
+                raise
             return {"running": True, "saved": 0, "errors": [], "provider": provider}
         except HTTPException:
             raise
@@ -393,17 +400,24 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="Route not found")
             if provider and provider not in (route.get("providers") or []):
                 raise HTTPException(status_code=404, detail="Provider not found in route")
-            if service.is_query_busy():
+            if not service.try_claim_background_query():
                 raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
 
             def run_and_report() -> None:
                 try:
-                    service.run_route_once_blocking(route_key, provider)
-                    service.report()
+                    result = service.run_route_once_blocking(route_key, provider)
+                    if not (isinstance(result, dict) and result.get("running")):
+                        service.report()
                 except Exception:
                     LOGGER.exception("background route query failed: route_key=%s provider=%s", route_key, provider)
+                finally:
+                    service.release_background_query()
 
-            asyncio.create_task(asyncio.to_thread(run_and_report))
+            try:
+                asyncio.create_task(asyncio.to_thread(run_and_report))
+            except Exception:
+                service.release_background_query()
+                raise
             return {"running": True, "saved": 0, "errors": [], "route_key": route_key, "provider": provider}
         except HTTPException:
             raise
@@ -418,21 +432,28 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="Route group not found")
             if provider and not any(provider in (route.get("providers") or []) for route in routes):
                 raise HTTPException(status_code=404, detail="Provider not found in route group")
-            if service.is_query_busy():
+            if not service.try_claim_background_query():
                 raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
 
             def run_and_report() -> None:
                 try:
-                    service.run_route_group_once_blocking(group_id, provider)
-                    service.report()
+                    result = service.run_route_group_once_blocking(group_id, provider)
+                    if not (isinstance(result, dict) and result.get("running")):
+                        service.report()
                 except Exception:
                     LOGGER.exception(
                         "background route group query failed: group_id=%s provider=%s",
                         group_id,
                         provider,
                     )
+                finally:
+                    service.release_background_query()
 
-            asyncio.create_task(asyncio.to_thread(run_and_report))
+            try:
+                asyncio.create_task(asyncio.to_thread(run_and_report))
+            except Exception:
+                service.release_background_query()
+                raise
             return {
                 "running": True,
                 "saved": 0,

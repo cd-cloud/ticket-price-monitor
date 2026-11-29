@@ -131,4 +131,7 @@ function updateWorkspaceTabs() {
     const option = tabs.querySelector(`[data-workspace-option="${key}"]`);
     if (button && option) option.textContent = `${button.firstChild.textContent.trim()}${value ? ` · ${value}` : ""}`;
   });
+  if (typeof renderGlobalRunStatus === "function") {
+    renderGlobalRunStatus(dashboardState.data.run_feedback?.progress || {});
+  }
 }

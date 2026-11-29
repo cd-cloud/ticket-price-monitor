@@ -8,7 +8,7 @@ from typing import Any
 
 from services.browser_profile_service import BrowserProfileService
 from core.config_manager import ConfigManager
-from web.dashboard_builder import build_dashboard_payload
+from web.dashboard_builder import build_dashboard_payload, parse_json_field, safe_float
 from core.data_storage import PriceRepository
 from experiments.experimental_query_service import ExperimentalQueryService
 from services.query_service import QueryService
@@ -93,6 +93,8 @@ class FlightPriceApplication:
         self.report_service = ReportService(config=self.config, repository=self.repository)
         self.browser_profile_service = BrowserProfileService(config=self.config, repository=self.repository)
         self._run_lock = threading.Lock()
+        self._background_dispatch_lock = threading.Lock()
+        self._background_query_active = False
         self.run_summary = RunSummaryStore()
         self.query_service = QueryService(
             config_manager=self.config_manager,
@@ -379,7 +381,6 @@ class FlightPriceApplication:
         provider: str | None = None,
         limit: int = 60,
     ) -> dict[str, Any]:
-        self.refresh_config()
         route = next((item for item in self.config.routes if item.route_key == route_key), None)
         legacy_key = getattr(route, "legacy_route_key", None) if route else None
         rows = self.repository.fetch_route_price_history(
@@ -390,25 +391,26 @@ class FlightPriceApplication:
         )
         points: list[dict[str, Any]] = []
         for row in rows:
-            raw = row.get("raw_payload") if isinstance(row.get("raw_payload"), dict) else {}
+            raw = parse_json_field(row.get("raw_payload"))
             best_offer = raw.get("best_offer") if isinstance(raw.get("best_offer"), dict) else {}
+            details = raw.get("flight_details") if isinstance(raw.get("flight_details"), list) else []
+            first_leg = details[0] if details and isinstance(details[0], dict) else {}
+            departure_time = best_offer.get("departure_time") or first_leg.get("departure_time") or raw.get("departure_time")
+            flight_no = first_leg.get("flight_no")
+            price = safe_float(row.get("price"))
             points.append(
                 {
                     "id": row.get("id"),
                     "provider": row.get("provider"),
-                    "price": row.get("price"),
+                    "price": price,
                     "currency": row.get("currency") or self.config.default_currency,
                     "observed_at": row.get("observed_at"),
-                    "departure_time": best_offer.get("departure_time"),
-                    "flight_no": (
-                        (raw.get("flight_details") or [{}])[0].get("flight_no")
-                        if isinstance(raw.get("flight_details"), list) and raw.get("flight_details")
-                        else None
-                    ),
+                    "departure_time": departure_time,
+                    "flight_no": flight_no,
                     "browser_backend": row.get("browser_backend"),
                 }
             )
-        prices = [float(item["price"]) for item in points if item.get("price") is not None]
+        prices = [item["price"] for item in points if item.get("price") is not None]
         stats = {
             "count": len(points),
             "min_price": min(prices) if prices else None,
@@ -458,7 +460,18 @@ class FlightPriceApplication:
         return self.browser_profile_service.browser_profiles()
 
     def is_query_busy(self) -> bool:
-        return self._run_lock.locked()
+        return self._background_query_active or self._run_lock.locked()
+
+    def try_claim_background_query(self) -> bool:
+        with self._background_dispatch_lock:
+            if self.is_query_busy():
+                return False
+            self._background_query_active = True
+            return True
+
+    def release_background_query(self) -> None:
+        with self._background_dispatch_lock:
+            self._background_query_active = False
 
     def _profile_maintenance(self, provider_name: str, operation) -> dict[str, Any]:
         if provider_name == "airchina":

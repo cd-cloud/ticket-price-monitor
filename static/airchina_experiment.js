@@ -651,7 +651,7 @@
     const confirmed = typeof confirmAction === "function"
       ? await confirmAction(message, { title: "解除国航查询暂停", confirmText: "确认解除" })
       : window.confirm(message);
-    if (!confirmed) return;
+    if (!confirmed || busy) return;
     busy = true;
     try {
       await request(`${base}/policy/resume`, {method:"POST", headers:{"Content-Type":"application/json"},
@@ -669,12 +669,13 @@
   }));
   cancelPrepare.addEventListener("click", () => sessionAction("/session/cancel-prepare", {method:"POST"}));
   deleteBackup.addEventListener("click", async () => {
+    if (sessionBusy) return;
     const message = "只删除本机加密登录态备份，不关闭浏览器、不清除 Chrome 持久档案。确定删除？";
     const confirmed = typeof confirmAction === "function"
       ? await confirmAction(message, { title: "删除登录态备份", confirmText: "确认删除", danger: true })
       : window.confirm(message);
-    if (confirmed) {
-      sessionAction("/session/backup", {method:"DELETE"});
+    if (confirmed && !sessionBusy) {
+      await sessionAction("/session/backup", {method:"DELETE"});
     }
   });
   resume.addEventListener("click", () => mutate(`${base}/${encodeURIComponent(selected)}/continue`));

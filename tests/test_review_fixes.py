@@ -177,12 +177,31 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 self.assertEqual({"authenticated": False}, logout.json())
                 self.assertEqual(401, client.get("/api/dashboard").status_code)
 
+                # Even with a stale/invalid token cookie, logout still clears the cookie cleanly.
+                client.cookies.set("flight_tracker_ui_token", "stale-rotated-token")
+                stale_logout = client.post("/api/session/logout")
+                self.assertEqual(200, stale_logout.status_code)
+                self.assertEqual({"authenticated": False}, stale_logout.json())
+
     def test_route_price_history_target_price_and_group_auto_query(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"
             _write_config(config_path)
 
             with TestClient(create_app(str(config_path))) as client:
+                # Reject fractional target prices below 1 that would round to 0.0 on disk.
+                bad_target = client.post(
+                    "/api/routes",
+                    json={
+                        "origin": "SHA",
+                        "destination": "PEK",
+                        "departure_date": "2099-08-01",
+                        "target_price": 0.001,
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(400, bad_target.status_code)
+
                 group_resp = client.post(
                     "/api/routes",
                     json={
@@ -208,6 +227,28 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 self.assertEqual(2, toggle.json()["updated"])
                 self.assertTrue(all(item["auto_query_enabled"] for item in toggle.json()["routes"]))
 
+                # Re-saving the edited group preserves group_id and auto_query_enabled.
+                edited_group = client.post(
+                    "/api/routes",
+                    json={
+                        "previous_group_id": group_id,
+                        "route_batch": True,
+                        "group_label": "华东去北京(改)",
+                        "origin_options": ["SHA", "HGH"],
+                        "destination_options": ["PEK"],
+                        "departure_date": "2099-08-01",
+                        "cabin": "economy",
+                        "passengers": 1,
+                        "target_price": 780,
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(200, edited_group.status_code)
+                edited_body = edited_group.json()
+                self.assertEqual(group_id, edited_body["group_id"])
+                self.assertTrue(all(item["auto_query_enabled"] for item in edited_body["routes"]))
+                self.assertEqual(780.0, edited_body["routes"][0]["target_price"])
+
                 repo = PriceRepository(Path(tmp_dir) / "runtime" / "test.db")
                 repo.insert_snapshot(
                     PriceSnapshot(
@@ -216,7 +257,11 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                         passengers=1, currency="CNY", price=950,
                         observed_at="2099-07-01T10:00:00Z", scraped_at="2099-07-01T10:00:00Z",
                         notes=[],
-                        raw_payload={"search_url": "https://flights.ctrip.com/online/list/oneway-sha-pek"},
+                        raw_payload={
+                            "search_url": "https://flights.ctrip.com/online/list/oneway-sha-pek",
+                            "best_offer": {"departure_time": "08:15"},
+                            "flight_details": [{"flight_no": "CA1501", "departure_time": "08:15"}],
+                        },
                     )
                 )
                 repo.insert_snapshot(
@@ -226,7 +271,11 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                         passengers=1, currency="CNY", price=760,
                         observed_at="2099-07-02T10:00:00Z", scraped_at="2099-07-02T10:00:00Z",
                         notes=[],
-                        raw_payload={"search_url": "https://flights.ctrip.com/online/list/oneway-sha-pek"},
+                        raw_payload={
+                            "search_url": "https://flights.ctrip.com/online/list/oneway-sha-pek",
+                            "best_offer": {"departure_time": "14:30"},
+                            "flight_details": [{"flight_no": "MU5102", "departure_time": "14:30"}],
+                        },
                     )
                 )
 
@@ -236,11 +285,49 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 self.assertEqual(2, hdata["stats"]["count"])
                 self.assertEqual(760.0, hdata["stats"]["min_price"])
                 self.assertEqual(950.0, hdata["stats"]["max_price"])
-                self.assertEqual(800.0, hdata["target_price"])
+                self.assertEqual(780.0, hdata["target_price"])
+                self.assertEqual("CA1501", hdata["points"][0]["flight_no"])
+                self.assertEqual("08:15", hdata["points"][0]["departure_time"])
+                self.assertEqual("MU5102", hdata["points"][1]["flight_no"])
+                self.assertEqual("14:30", hdata["points"][1]["departure_time"])
 
                 dashboard = client.get("/api/dashboard").json()
                 task = next(item for item in dashboard["tasks"] if item["route_key"] == route_key)
                 self.assertTrue(task["target_price_hit"])
+
+    def test_concurrent_run_once_dispatch_is_atomic(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            _write_config(config_path)
+
+            import threading
+
+            gate = threading.Event()
+            started = threading.Event()
+
+            def slow_run(*_args, **_kwargs):
+                started.set()
+                gate.wait(timeout=3)
+                return {"running": False, "saved": 0, "errors": []}
+
+            with TestClient(create_app(str(config_path))) as client:
+                created = client.post(
+                    "/api/routes",
+                    json={
+                        "origin": "SHA",
+                        "destination": "PEK",
+                        "departure_date": "2099-07-01",
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(200, created.status_code)
+                with patch("services.app_service.FlightPriceApplication.run_once_blocking", side_effect=slow_run), \
+                     patch("services.app_service.FlightPriceApplication.report", return_value={}):
+                    first = client.post("/api/run-once")
+                    second = client.post("/api/run-once")
+                    gate.set()
+                self.assertEqual(200, first.status_code)
+                self.assertEqual(409, second.status_code)
 
     def test_parse_json_or_jsonp_helper_in_response_capture(self) -> None:
         self.assertEqual({"ok": True}, parse_json_or_jsonp('{"ok": true}'))
