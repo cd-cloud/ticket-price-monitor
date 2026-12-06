@@ -28,8 +28,6 @@ class BrowserProfileService:
         return bool(provider.enabled or provider.name == "airchina")
 
     def browser_session_hints(self) -> list[dict[str, Any]]:
-        if self.config.browser_backend != "chrome":
-            return []
         from browser.browser_session_manager import BrowserSessionManager
 
         manager = BrowserSessionManager(self.config)
@@ -37,14 +35,17 @@ class BrowserProfileService:
         for provider in self.config.providers.values():
             if not self._profile_available(provider):
                 continue
+            backend_order = manager.backend_names_for_provider(provider)
+            if "chrome" not in backend_order:
+                continue
             health = manager.chrome_profile_health(provider, "chrome")
             if health.get("selected_ok"):
                 continue
             reason = str(health.get("selected_reason") or "")
-            if not health.get("selected_exists"):
-                message = f"{provider.name} 尚未创建 Chrome 登录档案，请先打开浏览器登录一次。"
-            elif health.get("locked"):
+            if health.get("locked") or health.get("any_locked"):
                 message = f"{provider.name} 的 Chrome 档案仍被打开占用，请先关闭该 Chrome 窗口再发起查询。"
+            elif not health.get("selected_exists"):
+                message = f"{provider.name} 尚未创建 Chrome 登录档案，请先打开浏览器登录一次。"
             else:
                 message = (
                     "国航主档案存在占用或健康异常；不会自动切换档案，请正常退出项目 Chrome 后检查。"

@@ -295,6 +295,15 @@ def _paired_multi_city_routes(
     return routes
 
 
+def _parse_target_currency(payload: dict[str, Any]) -> str:
+    raw = str(payload.get("target_currency") or "").strip().upper()
+    if not raw:
+        return "CNY"
+    if raw not in {"CNY", "USD"}:
+        raise ValueError("target_currency must be CNY or USD.")
+    return raw
+
+
 def _base_route(
     payload: dict[str, Any],
     group_id: str,
@@ -321,7 +330,7 @@ def _base_route(
         group_id=group_id,
         group_label=group_label,
         target_price=parse_target_price(payload.get("target_price")),
-        target_currency=str(payload.get("target_currency") or "CNY").strip().upper() or "CNY",
+        target_currency=_parse_target_currency(payload),
     )
 
 
@@ -350,7 +359,7 @@ def _multi_city_route(
         group_id=group_id,
         group_label=group_label,
         target_price=parse_target_price(payload.get("target_price")),
-        target_currency=str(payload.get("target_currency") or "CNY").strip().upper() or "CNY",
+        target_currency=_parse_target_currency(payload),
     )
 
 

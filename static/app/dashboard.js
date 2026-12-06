@@ -363,12 +363,13 @@ function showTaskDetail(routeKey, provider) {
       if (!summaryEl || !bodyEl) return;
       const stats = history.stats || {};
       summaryEl.textContent = stats.count
-        ? `共 ${stats.count} 条 · 最低 ${stats.currency || task.currency} ${stats.min_price} · 均价 ${stats.avg_price}`
+        ? `共 ${stats.count} 条 · ${stats.currency || task.currency} 最低 ${stats.min_price ?? "-"} · 均价 ${stats.avg_price ?? "-"}${stats.mixed_currencies ? `（仅统计 ${stats.currency} 口径，含其他币种历史）` : ""}`
         : "暂无历史记录";
       const matchingTarget = history.target_currency && history.target_currency !== (stats.currency || task.currency)
         ? null
         : history.target_price;
-      bodyEl.innerHTML = renderPriceHistorySparkline(history.points || [], matchingTarget);
+      const sameCurrencyPoints = (history.points || []).filter((pt) => (pt.currency || stats.currency) === (stats.currency || task.currency));
+      bodyEl.innerHTML = renderPriceHistorySparkline(sameCurrencyPoints, matchingTarget);
     })
     .catch((error) => {
       if (reqId !== taskDetailRequestId) return;
@@ -849,6 +850,7 @@ function renderTaskErrorSnippet(task) {
 
 function renderTaskRow(task) {
   const row = document.createElement("tr");
+  row.setAttribute("role", "row");
   if (task.target_price_hit) row.className = "target-hit-row";
   const transferPolicy = transferPolicyLabel(task.transfer_policy || "any");
   const airlines = task.preferred_airlines?.length ? task.preferred_airlines.join(", ") : "不限";
@@ -950,7 +952,7 @@ function renderTaskGroupRow(group) {
 function renderTaskGroupDetailRow(group) {
   const summary = summarizeTaskGroup(group);
   const detailRows = summary.tasks.map((task) => `
-    <div class="multi-city-detail-row${task.target_price_hit ? " target-hit-row" : ""}">
+    <div class="multi-city-detail-row${task.target_price_hit ? " target-hit-row" : ""}" role="group">
       <div>${statusBadge(task.status)}</div>
       <div>
         <strong>${escapeHtml(taskRouteDisplay(task))}</strong>
@@ -963,7 +965,7 @@ function renderTaskGroupDetailRow(group) {
         ${renderPriceChangePill(task)}
         ${renderTargetPricePill(task)}
       </div>
-      <div>${escapeHtml(formatQueryTime(task.last_query_time))}</div>
+      <div><span class="mobile-field-label muted">最近查询</span>${escapeHtml(formatQueryTime(task.last_query_time))}</div>
       <div>${detailButton(task)}</div>
       <div>
         <button class="ghost compact" type="button" data-task-action="run-route" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}" ${task.is_expired ? "disabled" : ""}>查询</button>
@@ -971,8 +973,9 @@ function renderTaskGroupDetailRow(group) {
     </div>
   `).join("");
   const detailRow = document.createElement("tr");
+  detailRow.setAttribute("role", "row");
   detailRow.className = "multi-city-group-detail-tr";
-  detailRow.innerHTML = `<td colspan="10"><div class="multi-city-detail-list">${detailRows}</div></td>`;
+  detailRow.innerHTML = `<td colspan="10" role="cell"><div class="multi-city-detail-list">${detailRows}</div></td>`;
   return detailRow;
 }
 
@@ -1010,12 +1013,18 @@ function renderTasks(tasks) {
 
   for (const rowItem of displayRows) {
     if (rowItem.type === "task_group") {
-      body.appendChild(renderTaskGroupRow(rowItem));
+      const groupRow = renderTaskGroupRow(rowItem);
+      groupRow.setAttribute("role", "row");
+      body.appendChild(groupRow);
       if (dashboardState.expandedTaskGroups instanceof Set && dashboardState.expandedTaskGroups.has(rowItem.key)) {
-        body.appendChild(renderTaskGroupDetailRow(rowItem));
+        const detailRow = renderTaskGroupDetailRow(rowItem);
+        detailRow.setAttribute("role", "row");
+        body.appendChild(detailRow);
       }
     } else {
-      body.appendChild(renderTaskRow(rowItem.task));
+      const taskRow = renderTaskRow(rowItem.task);
+      taskRow.setAttribute("role", "row");
+      body.appendChild(taskRow);
     }
   }
 }

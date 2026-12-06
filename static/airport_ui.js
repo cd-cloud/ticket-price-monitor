@@ -27,24 +27,29 @@ function airportSearchTokens(item) {
     .map((token) => String(token).toLowerCase());
 }
 
+const AIRPORT_PREFERRED_CODE_BY_CITY = {
+  "北京": "PEK", "上海": "SHA", "首尔": "ICN", "东京": "HND",
+  "大阪": "KIX", "台北": "TPE", "香港": "HKG", "伦敦": "LHR",
+  "巴黎": "CDG", "纽约": "JFK", "成都": "CTU", "西安": "XIY",
+};
+
 function matchAirportSuggestions(keyword) {
   const normalized = keyword.trim().toLowerCase();
   if (!normalized) return [];
-  const preference = { BJS: "PEK", SHA: "SHA", SEL: "ICN", TYO: "HND" };
   return AIRPORT_UI_SUGGESTIONS
-    .map((item) => ({ item, tokens: airportSearchTokens(item) }))
+    .map((item, index) => ({ item, index, tokens: airportSearchTokens(item) }))
     .filter(({ item, tokens }) => item.code.toLowerCase() === normalized || tokens.some((token) => token.includes(normalized)))
     .sort((left, right) => {
       const leftExact = airportSearchTokens(left.item).some((token) => token === normalized) ? 0 : 1;
       const rightExact = airportSearchTokens(right.item).some((token) => token === normalized) ? 0 : 1;
       if (leftExact !== rightExact) return leftExact - rightExact;
-      const preferred = preference[left.item.city] || null;
+      const preferred = AIRPORT_PREFERRED_CODE_BY_CITY[left.item.city] || null;
       if (preferred) {
         const lp = left.item.code === preferred ? 0 : 1;
         const rp = right.item.code === preferred ? 0 : 1;
         if (lp !== rp) return lp - rp;
       }
-      return left.item.code.localeCompare(right.item.code);
+      return left.index - right.index;
     })
     .slice(0, 8)
     .map(({ item }) => item);
@@ -56,6 +61,11 @@ function resolveAirportEntry(value) {
   const upper = normalized.toUpperCase();
   const directCodeMatch = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === upper);
   if (directCodeMatch) return directCodeMatch;
+  const trailingCode = normalized.match(/\(([A-Za-z]{3})\)\s*$/);
+  if (trailingCode) {
+    const codeEntry = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === trailingCode[1].toUpperCase());
+    if (codeEntry) return codeEntry;
+  }
   const lowered = normalized.toLowerCase();
   return matchAirportSuggestions(lowered).find((item) =>
     airportSearchTokens(item).some((token) => token === lowered)

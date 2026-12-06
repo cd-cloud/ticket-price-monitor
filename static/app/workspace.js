@@ -115,7 +115,7 @@ function updateWorkspaceTabs() {
   const routes = dashboardState.data.routes || [];
   const tasks = dashboardState.data.tasks || [];
   const tailRunning = tailState.job.items.some((job) => ACTIVE_TAIL_JOB_STATUSES.includes(job.status));
-  const profileWarnings = (browserProfileState.data.providers || []).filter((item) => item.chrome_profile && !item.chrome_profile.ok).length;
+  const profileWarnings = (browserProfileState.data.providers || []).filter((item) => item.chrome_profile && !item.chrome_profile.selected_ok).length;
   const counts = {
     routes: routes.length ? String(routes.length) : "",
     tasks: tasks.length ? String(tasks.length) : "",

@@ -121,7 +121,7 @@ async function selectTailJob(jobId) {
 function setTailResultView(view) {
   tailState.results.view = view === "history" ? "history" : "current";
   if (typeof showTailError === "function") showTailError("");
-  document.getElementById("tailConnectionStatus")?.setAttribute("hidden", "");
+  document.getElementById("tailConnectionStatus")?.toggleAttribute("hidden", !tailState.connection.unknown);
   if (tailState.job.activeId && tailState.job.selected?.job_id === tailState.job.activeId) renderTailJobProgress(tailState.job.selected);
   tailState.results.loaded = false;
   tailState.results.offset = 0;

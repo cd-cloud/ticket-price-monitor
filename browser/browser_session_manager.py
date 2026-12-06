@@ -287,6 +287,12 @@ class BrowserSessionManager:
         ok, reason = self._chrome_profile_is_healthy(profile_dir)
         selected_profile = self.selected_chrome_profile_name(provider, backend_name)
         selected_dir = self.persistent_profile_path_for_backend(provider, backend_name, selected_profile)
+        if provider.name != "airchina" and profile_dir.exists() and not selected_dir.exists():
+            # A missing recovery profile must not mask an open primary Chrome.
+            selected_profile = profile_name
+            selected_dir = profile_dir
+        entries = self.chrome_profile_entries(provider, backend_name)
+        any_locked = any(entry["locked"] for entry in entries)
         selected_ok, selected_reason = self._chrome_profile_is_healthy(selected_dir)
         locked = self.chrome_profile_is_locked(selected_dir)
         state = self._profile_state().get(provider.name, {}).get("chrome", {})
@@ -304,11 +310,12 @@ class BrowserSessionManager:
             "exists": profile_dir.exists(),
             "selected_exists": selected_dir.exists(),
             "locked": locked,
+            "any_locked": any_locked,
             "selected_ok": selected_ok,
             "selected_reason": selected_reason,
             "ok": ok,
             "reason": reason,
-            "profiles": self.chrome_profile_entries(provider, backend_name),
+            "profiles": entries,
         }
 
     def chrome_profile_entries(self, provider: ProviderConfig, backend_name: str | None = "chrome") -> list[dict[str, object]]:
@@ -326,6 +333,7 @@ class BrowserSessionManager:
                     "name": name,
                     "path": str(path),
                     "exists": path.exists(),
+                    "locked": self.chrome_profile_is_locked(path),
                     "ok": ok,
                     "reason": reason,
                     "is_recovery": name != base_name,

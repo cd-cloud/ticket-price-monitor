@@ -73,12 +73,16 @@ def build_dashboard_payload(
                     departure_date=route.departure_date,
                 )
             )
-            task_currency = display_latest["currency"] if display_latest else (
-                "USD" if provider_name == "priceline" else config.default_currency
+            task_currency = (
+                display_latest["currency"]
+                if display_latest
+                else (latest["currency"] if latest else ("USD" if provider_name == "priceline" else None))
             )
             target_price = getattr(route, "target_price", None)
             target_currency = str(getattr(route, "target_currency", None) or "CNY").upper()
-            target_currency_matches = task_currency.upper() == target_currency
+            target_currency_matches = bool(
+                task_currency is None or str(task_currency).upper() == target_currency
+            )
             tasks.append(
                 {
                     "provider": provider_name,
@@ -98,7 +102,7 @@ def build_dashboard_payload(
                     "latest_price_delta_amount": price_delta_amount(display_latest, display_previous),
                     "latest_price_delta_direction": price_delta_direction(display_latest, display_previous),
                     "stale_latest_price": latest["price"] if last_error and latest else None,
-                    "currency": task_currency,
+                    "currency": task_currency or config.default_currency,
                     "last_query_time": display_latest["observed_at"] if display_latest else None,
                     "last_saved_time": display_latest["scraped_at"] if display_latest else None,
                     "last_error": last_error,

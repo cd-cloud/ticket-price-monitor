@@ -37,6 +37,22 @@ ALLOWED_CABINS = {
     "first",
 }
 ALLOWED_TRANSFER_POLICIES = {"any", "direct_only", "transfer_only"}
+ALLOWED_TARGET_CURRENCIES = {"CNY", "USD"}
+
+
+def _route_completion_date(route: RouteQuery, *, today: date) -> bool:
+    candidates = [route.departure_date, route.return_date, *[seg.departure_date for seg in (route.segments or [])]]
+    parsed: list[date] = []
+    for value in candidates:
+        if not value:
+            continue
+        try:
+            parsed.append(datetime.strptime(str(value), "%Y-%m-%d").date())
+        except ValueError:
+            continue
+    return bool(parsed and max(parsed) < today)
+
+
 AIRPORT_CODE_PATTERN = re.compile(r"^[A-Z]{3}$")
 AIRLINE_CODE_PATTERN = re.compile(r"^[A-Z0-9]{2}$")
 MAX_PREFERRED_AIRLINES = 20
@@ -64,6 +80,7 @@ class RouteService:
 
     def list_routes(self) -> list[dict[str, Any]]:
         config = self.get_config()
+        today = self._today_for_config(config)
         return [
             {
                 "route_key": route.route_key,
@@ -79,13 +96,14 @@ class RouteService:
                 "providers": route.providers or list(config.providers.keys()),
                 "preferred_airlines": route.preferred_airlines or [],
                 "segments": [segment.to_dict() for segment in route.segments or []],
-                "auto_query_enabled": route.auto_query_enabled,
+                "auto_query_enabled": route.auto_query_enabled and not _route_completion_date(route, today=today),
                 "auto_query_interval_hours": route.auto_query_interval_hours,
-                "auto_query_next_run_at": route.auto_query_next_run_at,
+                "auto_query_next_run_at": None if _route_completion_date(route, today=today) else route.auto_query_next_run_at,
                 "group_id": route.group_id,
                 "group_label": route.group_label,
                 "target_price": route.target_price,
                 "target_currency": route.target_currency,
+                "is_expired": _route_completion_date(route, today=today),
             }
             for route in config.routes
         ]
@@ -320,10 +338,10 @@ class RouteService:
         target_price = self._parse_target_price(raw_target)
         target_currency = (
             str(payload["target_currency"]).strip().upper()
-            if payload.get("target_currency")
+            if str(payload.get("target_currency") or "").strip()
             else (existing_route.target_currency if existing_route else "CNY")
         )
-        if target_currency not in {"CNY", "USD"}:
+        if target_currency not in ALLOWED_TARGET_CURRENCIES:
             raise ValueError("target_currency must be CNY or USD.")
 
         if route_type == "multi_city" and segments:
@@ -401,6 +419,8 @@ class RouteService:
             raise ValueError(f"group_id must be at most {MAX_GROUP_ID_LENGTH} characters.")
         if route.group_label and len(route.group_label) > MAX_GROUP_LABEL_LENGTH:
             raise ValueError(f"group_label must be at most {MAX_GROUP_LABEL_LENGTH} characters.")
+        if route.target_currency not in ALLOWED_TARGET_CURRENCIES:
+            raise ValueError("target_currency must be CNY or USD.")
 
         providers = route.providers or []
         if not providers:

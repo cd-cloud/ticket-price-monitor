@@ -390,6 +390,7 @@ function fillRouteForm(routeKey) {
   enhanceAirportInputs(document.getElementById("routeForm"));
   syncAirportInputDisplays();
   updateRouteFormEditingBanner(`${routeLabel(route)} (${route.departure_date})`);
+  markFieldError(null, "");
   document.getElementById("routeForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -463,23 +464,24 @@ function fillRouteGroupForm(groupId) {
   enhanceAirportInputs(document.getElementById("routeForm"));
   syncAirportInputDisplays();
   updateRouteFormEditingBanner(`航线组「${first.group_label || groupId}」（${routes.length} 条）`);
+  markFieldError(null, "");
   document.getElementById("routeForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function markFieldError(input, message) {
   document.querySelectorAll(".field-invalid").forEach((el) => el.classList.remove("field-invalid"));
   const fieldError = document.getElementById("routeFieldError");
+  if (fieldError) {
+    fieldError.textContent = message || "";
+    fieldError.hidden = !message;
+  }
   if (input) {
     input.classList.add("field-invalid");
     const wrap = input.closest(".segment-row") || input.closest("label") || input.closest(".panel");
     if (wrap) wrap.scrollIntoView({ behavior: "smooth", block: "center" });
     window.setTimeout(() => input.focus({ preventScroll: true }), 250);
-  } else if (fieldError) {
+  } else if (message && fieldError) {
     fieldError.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-  if (fieldError) {
-    fieldError.textContent = message || "";
-    fieldError.hidden = !message;
   }
 }
 
@@ -492,12 +494,26 @@ function validateRouteFormFields() {
     const rows = Array.from(document.querySelectorAll(".segment-row"));
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
-      const origin = normalizeCode(row.querySelector(".segment-origin").value);
-      const destination = normalizeCode(row.querySelector(".segment-destination").value);
+      const originRaw = row.querySelector(".segment-origin").value.trim();
+      const destRaw = row.querySelector(".segment-destination").value.trim();
       const dateVal = row.querySelector(".segment-date").value;
-      if (!/^[A-Z]{3}$/.test(origin)) return markFieldError(row.querySelector(".segment-origin"), `请填写第 ${i + 1} 段的出发地（三字码或城市名）`), false;
-      if (!/^[A-Z]{3}$/.test(destination)) return markFieldError(row.querySelector(".segment-destination"), `请填写第 ${i + 1} 段的目的地（三字码或城市名）`), false;
-      if (origin === destination) return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段的出发地和目的地不能相同`), false;
+      if (!originRaw) return markFieldError(row.querySelector(".segment-origin"), `请填写第 ${i + 1} 段的出发地（三字码或城市名）`), false;
+      if (!destRaw) return markFieldError(row.querySelector(".segment-destination"), `请填写第 ${i + 1} 段的目的地（三字码或城市名）`), false;
+      if (!groupEnabled) {
+        const origin = normalizeCode(originRaw);
+        const destination = normalizeCode(destRaw);
+        if (!/^[A-Z]{3}$/.test(origin)) return markFieldError(row.querySelector(".segment-origin"), `请填写第 ${i + 1} 段的出发地（三字码或城市名）`), false;
+        if (!/^[A-Z]{3}$/.test(destination)) return markFieldError(row.querySelector(".segment-destination"), `请填写第 ${i + 1} 段的目的地（三字码或城市名）`), false;
+        if (origin === destination) return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段的出发地和目的地不能相同`), false;
+      } else {
+        const originOptions = parseCityList(originRaw);
+        const destOptions = parseCityList(destRaw);
+        if (!originOptions.length) return markFieldError(row.querySelector(".segment-origin"), `第 ${i + 1} 段请至少填写一个有效出发地`), false;
+        if (!destOptions.length) return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段请至少填写一个有效目的地`), false;
+        if (originOptions.length === 1 && destOptions.length === 1 && originOptions[0] === destOptions[0]) {
+          return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段的出发地和目的地不能相同`), false;
+        }
+      }
       if (!dateVal) return markFieldError(row.querySelector(".segment-date"), `请选择第 ${i + 1} 段的出发日期`), false;
     }
     for (let i = 1; i < rows.length; i += 1) {
@@ -613,7 +629,11 @@ async function submitRouteForm(event) {
     }
 
     resetRouteForm();
-    await fetchDashboard();
+    try {
+      await fetchDashboard();
+    } catch (refreshError) {
+      console.warn("route saved but dashboard refresh failed:", refreshError);
+    }
     if (!wasEditing && typeof showSavedRouteNextSteps === "function") {
       showSavedRouteNextSteps();
     } else {

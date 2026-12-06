@@ -410,14 +410,22 @@ class FlightPriceApplication:
                     "browser_backend": row.get("browser_backend"),
                 }
             )
-        prices = [item["price"] for item in points if item.get("price") is not None]
+        priced_points = [item for item in points if item.get("price") is not None]
+        by_currency: dict[str, list[float]] = {}
+        for item in priced_points:
+            by_currency.setdefault(str(item["currency"]).upper(), []).append(float(item["price"]))
+        latest_currency = points[-1]["currency"] if points else self.config.default_currency
+        active_prices = by_currency.get(str(latest_currency).upper(), [])
         stats = {
             "count": len(points),
-            "min_price": min(prices) if prices else None,
-            "max_price": max(prices) if prices else None,
-            "avg_price": round(sum(prices) / len(prices), 2) if prices else None,
-            "latest_price": prices[-1] if prices else None,
-            "currency": points[-1]["currency"] if points else self.config.default_currency,
+            "priced_count": len(priced_points),
+            "min_price": min(active_prices) if active_prices else None,
+            "max_price": max(active_prices) if active_prices else None,
+            "avg_price": round(sum(active_prices) / len(active_prices), 2) if active_prices else None,
+            "latest_price": active_prices[-1] if active_prices else None,
+            "currency": latest_currency,
+            "mixed_currencies": len(by_currency) > 1,
+            "currencies": sorted(by_currency),
         }
         return {
             "route_key": route_key,

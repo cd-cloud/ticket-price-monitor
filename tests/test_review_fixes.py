@@ -310,6 +310,72 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 self.assertFalse(usd_task["target_price_hit"])
                 self.assertTrue(usd_task["target_currency_mismatch"])
 
+    def test_failed_query_preserves_stale_currency_and_batch_target_currency_validation(self) -> None:
+        from web.dashboard_builder import build_dashboard_payload
+
+        route = RouteQuery(
+            origin="PEK", destination="SHA", departure_date="2099-08-01",
+            providers=["priceline"], target_price=100.0, target_currency="USD",
+        )
+        cfg = SimpleNamespace(
+            routes=[route],
+            providers={"priceline": SimpleNamespace(enabled=True)},
+            default_currency="CNY", timezone="Asia/Shanghai",
+        )
+        payload = build_dashboard_payload(
+            config=cfg, routes=[], snapshots=[{
+                "provider": "priceline", "route_key": route.route_key, "price": 90,
+                "currency": "USD", "observed_at": "2099-07-01T00:00:00Z",
+                "scraped_at": "2099-07-01T00:00:00Z",
+                "raw_payload": {"search_url": "https://www.priceline.com/flights"},
+            }],
+            report_paths={},
+            last_run_summary={"errors": [f"provider=priceline route={route.route_key} failed: timeout"]},
+            auto_query_interval_hours=12, auto_query_min_gap_minutes=10,
+        )
+        task = payload["tasks"][0]
+        self.assertEqual("USD", task["currency"])
+        self.assertEqual(90, task["stale_latest_price"])
+        self.assertFalse(task["target_currency_mismatch"])
+
+        # Unqueried task with USD target must not prematurely flag currency mismatch.
+        unqueried = build_dashboard_payload(
+            config=cfg, routes=[], snapshots=[], report_paths={},
+            last_run_summary={"errors": []},
+            auto_query_interval_hours=12, auto_query_min_gap_minutes=10,
+        )["tasks"][0]
+        self.assertFalse(unqueried["target_currency_mismatch"])
+
+        # Batch expansion rejects unsupported target_currency.
+        from services.route_expander import expand_route_payload
+        with self.assertRaisesRegex(ValueError, "target_currency"):
+            expand_route_payload(
+                {
+                    "origin_options": ["PEK", "PKX"], "destination_options": ["SHA"],
+                    "departure_date": "2099-08-01", "providers": ["ctrip"],
+                    "target_currency": "EUR",
+                },
+                auto_query_interval_hours=12,
+            )
+
+    def test_primary_locked_chrome_is_not_masked_by_missing_recovery(self) -> None:
+        from browser.browser_session_manager import BrowserSessionManager
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            primary = tmp_path / "browser_profiles" / "chrome" / "ctrip-v2"
+            primary.mkdir(parents=True)
+            (primary / "SingletonLock").write_text("locked", encoding="utf-8")
+            manager = BrowserSessionManager(SimpleNamespace(
+                runtime_dir=tmp_path, browser_backend="chrome", browser_backend_fallbacks=["playwright"],
+                providers={}, headless=True, browser_channel=None,
+            ))
+            provider = SimpleNamespace(name="ctrip", storage_state_file=tmp_path / "state.json")
+            health = manager.chrome_profile_health(provider, "chrome")
+            self.assertTrue(health["locked"])
+            self.assertTrue(health["any_locked"])
+            self.assertEqual("ctrip-v2", health["selected_profile_name"])
+
     def test_concurrent_run_once_dispatch_is_atomic(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

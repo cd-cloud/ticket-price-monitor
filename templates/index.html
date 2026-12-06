@@ -122,8 +122,8 @@
               <input id="passengersInput" name="passengers" type="number" min="1" max="9" value="1" required />
             </label>
 
-            <label>
-              目标价提醒（可选）
+            <div class="target-price-field">
+              <span class="field-label">目标价提醒（可选）</span>
               <div class="target-price-input-wrap">
                 <select id="targetCurrencyInput" aria-label="目标价币种">
                   <option value="CNY" selected>CNY</option>
@@ -131,7 +131,7 @@
                 </select>
                 <input id="targetPriceInput" name="target_price" type="number" min="1" max="1000000" step="1" aria-label="目标价金额" placeholder="达到或低于此价高亮，如 1200" />
               </div>
-            </label>
+            </div>
 
             <label class="span-2">
               航司偏好

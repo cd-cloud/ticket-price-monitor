@@ -128,6 +128,7 @@ test('dashboard render functions escape untrusted route and snapshot text', () =
       textContent: '',
       classList: {add() {}, toggle() {}},
       appendChild(child) { createdElements.push(child); },
+      setAttribute() {},
     };
   }
   const elementsById = {
@@ -355,7 +356,7 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
   const dashboardSource = fs.readFileSync(path.join(__dirname, '../static/app/dashboard.js'), 'utf8');
   const ctx = vm.createContext({
     window: {}, Intl, Date, JSON, Number, String, Boolean, Array, Set, Map,
-    document: {createElement: () => ({className: '', innerHTML: ''})},
+    document: {createElement: () => ({className: '', innerHTML: '', setAttribute() {}})},
     airportCodeDisplayText: code => String(code || ''),
   });
   vm.runInContext(commonSource, ctx);
@@ -401,6 +402,33 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
   })})`, ctx);
   assert.ok(acRow.innerHTML.includes('不含税起价'));
 });
+
+test('airport UI resolves Chinese cities to preferred airports and parses trailing codes', () => {
+  const airportSource = fs.readFileSync(path.join(__dirname, '../static/airport_ui.js'), 'utf8');
+  const ctx = vm.createContext({
+    window: {
+      AIRPORT_SUGGESTIONS: [
+        {code: 'BJS', city: '北京', airport: '北京城市', aliases: []},
+        {code: 'PEK', city: '北京', airport: '首都国际机场', aliases: []},
+        {code: 'PKX', city: '北京', airport: '大兴国际机场', aliases: []},
+        {code: 'PVG', city: '上海', airport: '浦东国际机场', aliases: []},
+        {code: 'SHA', city: '上海', airport: '虹桥国际机场', aliases: []},
+        {code: 'GMP', city: '首尔', airport: '金浦国际机场', aliases: []},
+        {code: 'ICN', city: '首尔', airport: '仁川国际机场', aliases: []},
+      ],
+      tailCandidateNames: {},
+    },
+    document: {addEventListener() {}},
+  });
+  vm.runInContext(airportSource, ctx);
+  assert.equal(vm.runInContext('resolveAirportCode("北京")', ctx), 'PEK');
+  assert.equal(vm.runInContext('resolveAirportCode("上海")', ctx), 'SHA');
+  assert.equal(vm.runInContext('resolveAirportCode("首尔")', ctx), 'ICN');
+  assert.equal(vm.runInContext('resolveAirportCode("北京 (PEK)")', ctx), 'PEK');
+  const meta = vm.runInContext('resolveAirportEntry("北京 (PEK)").code', ctx);
+  assert.equal(meta, 'PEK');
+});
+
 
 
 
