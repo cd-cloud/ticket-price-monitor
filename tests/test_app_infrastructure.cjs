@@ -427,6 +427,7 @@ test('airport UI resolves Chinese cities to preferred airports and parses traili
   assert.equal(vm.runInContext('resolveAirportCode("北京 (PEK)")', ctx), 'PEK');
   const meta = vm.runInContext('resolveAirportEntry("北京 (PEK)").code', ctx);
   assert.equal(meta, 'PEK');
+  assert.equal(vm.runInContext('resolveAirportEntry("首尔 (ICN)/釜山 (PUS)")', ctx), null);
 });
 
 

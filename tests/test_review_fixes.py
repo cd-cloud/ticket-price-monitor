@@ -376,6 +376,21 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
             self.assertTrue(health["any_locked"])
             self.assertEqual("ctrip-v2", health["selected_profile_name"])
 
+            # Quarantined primary must not be masked as healthy even if recovery is missing.
+            manager.mark_chrome_profile_polluted(provider, "chrome", profile_name="ctrip-v2", reason="login overlay")
+            (primary / "SingletonLock").unlink()
+            quarantined_health = manager.chrome_profile_health(provider, "chrome")
+            self.assertEqual("ctrip-v2-recovery", quarantined_health["selected_profile_name"])
+            self.assertFalse(quarantined_health["selected_ok"])
+            self.assertEqual("profile not created yet", quarantined_health["selected_reason"])
+            self.assertIn("ctrip-v2", quarantined_health["polluted_profiles"])
+
+            # When forced_profile points to an explicit recovery, show that recovery (not primary).
+            manager.set_chrome_profile_preference("ctrip", forced_profile="recovery")
+            forced_health = manager.chrome_profile_health(provider, "chrome")
+            self.assertIn("recovery", forced_health["selected_profile_name"])
+            self.assertFalse(forced_health["selected_ok"])
+
     def test_concurrent_run_once_dispatch_is_atomic(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

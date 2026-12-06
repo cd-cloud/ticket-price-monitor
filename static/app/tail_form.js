@@ -102,13 +102,13 @@ function tailQueryDiffers(saved, draft) {
     && normalize(key, saved[key]) !== normalize(key, draft[key]));
 }
 
-function tailDraftHasAnyValue(originEl) {
-  const origin = originEl || document.getElementById("tailOriginInput");
+function tailDraftHasAnyValue() {
+  const origin = document.getElementById("tailOriginInput");
   const transfer = document.getElementById("tailTransferInput");
   const date = document.getElementById("tailDateInput");
   if (!origin && !transfer && !date) return true;
   if (origin && origin.value === "" && !transfer?.value && !date?.value) {
-    return typeof tailState !== "undefined" && tailState.form?.touched;
+    return false;
   }
   return Boolean((origin?.value || "").trim() && (transfer?.value || "").trim() && (date?.value || "").trim());
 }
@@ -119,10 +119,6 @@ function updateTailRunAction() {
   if (!button) return;
   const busy = tailBusy();
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
-  const originEl = document.getElementById("tailOriginInput");
-  const hasAnyDraft = originEl && originEl.value === ""
-    ? (typeof tailState !== "undefined" && tailState.form?.touched)
-    : (!originEl || (originEl.value?.trim() && document.getElementById("tailTransferInput")?.value?.trim() && document.getElementById("tailDateInput")?.value));
   const differs = Boolean(job && tailQueryDiffers(job.payload || {}, buildTailQueryPayload()));
   button.classList.toggle("primary", !job || differs);
   button.classList.toggle("ghost", Boolean(job && !differs));
@@ -205,10 +201,8 @@ function updateTailResultContext() {
     parts.push(`${label}：${Number(p[key]) || zero}`);
   }
   snapshot.textContent = `${parts.join(" · ")}。任务未记录的设置无法比对；修改上方条件不会改写此任务。`;
-  const originEl = document.getElementById("tailOriginInput");
-  const hasAnyDraft = originEl && originEl.value === ""
-    ? (typeof tailState !== "undefined" && tailState.form?.touched)
-    : (!originEl || (originEl.value?.trim() && document.getElementById("tailTransferInput")?.value?.trim() && document.getElementById("tailDateInput")?.value));
+  const hasAnyDraft = !document.getElementById("tailOriginInput")
+    || Boolean(document.getElementById("tailOriginInput")?.value?.trim());
   if (hasAnyDraft && tailQueryDiffers(p, buildTailQueryPayload())) {
     notice.textContent = `${tailState.form.touched ? "查询条件已修改" : "上方待提交条件与此任务不同"}，下方仍为所选任务的结果。点击“使用新条件查询”才会使用新条件。`;
     notice.hidden = false;

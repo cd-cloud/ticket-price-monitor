@@ -287,16 +287,28 @@ class BrowserSessionManager:
         ok, reason = self._chrome_profile_is_healthy(profile_dir)
         selected_profile = self.selected_chrome_profile_name(provider, backend_name)
         selected_dir = self.persistent_profile_path_for_backend(provider, backend_name, selected_profile)
-        if provider.name != "airchina" and profile_dir.exists() and not selected_dir.exists():
-            # A missing recovery profile must not mask an open primary Chrome.
+        state = self._profile_state().get(provider.name, {}).get("chrome", {})
+        polluted_profiles = state.get("polluted_profiles") if isinstance(state.get("polluted_profiles"), dict) else {}
+        forced_profile = state.get("forced_profile")
+        # Only fall back to primary for display when the primary is actually open
+        # (locked) and no explicit profile was forced; never mask a quarantined
+        # primary or an explicit "switch to recovery" preference.
+        if (
+            provider.name != "airchina"
+            and forced_profile in (None, "")
+            and profile_name not in polluted_profiles
+            and self.chrome_profile_is_locked(profile_dir)
+            and not selected_dir.exists()
+        ):
             selected_profile = profile_name
             selected_dir = profile_dir
         entries = self.chrome_profile_entries(provider, backend_name)
         any_locked = any(entry["locked"] for entry in entries)
         selected_ok, selected_reason = self._chrome_profile_is_healthy(selected_dir)
+        if selected_profile in polluted_profiles:
+            selected_ok = False
+            selected_reason = f"profile quarantined: {polluted_profiles[selected_profile].get('reason', 'unknown')}"
         locked = self.chrome_profile_is_locked(selected_dir)
-        state = self._profile_state().get(provider.name, {}).get("chrome", {})
-        polluted_profiles = state.get("polluted_profiles") if isinstance(state.get("polluted_profiles"), dict) else {}
         return {
             "backend": str(backend_name or "").strip().lower() or self.app_config.browser_backend,
             "provider": provider.name,

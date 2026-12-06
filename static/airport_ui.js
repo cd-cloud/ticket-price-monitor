@@ -43,12 +43,9 @@ function matchAirportSuggestions(keyword) {
       const leftExact = airportSearchTokens(left.item).some((token) => token === normalized) ? 0 : 1;
       const rightExact = airportSearchTokens(right.item).some((token) => token === normalized) ? 0 : 1;
       if (leftExact !== rightExact) return leftExact - rightExact;
-      const preferred = AIRPORT_PREFERRED_CODE_BY_CITY[left.item.city] || null;
-      if (preferred) {
-        const lp = left.item.code === preferred ? 0 : 1;
-        const rp = right.item.code === preferred ? 0 : 1;
-        if (lp !== rp) return lp - rp;
-      }
+      const leftPreferred = AIRPORT_PREFERRED_CODE_BY_CITY[left.item.city] === left.item.code ? 0 : 1;
+      const rightPreferred = AIRPORT_PREFERRED_CODE_BY_CITY[right.item.city] === right.item.code ? 0 : 1;
+      if (leftPreferred !== rightPreferred) return leftPreferred - rightPreferred;
       return left.index - right.index;
     })
     .slice(0, 8)
@@ -61,7 +58,9 @@ function resolveAirportEntry(value) {
   const upper = normalized.toUpperCase();
   const directCodeMatch = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === upper);
   if (directCodeMatch) return directCodeMatch;
-  const trailingCode = normalized.match(/\(([A-Za-z]{3})\)\s*$/);
+  const trailingCode = /[/,，、;]/.test(normalized)
+    ? null
+    : normalized.match(/\(([A-Za-z]{3})\)\s*$/);
   if (trailingCode) {
     const codeEntry = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === trailingCode[1].toUpperCase());
     if (codeEntry) return codeEntry;

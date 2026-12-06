@@ -2680,8 +2680,19 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
 
   .table-wrap td,
   .table-wrap td strong,
-  .table-wrap td span {
+  .table-wrap td span,
+  .table-wrap td > div,
+  .table-wrap td .task-flight-mini,
+  .table-wrap td .task-action-stack,
+  .table-wrap td .auto-status {
     min-width: 0;
+  }
+
+  .table-wrap td .status-badge,
+  .table-wrap td .auto-badge {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
   }
 
   .price-cell {
@@ -2697,10 +2708,22 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
     white-space: nowrap;
   }
 
+  .mobile-field-label {
+    display: none !important;
+  }
+
   .task-action-stack {
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+
+  .task-action-stack .compact,
+  .task-flight-mini .compact {
+    padding: 7px 8px;
+    font-size: 12px;
+    white-space: normal;
+    line-height: 1.25;
   }
 
   .task-action-stack button {
@@ -2790,7 +2813,8 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
   }
 
   .mobile-field-label {
-    display: none;
+    display: inline;
+    font-size: 12px;
   }
 
   .multi-city-detail-list {
