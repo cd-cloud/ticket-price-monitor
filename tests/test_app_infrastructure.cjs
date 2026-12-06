@@ -504,6 +504,18 @@ test('route form locks batch toggle while editing and submits distinct group pay
   assert.equal(sent[1].group_id, 'grp-1');
   assert.ok(!('dissolve_group' in sent[1]));
 
+  elements.routeTypeSelect.value = 'multi_city';
+  vm.runInContext('syncRouteGroupToggleState()', ctx);
+  assert.equal(elements.routeGroupEnabled.checked, false);
+  assert.equal(elements.routeTypeSelect.disabled, true);
+  await vm.runInContext('submitRouteForm({preventDefault() {}})', ctx);
+  assert.equal(sent[2].route_batch, false);
+  assert.equal(sent[2].previous_group_id, '');
+  assert.equal(sent[2].group_id, null);
+  assert.ok(!('origin_options' in sent[2]));
+  assert.ok(!('destination_options' in sent[2]));
+  elements.routeTypeSelect.value = 'one_way';
+
   elements.previousGroupId.value = '';
   elements.previousRouteKey.value = 'PEK|SHA|2099-08-01||economy|any|1';
   elements.singleMemberGroupId.value = 'grp-1';
@@ -511,10 +523,10 @@ test('route form locks batch toggle while editing and submits distinct group pay
   assert.equal(elements.routeGroupEnabled.disabled, true);
   assert.equal(elements.routeGroupEnabled.checked, false);
   await vm.runInContext('submitRouteForm({preventDefault() {}})', ctx);
-  assert.equal(sent[2].route_batch, false);
-  assert.equal(sent[2].previous_group_id, '');
-  assert.equal(sent[2].group_id, 'grp-1');
-  assert.ok(!('dissolve_group' in sent[2]));
+  assert.equal(sent[3].route_batch, false);
+  assert.equal(sent[3].previous_group_id, '');
+  assert.equal(sent[3].group_id, 'grp-1');
+  assert.ok(!('dissolve_group' in sent[3]));
 });
 
 

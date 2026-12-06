@@ -1730,9 +1730,6 @@ pre {
 #tailDiscoveryPanel .tail-wide { grid-column: 1 / -1; }
 #tailDiscoveryPanel .tail-settings p { font-size: 13px; line-height: 1.65; }
 #tailDiscoveryPanel .tail-settings > p.muted { margin: 0 16px 14px; }
-#tailDiscoveryPanel .tail-advanced-budgets { border-top: 1px solid var(--border); }
-#tailDiscoveryPanel .tail-advanced-budgets > summary { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; font-size: 13px; }
-#tailDiscoveryPanel .tail-advanced-budgets > summary span { font-size: 12px; font-weight: 400; color: var(--muted); }
 #tailDiscoveryPanel .tail-schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #tailDiscoveryPanel .tail-schedule-list { display: grid; gap: 8px; }
 #tailDiscoveryPanel .tail-schedule-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #fffdfa; }

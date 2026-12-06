@@ -78,7 +78,7 @@ function renumberSegments() {
 
 function syncRouteFormRequirements() {
   const isMultiCity = document.getElementById("routeTypeSelect").value === "multi_city";
-  const groupEnabled = isRouteGroupEnabled();
+  const groupEnabled = isRouteGroupEnabled() && !isMultiCity;
   document.getElementById("originInput").required = !isMultiCity && !groupEnabled;
   document.getElementById("destinationInput").required = !isMultiCity && !groupEnabled;
   document.getElementById("departureDateInput").required = !isMultiCity;
@@ -89,7 +89,7 @@ function syncRouteFormRequirements() {
 
 function syncRouteFormVisibility() {
   const isMultiCity = document.getElementById("routeTypeSelect").value === "multi_city";
-  const groupEnabled = isRouteGroupEnabled();
+  const groupEnabled = isRouteGroupEnabled() && !isMultiCity;
   document.querySelectorAll("[data-base-location-field]").forEach((field) => {
     field.hidden = isMultiCity || groupEnabled;
     field.querySelectorAll("input").forEach((input) => {
@@ -286,12 +286,16 @@ function syncRouteTypeMode() {
 function syncRouteGroupToggleState() {
   const checkbox = document.getElementById("routeGroupEnabled");
   const hint = document.getElementById("routeGroupLockHint");
+  const typeSelect = document.getElementById("routeTypeSelect");
   if (!checkbox) return;
+  const isMultiCity = typeSelect?.value === "multi_city";
   const editingGroup = Boolean(document.getElementById("previousGroupId")?.value);
   const editingSingle = Boolean(document.getElementById("previousRouteKey")?.value);
   checkbox.disabled = editingGroup || editingSingle;
-  if (editingGroup) checkbox.checked = true;
-  if (editingSingle) checkbox.checked = false;
+  if (isMultiCity) checkbox.checked = false;
+  else if (editingGroup) checkbox.checked = true;
+  else if (editingSingle) checkbox.checked = false;
+  if (typeSelect) typeSelect.disabled = editingGroup;
   if (hint) {
     hint.hidden = !checkbox.disabled;
     hint.textContent = editingGroup
@@ -403,7 +407,7 @@ function fillRouteForm(routeKey) {
 function fillRouteGroupForm(groupId) {
   setWorkspaceTab("routes");
   const routes = (dashboardState.data.routes || []).filter((item) => item.group_id === groupId);
-  if (!routes.length || routes[0].route_type === "multi_city") return;
+  if (!routes.length || routes.some((item) => item.route_type === "multi_city")) return;
   const first = routes[0];
   document.getElementById("previousRouteKey").value = "";
   document.getElementById("previousGroupId").value = groupId;
@@ -472,7 +476,7 @@ function validateRouteFormFields() {
   markFieldError(null, "");
   const routeType = document.getElementById("routeTypeSelect").value;
   const isMultiCity = routeType === "multi_city";
-  const groupEnabled = isRouteGroupEnabled();
+  const groupEnabled = isRouteGroupEnabled() && !isMultiCity;
   if (isMultiCity) {
     const rows = Array.from(document.querySelectorAll(".segment-row"));
     for (let i = 0; i < rows.length; i += 1) {
@@ -545,7 +549,7 @@ async function submitRouteForm(event) {
   const segments = isMultiCity ? collectSegmentRows() : [];
   const firstSegment = segments[0] || {};
   const lastSegment = segments[segments.length - 1] || {};
-  const groupEnabled = isRouteGroupEnabled();
+  const groupEnabled = isRouteGroupEnabled() && !isMultiCity;
   const previousGroupId = document.getElementById("previousGroupId").value;
   const singleMemberGroupId = document.getElementById("singleMemberGroupId")?.value || "";
   const payload = {

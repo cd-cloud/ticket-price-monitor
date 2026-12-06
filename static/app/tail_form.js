@@ -224,18 +224,20 @@ function loadSelectedTailJobConditions() {
   assign("tailFilterScopeInput", "filter_scope");
   assign("tailPassengersInput", "passengers");
   assign("tailSearchScopeInput", "search_scope");
+  if (Object.hasOwn(payload, "candidate_profile")) {
+    tailState.form.candidateProfileOverride = payload.candidate_profile || "";
+    const profile = document.getElementById("tailCandidateProfileSelect");
+    if (profile) profile.value = tailState.form.candidateProfileOverride;
+  }
   const candidates = Array.isArray(payload.candidates)
     ? payload.candidates.map(normalizeCode).filter(Boolean) : null;
-  if (candidates) {
+  if (candidates?.length && payload.search_scope !== "open") {
     tailState.form.candidatesManual = true;
     tailState.form.savedCandidates = candidates;
     document.querySelectorAll('#tailCandidateList input').forEach(input => {
       input.checked = candidates.includes(input.value);
     });
-  } else if (Object.hasOwn(payload, "candidate_profile")) {
-    tailState.form.candidateProfileOverride = payload.candidate_profile || "";
-    const profile = document.getElementById("tailCandidateProfileSelect");
-    if (profile) profile.value = tailState.form.candidateProfileOverride;
+  } else {
     tailState.form.candidatesManual = false;
   }
   const mode = document.getElementById("tailModeInput");

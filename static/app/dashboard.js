@@ -1131,7 +1131,7 @@ function renderRoutes(routes) {
         <button class="ghost" type="button" data-action="toggle-group-auto" data-enabled="${groupAutoAllOn ? "true" : "false"}" data-group-id="${escapeHtml(group.group_id)}">
           ${groupAutoAllOn ? "关闭整组自动查询" : "开启整组 12h 自动"}
         </button>
-        ${route.route_type === "multi_city" ? "" : `<button class="ghost" type="button" data-action="edit-group" data-group-id="${escapeHtml(group.group_id)}">编辑整组</button>`}
+        ${group.routes.some((item) => item.route_type === "multi_city") ? "" : `<button class="ghost" type="button" data-action="edit-group" data-group-id="${escapeHtml(group.group_id)}">编辑整组</button>`}
         <button class="ghost danger" type="button" data-action="delete-group" data-group-id="${escapeHtml(group.group_id)}">删除整组</button>
       `
       : `
