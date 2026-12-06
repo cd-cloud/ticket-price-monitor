@@ -148,7 +148,7 @@ class BrowserSessionManager:
                         # A dangling lock symlink is also ambiguous. Never delete
                         # it, assume it is stale, or silently use another identity.
                         locked = self.chrome_profile_is_locked(path)
-                        healthy, _ = self._chrome_profile_is_healthy(path)
+                        healthy, _ = self._chrome_profile_is_healthy(path, allow_missing=True)
                         state = self._profile_state().get("airchina", {}).get("chrome", {})
                         polluted = state.get("polluted_profiles") or {}
                         if locked or not healthy or profile_name in polluted:
@@ -286,6 +286,9 @@ class BrowserSessionManager:
         profile_dir = self.persistent_profile_path_for_backend(provider, backend_name, profile_name)
         ok, reason = self._chrome_profile_is_healthy(profile_dir)
         selected_profile = self.selected_chrome_profile_name(provider, backend_name)
+        selected_dir = self.persistent_profile_path_for_backend(provider, backend_name, selected_profile)
+        selected_ok, selected_reason = self._chrome_profile_is_healthy(selected_dir)
+        locked = self.chrome_profile_is_locked(selected_dir)
         state = self._profile_state().get(provider.name, {}).get("chrome", {})
         polluted_profiles = state.get("polluted_profiles") if isinstance(state.get("polluted_profiles"), dict) else {}
         return {
@@ -294,10 +297,15 @@ class BrowserSessionManager:
             "profile_name": profile_name,
             "profile_path": str(profile_dir),
             "selected_profile_name": selected_profile,
-            "selected_profile_path": str(self.persistent_profile_path_for_backend(provider, backend_name, selected_profile)),
+            "selected_profile_path": str(selected_dir),
             "forced_profile": state.get("forced_profile"),
             "polluted_profiles": polluted_profiles,
             "last_manual_opened_at": state.get("last_manual_opened_at"),
+            "exists": profile_dir.exists(),
+            "selected_exists": selected_dir.exists(),
+            "locked": locked,
+            "selected_ok": selected_ok,
+            "selected_reason": selected_reason,
             "ok": ok,
             "reason": reason,
             "profiles": self.chrome_profile_entries(provider, backend_name),
@@ -487,7 +495,7 @@ class BrowserSessionManager:
         polluted_fallback: str | None = None
         for profile_name in candidates:
             profile_dir = self.persistent_profile_path_for_backend(provider, backend_name, profile_name)
-            ok, reason = self._chrome_profile_is_healthy(profile_dir)
+            ok, reason = self._chrome_profile_is_healthy(profile_dir, allow_missing=True)
             polluted = profile_name in polluted_profiles
             if ok and not polluted:
                 if log and profile_name != base_name:
@@ -541,9 +549,14 @@ class BrowserSessionManager:
         )
 
     @classmethod
-    def _chrome_profile_is_healthy(cls, profile_dir: Path) -> tuple[bool, str]:
+    def _chrome_profile_is_healthy(
+        cls,
+        profile_dir: Path,
+        *,
+        allow_missing: bool = False,
+    ) -> tuple[bool, str]:
         if not profile_dir.exists():
-            return True, "profile does not exist yet"
+            return (True, "profile does not exist yet") if allow_missing else (False, "profile not created yet")
         if cls.chrome_profile_is_locked(profile_dir):
             lock_file = next(
                 name for name in CHROME_PROFILE_LOCK_FILES

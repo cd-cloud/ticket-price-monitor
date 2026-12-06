@@ -312,6 +312,23 @@ function updateRouteFormEditingBanner(label = "") {
   if (text) text.textContent = editing ? `正在编辑：${label}` : "";
   if (heading) heading.textContent = editing ? "编辑监控航线" : "新增监控航线";
   if (saveBtn) saveBtn.textContent = editing ? "更新航线" : "保存航线";
+  const nextSteps = document.getElementById("routeSavedNextSteps");
+  if (nextSteps && editing) nextSteps.hidden = true;
+}
+
+function showSavedRouteNextSteps() {
+  const nextSteps = document.getElementById("routeSavedNextSteps");
+  if (nextSteps) nextSteps.hidden = false;
+  notifyComplete("航线已保存，可前往查询任务获取首次报价");
+}
+
+function syncAirportInputDisplays() {
+  document.querySelectorAll("#routeForm input[data-airport-input]").forEach((input) => {
+    if (input.dataset.airportEnhanced !== "true") return;
+    const entry = resolveAirportEntry(input.value);
+    if (entry) input.value = airportInputDisplayText(entry);
+    input.dispatchEvent(new Event("airport-refresh-meta"));
+  });
 }
 
 function resetRouteForm() {
@@ -324,6 +341,9 @@ function resetRouteForm() {
   document.getElementById("destinationOptionsInput").value = "";
   const targetInput = document.getElementById("targetPriceInput");
   if (targetInput) targetInput.value = "";
+  const targetCurrency = document.getElementById("targetCurrencyInput");
+  if (targetCurrency) targetCurrency.value = "CNY";
+  markFieldError(null, "");
   updateRouteFormEditingBanner("");
   renderSegmentRows();
   for (const checkbox of document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')) {
@@ -334,6 +354,7 @@ function resetRouteForm() {
   syncRouteTypeMode();
   renderRouteExpansionPreview();
   enhanceAirportInputs(document.getElementById("routeForm"));
+  syncAirportInputDisplays();
 }
 
 function fillRouteForm(routeKey) {
@@ -352,6 +373,8 @@ function fillRouteForm(routeKey) {
   document.getElementById("passengersInput").value = route.passengers;
   const targetInput = document.getElementById("targetPriceInput");
   if (targetInput) targetInput.value = route.target_price != null ? String(route.target_price) : "";
+  const targetCurrency = document.getElementById("targetCurrencyInput");
+  if (targetCurrency) targetCurrency.value = route.target_currency || "CNY";
   document.getElementById("airlinesInput").value = (route.preferred_airlines || []).join(", ");
   document.getElementById("routeGroupEnabled").checked = Boolean(route.group_id);
   document.getElementById("routeGroupLabelInput").value = route.group_label || "";
@@ -365,6 +388,7 @@ function fillRouteForm(routeKey) {
   syncRouteTypeMode();
   renderRouteExpansionPreview();
   enhanceAirportInputs(document.getElementById("routeForm"));
+  syncAirportInputDisplays();
   updateRouteFormEditingBanner(`${routeLabel(route)} (${route.departure_date})`);
   document.getElementById("routeForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -384,6 +408,8 @@ function fillRouteGroupForm(groupId) {
   document.getElementById("passengersInput").value = first.passengers || 1;
   const targetInput = document.getElementById("targetPriceInput");
   if (targetInput) targetInput.value = first.target_price != null ? String(first.target_price) : "";
+  const targetCurrency = document.getElementById("targetCurrencyInput");
+  if (targetCurrency) targetCurrency.value = first.target_currency || "CNY";
   document.getElementById("airlinesInput").value = (first.preferred_airlines || []).join(", ");
   document.getElementById("routeGroupEnabled").checked = true;
   document.getElementById("routeGroupLabelInput").value = first.group_label || "";
@@ -435,38 +461,102 @@ function fillRouteGroupForm(groupId) {
   syncRouteTypeMode();
   renderRouteExpansionPreview();
   enhanceAirportInputs(document.getElementById("routeForm"));
+  syncAirportInputDisplays();
   updateRouteFormEditingBanner(`航线组「${first.group_label || groupId}」（${routes.length} 条）`);
   document.getElementById("routeForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+function markFieldError(input, message) {
+  document.querySelectorAll(".field-invalid").forEach((el) => el.classList.remove("field-invalid"));
+  const fieldError = document.getElementById("routeFieldError");
+  if (input) {
+    input.classList.add("field-invalid");
+    const wrap = input.closest(".segment-row") || input.closest("label") || input.closest(".panel");
+    if (wrap) wrap.scrollIntoView({ behavior: "smooth", block: "center" });
+    window.setTimeout(() => input.focus({ preventScroll: true }), 250);
+  } else if (fieldError) {
+    fieldError.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  if (fieldError) {
+    fieldError.textContent = message || "";
+    fieldError.hidden = !message;
+  }
+}
+
+function validateRouteFormFields() {
+  markFieldError(null, "");
+  const routeType = document.getElementById("routeTypeSelect").value;
+  const isMultiCity = routeType === "multi_city";
+  const groupEnabled = isRouteGroupEnabled();
+  if (isMultiCity) {
+    const rows = Array.from(document.querySelectorAll(".segment-row"));
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      const origin = normalizeCode(row.querySelector(".segment-origin").value);
+      const destination = normalizeCode(row.querySelector(".segment-destination").value);
+      const dateVal = row.querySelector(".segment-date").value;
+      if (!/^[A-Z]{3}$/.test(origin)) return markFieldError(row.querySelector(".segment-origin"), `请填写第 ${i + 1} 段的出发地（三字码或城市名）`), false;
+      if (!/^[A-Z]{3}$/.test(destination)) return markFieldError(row.querySelector(".segment-destination"), `请填写第 ${i + 1} 段的目的地（三字码或城市名）`), false;
+      if (origin === destination) return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段的出发地和目的地不能相同`), false;
+      if (!dateVal) return markFieldError(row.querySelector(".segment-date"), `请选择第 ${i + 1} 段的出发日期`), false;
+    }
+    for (let i = 1; i < rows.length; i += 1) {
+      const prevDate = rows[i - 1].querySelector(".segment-date").value;
+      const curDate = rows[i].querySelector(".segment-date").value;
+      if (curDate < prevDate) {
+        return markFieldError(rows[i].querySelector(".segment-date"), `第 ${i + 1} 段的出发日期不能早于第 ${i} 段，请按行程顺序排列`), false;
+      }
+    }
+  } else if (groupEnabled) {
+    const origins = parseCityList(document.getElementById("originOptionsInput").value);
+    const destinations = parseCityList(document.getElementById("destinationOptionsInput").value);
+    if (!origins.length) return markFieldError(document.getElementById("originOptionsInput"), "请至少填写一个出发地（多个城市用 / 或逗号分隔）"), false;
+    if (!destinations.length) return markFieldError(document.getElementById("destinationOptionsInput"), "请至少填写一个目的地（多个城市用 / 或逗号分隔）"), false;
+    if (!document.getElementById("departureDateInput").value) {
+      return markFieldError(document.getElementById("departureDateInput"), "请选择出发日期"), false;
+    }
+  } else {
+    const origin = normalizeCode(document.getElementById("originInput").value);
+    const destination = normalizeCode(document.getElementById("destinationInput").value);
+    if (!/^[A-Z]{3}$/.test(origin)) return markFieldError(document.getElementById("originInput"), "请填写出发地（如 北京 / PEK）"), false;
+    if (!/^[A-Z]{3}$/.test(destination)) return markFieldError(document.getElementById("destinationInput"), "请填写目的地（如 上海 / SHA）"), false;
+    if (origin === destination) return markFieldError(document.getElementById("destinationInput"), "出发地和目的地不能相同"), false;
+    if (!document.getElementById("departureDateInput").value) {
+      return markFieldError(document.getElementById("departureDateInput"), "请选择出发日期"), false;
+    }
+  }
+  const returnVal = isMultiCity ? "" : document.getElementById("returnDateInput").value;
+  if (returnVal) {
+    const depVal = document.getElementById("departureDateInput").value;
+    if (!depVal || returnVal <= depVal) {
+      return markFieldError(document.getElementById("returnDateInput"), "返程日期必须晚于出发日期"), false;
+    }
+  }
+  if (groupEnabled) {
+    const issue = routeExpansionIssue();
+    if (issue) {
+      return markFieldError(document.getElementById("expansionModeSelect"), issue.replace(/^，/, "")), false;
+    }
+  }
+  const targetRaw = document.getElementById("targetPriceInput")?.value?.trim();
+  if (targetRaw) {
+    const targetNum = Number(targetRaw);
+    if (!Number.isFinite(targetNum) || targetNum < 1 || targetNum > 1000000) {
+      return markFieldError(document.getElementById("targetPriceInput"), "目标价需为 1 ~ 1000000 之间的数字"), false;
+    }
+  }
+  return true;
+}
+
 async function submitRouteForm(event) {
   event.preventDefault();
+  if (!validateRouteFormFields()) return;
   const routeType = document.getElementById("routeTypeSelect").value;
   const isMultiCity = routeType === "multi_city";
   const segments = isMultiCity ? collectSegmentRows() : [];
-  if (isMultiCity) {
-    const completeSegments = segments.filter((item) => item.origin && item.destination && item.departure_date);
-    if (completeSegments.length < 2 || completeSegments.length !== segments.length) {
-      throw new Error("多程至少需要 2 段，并且每段都要填写出发地、目的地和日期。");
-    }
-  }
   const firstSegment = segments[0] || {};
   const lastSegment = segments[segments.length - 1] || {};
   const groupEnabled = isRouteGroupEnabled();
-  if (!isMultiCity && document.getElementById("returnDateInput").value) {
-    const departureDate = document.getElementById("departureDateInput").value;
-    const returnDate = document.getElementById("returnDateInput").value;
-    if (!departureDate || returnDate <= departureDate) {
-      throw new Error("返回日期必须晚于出发日期。");
-    }
-  }
-  if (groupEnabled && !isMultiCity) {
-    const origins = parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value);
-    const destinations = parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value);
-    if (!origins.length || !destinations.length) {
-      throw new Error("城市组合至少需要填写一个出发地和一个目的地。");
-    }
-  }
   const payload = {
     previous_route_key: document.getElementById("previousRouteKey").value,
     previous_group_id: document.getElementById("previousGroupId").value,
@@ -491,6 +581,7 @@ async function submitRouteForm(event) {
       const raw = document.getElementById("targetPriceInput")?.value?.trim();
       return raw ? Number(raw) : null;
     })(),
+    target_currency: document.getElementById("targetCurrencyInput")?.value || "CNY",
     preferred_airlines: normalizeAirlines(document.getElementById("airlinesInput").value),
     segments: groupEnabled && isMultiCity
       ? segments.map((segment) => ({
@@ -503,27 +594,34 @@ async function submitRouteForm(event) {
       .map((checkbox) => checkbox.value),
   };
   if (!payload.providers.length) {
-    throw new Error("请至少选择一个支持当前条件的查询平台。");
+    markFieldError(document.getElementById("providerCheckboxes"), "请至少选择一个支持当前条件的查询平台");
+    return;
   }
 
-  const expansionIssue = routeExpansionIssue();
-  if (groupEnabled && expansionIssue) {
-    throw new Error(expansionIssue.replace(/^，/, ""));
+  const saveBtn = document.getElementById("saveRouteBtn");
+  const wasEditing = Boolean(payload.previous_route_key || payload.previous_group_id);
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const response = await fetchApi("/api/routes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      throw new Error(await responseErrorMessage(response, "保存航线失败"));
+    }
+
+    resetRouteForm();
+    await fetchDashboard();
+    if (!wasEditing && typeof showSavedRouteNextSteps === "function") {
+      showSavedRouteNextSteps();
+    } else {
+      notifyComplete(wasEditing ? "航线修改已保存" : "航线已保存");
+    }
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
   }
-
-  const response = await fetchApi("/api/routes", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    throw new Error(await responseErrorMessage(response, "保存航线失败"));
-  }
-
-  resetRouteForm();
-  await fetchDashboard();
-  notifyComplete("航线已保存");
 }
 
 async function deleteRoute(routeKey) {

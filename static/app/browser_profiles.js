@@ -32,6 +32,8 @@ function ensureBrowserProfilePanel() {
       if (action === "open") {
         await postBrowserProfileAction(provider, "open", { profile: button.dataset.profile || "selected" });
         notifyComplete("已打开 Chrome 档案；完成登录后请先关闭该 Chrome 窗口再发起查询。", { durationMs: 5200 });
+        await fetchBrowserProfiles();
+        return;
       } else if (action === "switch") {
         await postBrowserProfileAction(provider, "switch", { profile: button.dataset.profile || "primary" });
         notifyComplete(button.dataset.profile === "recovery" ? "已切到 recovery 档案" : "已切回主档案");
@@ -100,27 +102,49 @@ function renderBrowserProfiles(data) {
   if (!summary || !list) return;
   const providers = data.providers || [];
   summary.innerHTML = `
-    <div><span>默认 backend</span><strong>${escapeHtml(data.default_backend || "-")}</strong></div>
-    <div><span>fallback</span><strong>${escapeHtml((data.fallbacks || []).join(" -> ") || "-")}</strong></div>
-    <div><span>Chrome 档案</span><strong>${providers.filter((item) => item.chrome_enabled).length}</strong></div>
+    <div><span>默认浏览器</span><strong>${escapeHtml(data.default_backend || "-")}</strong></div>
+    <div><span>失败回退浏览器</span><strong>${escapeHtml((data.fallbacks || []).join(" -> ") || "-")}</strong></div>
+    <div><span>Chrome 档案数</span><strong>${providers.filter((item) => item.chrome_enabled).length}</strong></div>
+    <div><span>说明</span><strong>飞猪使用官方 CLI 凭据，无需在此维护浏览器登录态</strong></div>
   `;
   list.innerHTML = providers.map(renderBrowserProfileCard).join("");
+}
+
+function profileStateInfo(item) {
+  const profile = item.chrome_profile || {};
+  const selected = profile.selected_profile_name || profile.profile_name || "-";
+  const isRecovery = String(selected).includes("recovery");
+  if (profile.locked) {
+    return { label: "Chrome 打开中（请先关闭窗口）", tone: "warn", locked: true, isRecovery };
+  }
+  if (!profile.selected_exists) {
+    return { label: "未准备（尚未创建档案）", tone: "idle", locked: false, isRecovery };
+  }
+  if (!profile.selected_ok) {
+    return { label: "档案异常，需检查", tone: "warn", locked: false, isRecovery };
+  }
+  return {
+    label: isRecovery ? "备用档案可用（当前使用）" : "主档案可用（当前使用）",
+    tone: "ok",
+    locked: false,
+    isRecovery,
+  };
 }
 
 function renderBrowserProfileCard(item) {
   const profile = item.chrome_profile || {};
   const activity = item.activity || {};
   const selected = profile.selected_profile_name || profile.profile_name || "-";
-  const isRecovery = String(selected).includes("recovery");
+  const info = profileStateInfo(item);
   const isAirChina = item.provider === "airchina";
   const displayName = typeof providerLabel === "function" ? `${providerLabel(item.provider)} (${item.provider})` : item.provider;
   const profiles = (profile.profiles || []).map((entry) => `
     <div class="profile-row ${entry.name === selected ? "active" : ""}">
       <div>
         <strong>${escapeHtml(entry.name)}</strong>
-        <span>${entry.exists ? "已创建" : "未创建"} · ${entry.ok ? "健康" : escapeHtml(entry.reason || "异常")}</span>
+        <span>${!entry.exists ? "未创建" : entry.ok ? "可用" : escapeHtml(entry.reason || "异常")}</span>
       </div>
-      <code>${escapeHtml(entry.path || "")}</code>
+      <code title="${escapeHtml(entry.path || "")}">${escapeHtml(entry.path || "")}</code>
     </div>
   `).join("");
   const recoveryActions = isAirChina
@@ -132,32 +156,33 @@ function renderBrowserProfileCard(item) {
         <button class="ghost compact danger" type="button" data-profile-action="reset-recovery" data-provider="${escapeHtml(item.provider)}">重置 recovery</button>
       `;
   return `
-    <article class="profile-card">
+    <article class="profile-card ${info.locked ? "profile-card-locked" : ""}" data-provider="${escapeHtml(item.provider)}">
       <div class="profile-card-head">
         <div>
           <h3>${escapeHtml(displayName)}</h3>
-          <p>${escapeHtml((item.backend_order || []).join(" -> "))}</p>
+          <p>查询浏览器顺序：${escapeHtml((item.backend_order || []).join(" -> "))}</p>
         </div>
-        <span class="profile-status ${profile.ok ? "ok" : "warn"}">${profile.ok ? "主档案健康" : "主档案异常"}</span>
+        <span class="profile-status ${info.tone}">${escapeHtml(info.label)}</span>
       </div>
       <div class="profile-kpis">
-        <div><span>当前使用</span><strong>${escapeHtml(selected)}</strong></div>
-        <div><span>模式</span><strong>${isRecovery ? "Recovery" : "Primary"}</strong></div>
-        <div><span>storage_state</span><strong>${item.storage_state_exists ? "存在" : "无"}</strong></div>
+        <div><span>当前档案</span><strong>${escapeHtml(selected)}</strong></div>
+        <div><span>档案模式</span><strong>${info.isRecovery ? "Recovery（备用）" : "Primary（主档案）"}</strong></div>
+        <div><span>本地会话文件</span><strong>${item.storage_state_exists ? "已保存" : "未生成（使用持久档案）"}</strong></div>
       </div>
       <div class="profile-activity">
         <span>最近成功：${escapeHtml(activity.last_success_at || "-")}</span>
         <span>最近验证：${escapeHtml(activity.last_verification_at || "-")}</span>
         <span>最近失败：${escapeHtml(activity.last_failure_at || "-")}</span>
       </div>
+      ${info.locked ? `<p class="profile-open-guide">该项目 Chrome 窗口仍在打开：请在此窗口完成登录后关闭整个 Chrome 窗口，然后点击右上角「刷新状态」。</p>` : ""}
       <div class="profile-actions">
         <button class="ghost compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">打开当前档案</button>
         <button class="ghost compact" type="button" data-profile-action="open" data-profile="primary" data-provider="${escapeHtml(item.provider)}">打开主档案</button>
-        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}">清理当前污染</button>
+        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}">清理当前档案</button>
         ${recoveryActions}
       </div>
       <p class="muted profile-lock-tip">${isAirChina ? "国航固定使用主档案，不会自动切换 recovery。打开 Chrome 登录后请先正常关闭窗口再查询。" : "打开 Chrome 维护登录态后，请先关闭该窗口再发起查询，避免文件锁冲突。"}</p>
-      <div class="profile-path"><span>当前路径</span><code>${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}</code></div>
+      <div class="profile-path"><span>当前路径</span><code title="${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}">${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}</code></div>
       <div class="profile-rows">${profiles}</div>
     </article>
   `;

@@ -33,6 +33,14 @@
             <span id="routeEditBannerText"></span>
             <button id="cancelEditRouteBtn" class="ghost compact" type="button">取消编辑</button>
           </div>
+          <div id="routeFieldError" class="route-field-error" role="alert" hidden></div>
+          <div id="routeSavedNextSteps" class="route-saved-next" hidden>
+            <span>航线已添加。下一步：准备登录态或直接获取首次报价。</span>
+            <div class="actions">
+              <button id="savedGoTasksBtn" type="button" class="primary compact">前往查询任务</button>
+              <button id="savedPrepareProfilesBtn" type="button" class="ghost compact">准备登录态</button>
+            </div>
+          </div>
           <form id="routeForm" class="route-form" novalidate>
             <input type="hidden" id="previousRouteKey" />
             <input type="hidden" id="previousGroupId" />
@@ -116,7 +124,13 @@
 
             <label>
               目标价提醒（可选）
-              <input id="targetPriceInput" name="target_price" type="number" min="1" max="1000000" step="1" placeholder="达到或低于此价高亮提醒，如 1200" />
+              <div class="target-price-input-wrap">
+                <select id="targetCurrencyInput" aria-label="目标价币种">
+                  <option value="CNY" selected>CNY</option>
+                  <option value="USD">USD</option>
+                </select>
+                <input id="targetPriceInput" name="target_price" type="number" min="1" max="1000000" step="1" aria-label="目标价金额" placeholder="达到或低于此价高亮，如 1200" />
+              </div>
             </label>
 
             <label class="span-2">
@@ -149,8 +163,11 @@
 
         <div class="panel">
           <div class="panel-head">
-            <h2>已配置航线</h2>
-            <span class="muted">可单独开启 12h 自动查询</span>
+            <div>
+              <h2>已配置航线</h2>
+              <p class="muted">步骤：① 新增航线 → ② 浏览器档案登录 → ③ 开启 12h 自动或去查询任务。</p>
+            </div>
+            <span class="muted">支持整组错峰</span>
           </div>
           <div id="routeList" class="route-list"></div>
         </div>
@@ -263,10 +280,10 @@
         </header>
 
         <ol id="airchinaWorkflow" class="airchina-workflow" aria-label="国航查询流程">
-          <li data-step="prepare" class="active"><span>1</span>准备登录</li>
+          <li data-step="prepare" class="active"><span>1</span>准备登录态</li>
           <li data-step="query"><span>2</span>查询条件</li>
-          <li data-step="run"><span>3</span>执行查询</li>
-          <li data-step="results"><span>4</span>结果诊断</li>
+          <li data-step="run"><span>3</span>执行状态</li>
+          <li data-step="results"><span>4</span>结果与诊断</li>
         </ol>
 
         <section id="airchinaSessionCard" class="airchina-card">
@@ -314,17 +331,22 @@
               <button id="airchinaFormReset" type="button" class="ghost">重置条件</button>
             </div>
             <details id="airchinaAdvancedSettings" class="airchina-secondary">
-              <summary>高级设置</summary>
+              <summary id="airchinaAdvancedSettingsSummary">指定航班与通知</summary>
               <div class="airchina-advanced-grid">
-                <label>查询引擎<select name="query_engine"><option value="native" selected>原生国航实验</option><option value="flyclaw">FlyClaw 国航 Source</option></select></label>
-                <label>查询入口<select name="entry_mode"><option value="direct">直达结果页（对照）</option><option value="form" selected>官网表单（推荐）</option><option value="results">结果页续查（同条件实验，不回首页）</option></select></label>
-                <label>遇阻处理<select name="interaction_mode"><option value="stop">无人值守：遇到验证或未知提示即停止</option><option value="wait" selected>等待人工：在同一页面处理后继续</option></select></label>
-                <label>浏览器会话<select name="session_mode"><option value="persistent" selected>常驻会话（推荐，应用运行期间复用）</option><option value="reuse">短时复用（10 分钟空闲 / 30 分钟总寿命）</option><option value="fresh">每任务重启（对照，不清除持久档案）</option></select></label>
                 <label>指定航班（可选）<input name="flight_no" placeholder="CA1549；留空只读列表" pattern="[A-Za-z]{2}[0-9]{3,4}" /></label>
                 <label class="inline-toggle"><input name="auto_confirm_notices" type="checkbox" checked />
                   <span>自动确认查询通知，并记录内容（不含验证码、登录、个人声明、预订或支付）</span>
                 </label>
               </div>
+              <details class="airchina-secondary">
+                <summary>开发者 / 诊断选项（一般无需修改）</summary>
+                <div class="airchina-advanced-grid">
+                  <label>查询引擎<select name="query_engine"><option value="native" selected>原生国航实验</option><option value="flyclaw">FlyClaw 国航 Source</option></select></label>
+                  <label>查询入口<select name="entry_mode"><option value="direct">直达结果页（对照）</option><option value="form" selected>官网表单（推荐）</option><option value="results">结果页续查（同条件实验，不回首页）</option></select></label>
+                  <label>遇阻处理<select name="interaction_mode"><option value="stop">无人值守：遇到验证或未知提示即停止</option><option value="wait" selected>等待人工：在同一页面处理后继续</option></select></label>
+                  <label>浏览器会话<select name="session_mode"><option value="persistent" selected>常驻会话（推荐，应用运行期间复用）</option><option value="reuse">短时复用（10 分钟空闲 / 30 分钟总寿命）</option><option value="fresh">每任务重启（对照，不清除持久档案）</option></select></label>
+                </div>
+              </details>
             </details>
           </form>
           <details class="airchina-secondary">

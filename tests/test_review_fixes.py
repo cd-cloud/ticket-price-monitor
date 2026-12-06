@@ -295,6 +295,21 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 task = next(item for item in dashboard["tasks"] if item["route_key"] == route_key)
                 self.assertTrue(task["target_price_hit"])
 
+                # Cross-currency target (CNY 800 vs USD 90) must not falsely claim hit.
+                usd_snapshot = PriceSnapshot(
+                    provider="ctrip", route_key=route_key, origin="SHA", destination="PEK",
+                    departure_date="2099-08-01", return_date=None, cabin="economy",
+                    passengers=1, currency="USD", price=90,
+                    observed_at="2099-07-03T10:00:00Z", scraped_at="2099-07-03T10:00:00Z",
+                    notes=[],
+                    raw_payload={"search_url": "https://flights.ctrip.com/online/list/oneway-sha-pek"},
+                )
+                repo.insert_snapshot(usd_snapshot)
+                dash_usd = client.get("/api/dashboard").json()
+                usd_task = next(item for item in dash_usd["tasks"] if item["route_key"] == route_key)
+                self.assertFalse(usd_task["target_price_hit"])
+                self.assertTrue(usd_task["target_currency_mismatch"])
+
     def test_concurrent_run_once_dispatch_is_atomic(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

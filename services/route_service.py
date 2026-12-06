@@ -85,6 +85,7 @@ class RouteService:
                 "group_id": route.group_id,
                 "group_label": route.group_label,
                 "target_price": route.target_price,
+                "target_currency": route.target_currency,
             }
             for route in config.routes
         ]
@@ -317,6 +318,13 @@ class RouteService:
         segments = self._segments_from_payload(segments_payload)
         raw_target = payload["target_price"] if "target_price" in payload else (existing_route.target_price if existing_route else None)
         target_price = self._parse_target_price(raw_target)
+        target_currency = (
+            str(payload["target_currency"]).strip().upper()
+            if payload.get("target_currency")
+            else (existing_route.target_currency if existing_route else "CNY")
+        )
+        if target_currency not in {"CNY", "USD"}:
+            raise ValueError("target_currency must be CNY or USD.")
 
         if route_type == "multi_city" and segments:
             return RouteQuery(
@@ -337,6 +345,7 @@ class RouteService:
                 group_id=str(payload.get("group_id") or "").strip() or None,
                 group_label=str(payload.get("group_label") or "").strip() or None,
                 target_price=target_price,
+                target_currency=target_currency,
             )
 
         return RouteQuery(
@@ -357,6 +366,7 @@ class RouteService:
             group_id=str(payload.get("group_id") or "").strip() or None,
             group_label=str(payload.get("group_label") or "").strip() or None,
             target_price=target_price,
+            target_currency=target_currency,
         )
 
     @staticmethod

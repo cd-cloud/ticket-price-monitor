@@ -423,6 +423,7 @@ class FlightPriceApplication:
             "route_key": route_key,
             "provider": provider,
             "target_price": getattr(route, "target_price", None) if route else None,
+            "target_currency": str(getattr(route, "target_currency", None) or "CNY") if route else "CNY",
             "stats": stats,
             "points": points,
         }

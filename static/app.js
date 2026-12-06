@@ -38,13 +38,36 @@ document.getElementById("reportBtn")?.addEventListener("click", () => {
   runAction("/api/report", "报告已刷新")
     .catch((error) => handleUiError(error, "刷新报告失败"));
 });
-document.getElementById("reloadBtn")?.addEventListener("click", () => {
-  fetchDashboard().catch((error) => handleUiError(error, "刷新数据失败"));
+document.getElementById("reloadBtn")?.addEventListener("click", async () => {
+  const btn = document.getElementById("reloadBtn");
+  btn.dataset.busy = "true";
+  btn.disabled = true;
+  const original = btn.textContent;
+  btn.textContent = "刷新中…";
+  try {
+    await fetchDashboard();
+    await fetchLog();
+    notifyComplete("数据已刷新");
+  } catch (error) {
+    handleUiError(error, "刷新数据失败");
+  } finally {
+    delete btn.dataset.busy;
+    btn.disabled = false;
+    btn.textContent = original;
+  }
 });
 document.getElementById("reloadLogBtn")?.addEventListener("click", fetchLog);
 document.getElementById("logFilterInput")?.addEventListener("input", renderLogLines);
 document.getElementById("logErrorOnlyInput")?.addEventListener("change", renderLogLines);
 document.getElementById("resetRouteBtn").addEventListener("click", resetRouteForm);
+document.getElementById("savedGoTasksBtn")?.addEventListener("click", () => {
+  document.getElementById("routeSavedNextSteps").hidden = true;
+  setWorkspaceTab("tasks");
+});
+document.getElementById("savedPrepareProfilesBtn")?.addEventListener("click", () => {
+  document.getElementById("routeSavedNextSteps").hidden = true;
+  setWorkspaceTab("profiles");
+});
 document.getElementById("cancelEditRouteBtn")?.addEventListener("click", resetRouteForm);
 document.getElementById("routeForm").addEventListener("submit", (event) => {
   submitRouteForm(event).catch((error) => handleUiError(error, "保存航线失败"));

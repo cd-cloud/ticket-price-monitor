@@ -38,20 +38,27 @@ class BrowserProfileService:
             if not self._profile_available(provider):
                 continue
             health = manager.chrome_profile_health(provider, "chrome")
-            if health.get("ok"):
+            if health.get("selected_ok"):
                 continue
+            reason = str(health.get("selected_reason") or "")
+            if not health.get("selected_exists"):
+                message = f"{provider.name} 尚未创建 Chrome 登录档案，请先打开浏览器登录一次。"
+            elif health.get("locked"):
+                message = f"{provider.name} 的 Chrome 档案仍被打开占用，请先关闭该 Chrome 窗口再发起查询。"
+            else:
+                message = (
+                    "国航主档案存在占用或健康异常；不会自动切换档案，请正常退出项目 Chrome 后检查。"
+                    if provider.name == "airchina" else
+                    f"{provider.name} 的 Chrome 登录档案异常，已切换 recovery profile；下次查询可能需要重新登录。"
+                )
             hints.append(
                 {
                     "provider": provider.name,
                     "backend": "chrome",
-                    "profile_path": health.get("profile_path"),
-                    "reason": health.get("reason"),
+                    "profile_path": health.get("selected_profile_path"),
+                    "reason": reason,
                     "needs_login": True,
-                    "message": (
-                        "国航主档案存在占用或健康异常；不会自动切换档案，请正常退出项目 Chrome 后检查。"
-                        if provider.name == "airchina" else
-                        f"{provider.name} 的 Chrome 登录档案异常，已切换 recovery profile；下次查询可能需要重新登录。"
-                    ),
+                    "message": message,
                 }
             )
         return hints
@@ -72,7 +79,7 @@ class BrowserProfileService:
                     "backend_order": backend_order,
                     "primary_backend": backend_order[0] if backend_order else None,
                     "chrome_profile": health,
-                    "needs_login": bool(health and not health.get("ok")),
+                    "needs_login": bool(health and not health.get("selected_ok")),
                 }
             )
         return {

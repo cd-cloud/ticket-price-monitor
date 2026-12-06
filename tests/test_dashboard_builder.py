@@ -200,8 +200,8 @@ class DashboardBuilderTests(unittest.TestCase):
         config = SimpleNamespace(
             routes=[route],
             providers={
-                "ctrip": SimpleNamespace(enabled=True),
-                "feizhu": SimpleNamespace(enabled=True),
+                "ctrip": SimpleNamespace(enabled=True, browser_backend="playwright", browser_backend_fallbacks=[]),
+                "feizhu": SimpleNamespace(enabled=True, browser_backend="playwright", browser_backend_fallbacks=[]),
             },
             default_currency="CNY", timezone="Asia/Shanghai",
         )

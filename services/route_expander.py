@@ -321,6 +321,7 @@ def _base_route(
         group_id=group_id,
         group_label=group_label,
         target_price=parse_target_price(payload.get("target_price")),
+        target_currency=str(payload.get("target_currency") or "CNY").strip().upper() or "CNY",
     )
 
 
@@ -349,6 +350,7 @@ def _multi_city_route(
         group_id=group_id,
         group_label=group_label,
         target_price=parse_target_price(payload.get("target_price")),
+        target_currency=str(payload.get("target_currency") or "CNY").strip().upper() or "CNY",
     )
 
 

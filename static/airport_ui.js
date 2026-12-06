@@ -1,7 +1,9 @@
 const AIRPORT_UI_SUGGESTIONS = window.AIRPORT_SUGGESTIONS || [];
 
 function airportDisplayText(item) {
-  const airport = item.airport && item.airport !== item.city ? ` ${item.airport}` : "";
+  const airport = item.airport && item.airport !== item.city && !item.airport.startsWith(item.city)
+    ? ` ${item.airport}`
+    : "";
   return `${item.city}${airport} (${item.code})`;
 }
 
@@ -28,6 +30,7 @@ function airportSearchTokens(item) {
 function matchAirportSuggestions(keyword) {
   const normalized = keyword.trim().toLowerCase();
   if (!normalized) return [];
+  const preference = { BJS: "PEK", SHA: "SHA", SEL: "ICN", TYO: "HND" };
   return AIRPORT_UI_SUGGESTIONS
     .map((item) => ({ item, tokens: airportSearchTokens(item) }))
     .filter(({ item, tokens }) => item.code.toLowerCase() === normalized || tokens.some((token) => token.includes(normalized)))
@@ -35,6 +38,12 @@ function matchAirportSuggestions(keyword) {
       const leftExact = airportSearchTokens(left.item).some((token) => token === normalized) ? 0 : 1;
       const rightExact = airportSearchTokens(right.item).some((token) => token === normalized) ? 0 : 1;
       if (leftExact !== rightExact) return leftExact - rightExact;
+      const preferred = preference[left.item.city] || null;
+      if (preferred) {
+        const lp = left.item.code === preferred ? 0 : 1;
+        const rp = right.item.code === preferred ? 0 : 1;
+        if (lp !== rp) return lp - rp;
+      }
       return left.item.code.localeCompare(right.item.code);
     })
     .slice(0, 8)
@@ -48,7 +57,9 @@ function resolveAirportEntry(value) {
   const directCodeMatch = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === upper);
   if (directCodeMatch) return directCodeMatch;
   const lowered = normalized.toLowerCase();
-  return AIRPORT_UI_SUGGESTIONS.find((item) => airportSearchTokens(item).some((token) => token === lowered)) || null;
+  return matchAirportSuggestions(lowered).find((item) =>
+    airportSearchTokens(item).some((token) => token === lowered)
+  ) || null;
 }
 
 function resolveAirportCode(value) {
@@ -167,6 +178,9 @@ function ensureAirportField(input) {
     renderMeta();
   };
 
+  input.addEventListener("airport-refresh-meta", () => {
+    renderMeta();
+  });
   input.addEventListener("input", () => {
     input.dataset.suggestionSuppressed = "false";
     shell.classList.remove("suggestions-locked");

@@ -81,6 +81,7 @@ class RouteQuery:
     group_id: str | None = None
     group_label: str | None = None
     target_price: float | None = None
+    target_currency: str = "CNY"
 
     @property
     def route_key(self) -> str:
@@ -159,6 +160,7 @@ class RouteQuery:
             "group_id": self.group_id,
             "group_label": self.group_label,
             "target_price": self.target_price,
+            "target_currency": self.target_currency,
         }
 
     @property
@@ -725,4 +727,5 @@ class ConfigManager:
             group_id=str(item.get("group_id") or "").strip() or None,
             group_label=str(item.get("group_label") or "").strip() or None,
             target_price=_parse_target_price(item.get("target_price")),
+            target_currency=str(item.get("target_currency") or "CNY").strip().upper() or "CNY",
         )

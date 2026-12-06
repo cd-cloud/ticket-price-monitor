@@ -108,10 +108,15 @@ function updateTailRunAction() {
   if (!button) return;
   const busy = tailBusy();
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
-  const differs = Boolean(job && document.getElementById("tailOriginInput")
-    && tailQueryDiffers(job.payload || {}, buildTailQueryPayload()));
-  button.classList.toggle("primary", !job);
-  button.classList.toggle("ghost", Boolean(job));
+  const originEl = document.getElementById("tailOriginInput");
+  const hasDraft = Boolean(
+    originEl && originEl.value === ""
+      ? (typeof tailState !== "undefined" && tailState.form?.touched)
+      : (!originEl || (originEl.value?.trim() && document.getElementById("tailTransferInput")?.value?.trim() && document.getElementById("tailDateInput")?.value))
+  );
+  const differs = Boolean(job && tailQueryDiffers(job.payload || {}, buildTailQueryPayload()));
+  button.classList.toggle("primary", !job || differs);
+  button.classList.toggle("ghost", Boolean(job && !differs));
   button.textContent = busy ? "查询进行中" : !job ? "开始查询"
     : differs ? "使用新条件查询" : "使用表单条件重新查询";
   const view = document.getElementById("tailViewResultsBtn");
@@ -191,7 +196,13 @@ function updateTailResultContext() {
     parts.push(`${label}：${Number(p[key]) || zero}`);
   }
   snapshot.textContent = `${parts.join(" · ")}。任务未记录的设置无法比对；修改上方条件不会改写此任务。`;
-  if (tailQueryDiffers(p, buildTailQueryPayload())) {
+  const originEl = document.getElementById("tailOriginInput");
+  const hasDraft = Boolean(
+    originEl
+      ? (originEl.value?.trim() && document.getElementById("tailTransferInput")?.value?.trim() && document.getElementById("tailDateInput")?.value)
+      : (typeof tailState !== "undefined" && tailState.form?.touched)
+  );
+  if (hasDraft && tailQueryDiffers(p, buildTailQueryPayload())) {
     notice.textContent = `${tailState.form.touched ? "查询条件已修改" : "上方待提交条件与此任务不同"}，下方仍为所选任务的结果。点击“使用新条件查询”才会使用新条件。`;
     notice.hidden = false;
   }
@@ -384,11 +395,14 @@ function ensureTailDiscoveryPanel() {
 
   panel.innerHTML = `
     <div class="panel-head">
+      <div>
+        <h2>甩尾发现（中转联程首段比价）</h2>
+        <p class="muted">填写你实际要坐的「出发地 → 首段抵达地」，系统对比只买该段与买到更远尾段城市的票价差异。</p>
+      </div>
       <div class="tail-subnav" role="group" aria-label="甩尾发现子页面">
         <button type="button" data-tail-view="current" aria-pressed="true">新查询</button>
         <button type="button" data-tail-view="history" aria-pressed="false">历史方案</button>
       </div>
-      <h2>找一程合适的航班</h2>
     </div>
     <p id="tailActionError" role="alert" hidden></p>
     <form id="tailDiscoveryForm" class="tail-form">
@@ -397,7 +411,7 @@ function ensureTailDiscoveryPanel() {
         <fieldset id="tailQueryFields">
           <div class="tail-basic-grid">
             <label>出发地<input id="tailOriginInput" data-airport-input placeholder="北京 (BJS)" autocomplete="off" required /></label>
-            <label>实际乘坐到哪里 <small>例如：北京 → 上海的上海</small><input id="tailTransferInput" data-airport-input placeholder="上海 (SHA)" autocomplete="off" required /></label>
+            <label>首段实际抵达地 <small>例如：北京飞上海，填上海</small><input id="tailTransferInput" data-airport-input placeholder="上海 (SHA)" autocomplete="off" required /></label>
             <label>出发日期<input id="tailDateInput" type="date" required /></label>
             <label>查询平台<select id="tailProviderSelect"><option value="both">携程 + 飞猪同时查</option><option value="ctrip">仅携程</option><option value="feizhu">仅飞猪（实验）</option></select></label>
           </div>
@@ -407,7 +421,7 @@ function ensureTailDiscoveryPanel() {
             <details class="tail-settings accordion-item" id="tailFilters">
               <summary class="accordion-button"><span class="tail-settings-title">报价与航班限制</span> <span id="tailFilterSummary" class="muted"></span></summary>
               <div class="tail-settings-grid accordion-body">
-                <label>查询价格上限<input id="tailQueryMaxPriceInput" type="number" min="0" step="50" placeholder="不限" /></label>
+                <label>搜索价格上限<input id="tailQueryMaxPriceInput" type="number" min="0" step="50" placeholder="不限" /></label>
                 <label>人数<input id="tailPassengersInput" type="number" min="1" max="9" value="1" required /></label>
                 <label>最早起飞<input id="tailDepartureTimeStartInput" type="time" /></label>
                 <label>最晚起飞<input id="tailDepartureTimeEndInput" type="time" /></label>

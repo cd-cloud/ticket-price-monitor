@@ -37,7 +37,11 @@ def build_dashboard_payload(
     current_day = today_for_config(config)
     tasks = []
     for route in config.routes:
-        providers = usable_provider_names(config, route.providers or list(config.providers.keys()))
+        providers = [
+            name
+            for name in (route.providers or list(config.providers.keys()))
+            if getattr(config.providers.get(name), "enabled", False) and provider_has_handler(name)
+        ]
         expired = route_is_expired(route, today=current_day)
         legacy_key = getattr(route, "legacy_route_key", route.route_key)
         for provider_name in providers:
@@ -69,6 +73,12 @@ def build_dashboard_payload(
                     departure_date=route.departure_date,
                 )
             )
+            task_currency = display_latest["currency"] if display_latest else (
+                "USD" if provider_name == "priceline" else config.default_currency
+            )
+            target_price = getattr(route, "target_price", None)
+            target_currency = str(getattr(route, "target_currency", None) or "CNY").upper()
+            target_currency_matches = task_currency.upper() == target_currency
             tasks.append(
                 {
                     "provider": provider_name,
@@ -88,7 +98,7 @@ def build_dashboard_payload(
                     "latest_price_delta_amount": price_delta_amount(display_latest, display_previous),
                     "latest_price_delta_direction": price_delta_direction(display_latest, display_previous),
                     "stale_latest_price": latest["price"] if last_error and latest else None,
-                    "currency": display_latest["currency"] if display_latest else config.default_currency,
+                    "currency": task_currency,
                     "last_query_time": display_latest["observed_at"] if display_latest else None,
                     "last_saved_time": display_latest["scraped_at"] if display_latest else None,
                     "last_error": last_error,
@@ -103,17 +113,21 @@ def build_dashboard_payload(
                     "itinerary_summary": raw_payload.get("itinerary_summary"),
                     "segment_count": raw_payload.get("segment_count"),
                     "multi_city_segments": segments,
-                    "auto_query_enabled": route.auto_query_enabled,
+                    "auto_query_enabled": route.auto_query_enabled and not expired,
                     "auto_query_interval_hours": route.auto_query_interval_hours,
-                    "auto_query_next_run_at": route.auto_query_next_run_at,
+                    "auto_query_next_run_at": None if expired else route.auto_query_next_run_at,
                     "group_id": route.group_id,
                     "group_label": route.group_label,
-                    "target_price": getattr(route, "target_price", None),
+                    "target_price": target_price,
+                    "target_currency": target_currency,
+                    "target_currency_mismatch": bool(target_price is not None and not target_currency_matches),
                     "target_price_hit": bool(
-                        getattr(route, "target_price", None) is not None
+                        target_price is not None
+                        and target_currency_matches
+                        and last_error is None
                         and display_latest is not None
                         and safe_float(display_latest.get("price")) is not None
-                        and safe_float(display_latest.get("price")) <= float(getattr(route, "target_price"))
+                        and safe_float(display_latest.get("price")) <= float(target_price)
                     ),
                     "quote_terms": raw_payload.get("quote_terms") if isinstance(raw_payload.get("quote_terms"), dict) else None,
                 }

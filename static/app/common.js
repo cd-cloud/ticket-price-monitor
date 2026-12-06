@@ -13,8 +13,8 @@ const STATUS_LABELS = {
   ok: ["已查询", "ok"],
   scheduled: ["已排程", "scheduled"],
   error: ["查询失败", "error"],
-  warning: ["口径不同", "warning"],
-  expired: ["日期较早", "expired"],
+  warning: ["暂不比价", "warning"],
+  expired: ["已过期", "expired"],
   idle: ["未查询", "idle"],
 };
 
