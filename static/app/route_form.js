@@ -4,20 +4,7 @@ function isRouteGroupEnabled() {
 
 function routeExpansionCount() {
   if (!isRouteGroupEnabled()) return 1;
-  const routeType = document.getElementById("routeTypeSelect").value;
   const mode = document.getElementById("expansionModeSelect")?.value || "cartesian";
-  if (routeType === "multi_city") {
-    const counts = collectSegmentRows().map((segment) => {
-      const origins = segment.origin_options?.length ? segment.origin_options : [segment.origin].filter(Boolean);
-      const destinations = segment.destination_options?.length ? segment.destination_options : [segment.destination].filter(Boolean);
-      return Math.max(1, origins.length) * Math.max(1, destinations.length);
-    }).filter((count) => count > 0);
-    if (!counts.length) return 1;
-    if (mode === "paired") {
-      return Math.max(...counts, 1);
-    }
-    return counts.reduce((total, count) => total * count, 1);
-  }
   const origins = parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value);
   const destinations = parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value);
   if (mode === "paired") {
@@ -28,26 +15,13 @@ function routeExpansionCount() {
 
 function routeExpansionIssue() {
   if (!isRouteGroupEnabled()) return "";
-  const routeType = document.getElementById("routeTypeSelect").value;
   if (document.getElementById("expansionModeSelect").value !== "paired") {
     return "";
   }
-  if (routeType !== "multi_city") {
-    const origins = parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value);
-    const destinations = parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value);
-    return (origins.length > 1 && destinations.length > 1 && origins.length !== destinations.length)
-      ? "，按顺序配对要求多个出发地与多个目的地的数量一致"
-      : "";
-  }
-  const optionCounts = collectSegmentRows()
-    .map((segment) => {
-      const origins = segment.origin_options?.length ? segment.origin_options : [segment.origin].filter(Boolean);
-      const destinations = segment.destination_options?.length ? segment.destination_options : [segment.destination].filter(Boolean);
-      return Math.max(0, origins.length) * Math.max(0, destinations.length);
-    })
-    .filter((count) => count > 1);
-  return new Set(optionCounts).size > 1
-    ? "，按顺序配对要求每个多选分段的候选数量一致"
+  const origins = parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value);
+  const destinations = parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value);
+  return (origins.length > 1 && destinations.length > 1 && origins.length !== destinations.length)
+    ? "，按顺序配对要求多个出发地与多个目的地的数量一致"
     : "";
 }
 
@@ -62,11 +36,7 @@ function renderRouteExpansionPreview() {
   }
   const count = routeExpansionCount();
   const warning = routeExpansionIssue();
-  const routeType = document.getElementById("routeTypeSelect").value;
-  const hint = routeType === "multi_city"
-    ? "，每个多程分段都可以输入多个城市，保存后展开为同一组多程查询，并按组汇总展示"
-    : "，保存后会作为同一组展示";
-  preview.innerHTML = `<strong>预计创建 ${count} 条查询</strong><span>${warning || hint}</span>`;
+  preview.innerHTML = `<strong>预计创建 ${count} 条查询</strong><span>${warning || "，保存后会作为同一组展示"}</span>`;
 }
 
 function collectSegmentRows() {
@@ -199,12 +169,7 @@ const EXPLICIT_AIRPORT_DISALLOWED_CITY_CODES = new Set([
 function selectedRouteAirportCodes() {
   const isMultiCity = document.getElementById("routeTypeSelect")?.value === "multi_city";
   if (isMultiCity) {
-    return collectSegmentRows().flatMap((seg) => [
-      ...(seg.origin_options || []),
-      ...(seg.destination_options || []),
-      seg.origin,
-      seg.destination,
-    ]).filter(Boolean);
+    return collectSegmentRows().flatMap((seg) => [seg.origin, seg.destination]).filter(Boolean);
   }
   if (isRouteGroupEnabled()) {
     return [
@@ -312,9 +277,27 @@ function syncRouteTypeMode() {
   }
   syncRouteFormVisibility();
   syncRouteFormRequirements();
+  syncRouteGroupToggleState();
   syncRoundTripDateBounds();
   syncProviderCapabilities();
   renderRouteExpansionPreview();
+}
+
+function syncRouteGroupToggleState() {
+  const checkbox = document.getElementById("routeGroupEnabled");
+  const hint = document.getElementById("routeGroupLockHint");
+  if (!checkbox) return;
+  const editingGroup = Boolean(document.getElementById("previousGroupId")?.value);
+  const editingSingle = Boolean(document.getElementById("previousRouteKey")?.value);
+  checkbox.disabled = editingGroup || editingSingle;
+  if (editingGroup) checkbox.checked = true;
+  if (editingSingle) checkbox.checked = false;
+  if (hint) {
+    hint.hidden = !checkbox.disabled;
+    hint.textContent = editingGroup
+      ? "正在编辑整组，保存后更新组内全部航线；如只需修改一条，请取消编辑后点击组内单条的「编辑」。"
+      : "正在编辑单条航线，批量方式已锁定；如需调整分组，请取消编辑后重新添加。";
+  }
 }
 
 function updateRouteFormEditingBanner(label = "") {
@@ -383,7 +366,7 @@ function fillRouteForm(routeKey) {
   const route = (dashboardState.data.routes || []).find((item) => item.route_key === routeKey);
   if (!route) return;
   document.getElementById("previousRouteKey").value = route.route_key;
-  document.getElementById("previousGroupId").value = route.group_id || "";
+  document.getElementById("previousGroupId").value = "";
   const singleGroupInput = document.getElementById("singleMemberGroupId");
   if (singleGroupInput) singleGroupInput.value = route.group_id || "";
   document.getElementById("routeTypeSelect").value = route.route_type || "one_way";
@@ -420,7 +403,7 @@ function fillRouteForm(routeKey) {
 function fillRouteGroupForm(groupId) {
   setWorkspaceTab("routes");
   const routes = (dashboardState.data.routes || []).filter((item) => item.group_id === groupId);
-  if (!routes.length) return;
+  if (!routes.length || routes[0].route_type === "multi_city") return;
   const first = routes[0];
   document.getElementById("previousRouteKey").value = "";
   document.getElementById("previousGroupId").value = groupId;
@@ -440,44 +423,19 @@ function fillRouteGroupForm(groupId) {
   document.getElementById("routeGroupEnabled").checked = true;
   document.getElementById("routeGroupLabelInput").value = first.group_label || "";
 
-  if (first.route_type === "multi_city") {
-    const segmentCount = Math.max(...routes.map((item) => (item.segments || []).length), 2);
-    const mergedSegments = [];
-    let cartesianEstimate = 1;
-    let maxSegCount = 1;
-    for (let i = 0; i < segmentCount; i += 1) {
-      const segs = routes.map((item) => (item.segments || [])[i]).filter(Boolean);
-      const origins = Array.from(new Set(segs.map((seg) => seg.origin).filter(Boolean)));
-      const destinations = Array.from(new Set(segs.map((seg) => seg.destination).filter(Boolean)));
-      const count = Math.max(1, origins.length) * Math.max(1, destinations.length);
-      cartesianEstimate *= count;
-      maxSegCount = Math.max(maxSegCount, count);
-      mergedSegments.push({
-        origin: origins.join("/"),
-        destination: destinations.join("/"),
-        departure_date: segs[0]?.departure_date || "",
-      });
-    }
-    const modeSelect = document.getElementById("expansionModeSelect");
-    if (modeSelect) {
-      modeSelect.value = (cartesianEstimate > routes.length && maxSegCount === routes.length) ? "paired" : "cartesian";
-    }
-    renderSegmentRows(mergedSegments);
-  } else {
-    const origins = Array.from(new Set(routes.map((item) => item.origin).filter(Boolean)));
-    const destinations = Array.from(new Set(routes.map((item) => item.destination).filter(Boolean)));
-    const modeSelect = document.getElementById("expansionModeSelect");
-    if (modeSelect) {
-      modeSelect.value = (origins.length * destinations.length > routes.length && Math.max(origins.length, destinations.length) === routes.length)
-        ? "paired"
-        : "cartesian";
-    }
-    document.getElementById("originInput").value = origins[0] || "";
-    document.getElementById("destinationInput").value = destinations[0] || "";
-    document.getElementById("originOptionsInput").value = origins.join("/");
-    document.getElementById("destinationOptionsInput").value = destinations.join("/");
-    renderSegmentRows();
+  const origins = Array.from(new Set(routes.map((item) => item.origin).filter(Boolean)));
+  const destinations = Array.from(new Set(routes.map((item) => item.destination).filter(Boolean)));
+  const modeSelect = document.getElementById("expansionModeSelect");
+  if (modeSelect) {
+    modeSelect.value = (origins.length * destinations.length > routes.length && Math.max(origins.length, destinations.length) === routes.length)
+      ? "paired"
+      : "cartesian";
   }
+  document.getElementById("originInput").value = origins[0] || "";
+  document.getElementById("destinationInput").value = destinations[0] || "";
+  document.getElementById("originOptionsInput").value = origins.join("/");
+  document.getElementById("destinationOptionsInput").value = destinations.join("/");
+  renderSegmentRows();
 
   const groupProviders = new Set(routes.flatMap((item) => item.providers || []));
   for (const checkbox of document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')) {
@@ -524,21 +482,11 @@ function validateRouteFormFields() {
       const dateVal = row.querySelector(".segment-date").value;
       if (!originRaw) return markFieldError(row.querySelector(".segment-origin"), `请填写第 ${i + 1} 段的出发地（三字码或城市名）`), false;
       if (!destRaw) return markFieldError(row.querySelector(".segment-destination"), `请填写第 ${i + 1} 段的目的地（三字码或城市名）`), false;
-      if (!groupEnabled) {
-        const origin = normalizeCode(originRaw);
-        const destination = normalizeCode(destRaw);
-        if (!/^[A-Z]{3}$/.test(origin)) return markFieldError(row.querySelector(".segment-origin"), `请填写第 ${i + 1} 段的出发地（三字码或城市名）`), false;
-        if (!/^[A-Z]{3}$/.test(destination)) return markFieldError(row.querySelector(".segment-destination"), `请填写第 ${i + 1} 段的目的地（三字码或城市名）`), false;
-        if (origin === destination) return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段的出发地和目的地不能相同`), false;
-      } else {
-        const originOptions = parseCityList(originRaw);
-        const destOptions = parseCityList(destRaw);
-        if (!originOptions.length) return markFieldError(row.querySelector(".segment-origin"), `第 ${i + 1} 段请至少填写一个有效出发地`), false;
-        if (!destOptions.length) return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段请至少填写一个有效目的地`), false;
-        if (originOptions.length === 1 && destOptions.length === 1 && originOptions[0] === destOptions[0]) {
-          return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段的出发地和目的地不能相同`), false;
-        }
-      }
+      const origin = normalizeCode(originRaw);
+      const destination = normalizeCode(destRaw);
+      if (!/^[A-Z]{3}$/.test(origin)) return markFieldError(row.querySelector(".segment-origin"), `请填写第 ${i + 1} 段的出发地（三字码或城市名）`), false;
+      if (!/^[A-Z]{3}$/.test(destination)) return markFieldError(row.querySelector(".segment-destination"), `请填写第 ${i + 1} 段的目的地（三字码或城市名）`), false;
+      if (origin === destination) return markFieldError(row.querySelector(".segment-destination"), `第 ${i + 1} 段的出发地和目的地不能相同`), false;
       if (!dateVal) return markFieldError(row.querySelector(".segment-date"), `请选择第 ${i + 1} 段的出发日期`), false;
     }
     for (let i = 1; i < rows.length; i += 1) {
@@ -600,23 +548,17 @@ async function submitRouteForm(event) {
   const groupEnabled = isRouteGroupEnabled();
   const previousGroupId = document.getElementById("previousGroupId").value;
   const singleMemberGroupId = document.getElementById("singleMemberGroupId")?.value || "";
-  const effectivePreviousGroupId = groupEnabled
-    ? (previousGroupId || singleMemberGroupId)
-    : previousGroupId;
   const payload = {
     previous_route_key: document.getElementById("previousRouteKey").value,
-    previous_group_id: effectivePreviousGroupId,
-    dissolve_group: Boolean(!groupEnabled && previousGroupId),
+    previous_group_id: groupEnabled ? previousGroupId : "",
     route_batch: groupEnabled,
-    group_id: groupEnabled
-      ? (previousGroupId || singleMemberGroupId || null)
-      : (singleMemberGroupId || null),
+    group_id: groupEnabled ? (previousGroupId || null) : (singleMemberGroupId || null),
     group_label: document.getElementById("routeGroupLabelInput").value.trim() || null,
     expansion_mode: document.getElementById("expansionModeSelect").value,
     route_type: routeType,
     origin: isMultiCity ? firstSegment.origin : normalizeCode(document.getElementById("originInput").value),
     destination: isMultiCity ? lastSegment.destination : normalizeCode(document.getElementById("destinationInput").value),
-    ...(groupEnabled && !isMultiCity
+    ...(groupEnabled
       ? {
           origin_options: parseCityList(document.getElementById("originOptionsInput").value || document.getElementById("originInput").value),
           destination_options: parseCityList(document.getElementById("destinationOptionsInput").value || document.getElementById("destinationInput").value),

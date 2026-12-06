@@ -9,7 +9,7 @@ function ensureBrowserProfilePanel() {
     <div class="panel-head">
       <div>
         <h2>浏览器档案</h2>
-        <p class="muted">管理 Chrome 持久登录态、备用档案和最近验证状态。</p>
+        <p class="muted">管理各平台的 Chrome 登录状态。</p>
       </div>
       <button id="browserProfileRefreshBtn" class="ghost" type="button">刷新状态</button>
     </div>
@@ -31,38 +31,24 @@ function ensureBrowserProfilePanel() {
     try {
       if (action === "open") {
         await postBrowserProfileAction(provider, "open", { profile: button.dataset.profile || "selected" });
-        notifyComplete("已打开 Chrome 档案；完成登录后请先关闭该 Chrome 窗口再发起查询。", { durationMs: 5200 });
+        notifyComplete("已打开 Chrome；完成登录后请先关闭该 Chrome 窗口再发起查询。", { durationMs: 5200 });
         await fetchBrowserProfiles();
         scheduleProfileLockPolling();
         return;
-      } else if (action === "switch") {
-        await postBrowserProfileAction(provider, "switch", { profile: button.dataset.profile || "primary" });
-        notifyComplete(button.dataset.profile === "recovery" ? "已切到 recovery 档案" : "已切回主档案");
-      } else if (action === "reset-recovery") {
-        const ok = await confirmAction(
-          `确定重置 ${providerName} 的 recovery 档案？这会删除备用 Chrome 档案里的登录态和缓存。`,
-          { title: "重置 recovery 档案", confirmText: "确认重置", danger: true },
-        );
-        if (!ok) return;
-        await postBrowserProfileAction(provider, "reset-recovery", {});
-        notifyComplete("已重置 recovery 档案");
       } else if (action === "clean") {
-        const switchToRecovery = button.dataset.switchRecovery === "true";
-        const targetText = button.dataset.profile === "primary" ? "主档案" : "当前档案";
-        const message = switchToRecovery
-          ? `确定清理 ${providerName} ${targetText}的站点数据，并切到 recovery 档案？`
-          : `确定清理 ${providerName} ${targetText}的站点数据、缓存和 Cookie？`;
-        const ok = await confirmAction(message, {
-          title: "清理浏览器档案",
-          confirmText: "确认清理",
-          danger: true,
-        });
+        const ok = await confirmAction(
+          `确定清理 ${providerName} 的站点数据、缓存和 Cookie？清理后需要重新登录。`,
+          {
+            title: "清理并重新登录",
+            confirmText: "确认清理",
+            danger: true,
+          },
+        );
         if (!ok) return;
         await postBrowserProfileAction(provider, "clean", {
           profile: button.dataset.profile || "selected",
-          switch_to_recovery: switchToRecovery,
         });
-        notifyComplete(switchToRecovery ? "已清理并切到 recovery 档案" : "已清理 Chrome 档案污染");
+        notifyComplete("已清理站点数据，请重新登录");
       }
       await fetchBrowserProfiles();
     } catch (error) {
@@ -141,9 +127,7 @@ function renderBrowserProfiles(data) {
   const providers = data.providers || [];
   summary.innerHTML = `
     <div><span>默认浏览器</span><strong>${escapeHtml(data.default_backend || "-")}</strong></div>
-    <div><span>失败回退浏览器</span><strong>${escapeHtml((data.fallbacks || []).join(" -> ") || "-")}</strong></div>
-    <div><span>Chrome 档案数</span><strong>${providers.filter((item) => item.chrome_enabled).length}</strong></div>
-    <div><span>说明</span><strong>飞猪使用官方 CLI 凭据，无需在此维护浏览器登录态</strong></div>
+    <div><span>Chrome 平台数</span><strong>${providers.filter((item) => item.chrome_enabled).length}</strong></div>
   `;
   list.innerHTML = providers.map(renderBrowserProfileCard).join("");
 }

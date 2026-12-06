@@ -85,7 +85,7 @@
     visible_refresh_observed:"已观察到列表刷新过程（不证明服务端重新查价）"};
   let jobs = [], selected = "", generation = 0, busy = false, uncertain = true, timer;
   let sessionInfo = {state:"closed", backup:{}}, sessionBusy = false, sessionTimer, queryRunning = false;
-  let queryPolicyInfo = null, lastNonResultsOptions = null, diagnosticOpen = new Set();
+  let queryPolicyInfo = null, diagnosticOpen = new Set();
   submit.disabled = closeSession.disabled = true;
   const base = "/api/experiments/airchina";
   const workflow = document.getElementById("airchinaWorkflow");
@@ -94,7 +94,6 @@
   const taskBadge = document.getElementById("airchinaTaskBadge");
   const sessionNext = document.getElementById("airchinaSessionNext");
   const nextAction = document.getElementById("airchinaNextAction");
-  const formHint = document.getElementById("airchinaFormHint");
   const formReset = document.getElementById("airchinaFormReset");
   const formStorageKey = "airchina_experiment_form_v1";
   const today = new Date();
@@ -190,8 +189,7 @@
 
   const recommendedForm = {
     origin: "", destination: "", departure_date: "", cabin: "economy",
-    query_engine: "native", entry_mode: "form", interaction_mode: "wait",
-    session_mode: "persistent", flight_no: "", auto_confirm_notices: true,
+    flight_no: "", auto_confirm_notices: true,
   };
   const formFields = Object.keys(recommendedForm);
 
@@ -208,10 +206,8 @@
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(formStorageKey) || "null"); } catch (_) { /* Ignore invalid local data. */ }
     const values = {...recommendedForm};
-    const restorableFields = new Set(["origin", "destination", "departure_date", "cabin", "flight_no", "auto_confirm_notices"]);
     if (saved && typeof saved === "object") {
       for (const name of formFields) {
-        if (!restorableFields.has(name)) continue;
         const field = form.elements[name];
         const value = saved[name];
         if (field.type === "checkbox" && typeof value === "boolean") values[name] = value;
@@ -225,38 +221,10 @@
       if (field.type === "checkbox") field.checked = values[name];
       else field.value = values[name];
     }
-    lastNonResultsOptions = {...values};
-    syncEntryModeConstraints();
-  }
-
-  function syncEntryModeConstraints() {
-    const resultsMode = form.elements.entry_mode.value === "results";
-    if (resultsMode) {
-      lastNonResultsOptions = lastNonResultsOptions || {
-        entry_mode: form.elements.entry_mode.value,
-        interaction_mode: form.elements.interaction_mode.value,
-        session_mode: form.elements.session_mode.value,
-      };
-      form.elements.interaction_mode.value = "stop";
-      form.elements.session_mode.value = "reuse";
-      formHint.textContent = "结果页续查需要“短时复用＋无人值守”，已自动设置；请确保已有同条件成功参考列表。";
-    } else {
-      const values = lastNonResultsOptions || recommendedForm;
-      form.elements.interaction_mode.value = values.interaction_mode;
-      form.elements.session_mode.value = values.session_mode;
-      formHint.textContent = "默认使用官网表单、等待人工和常驻会话。";
-    }
-    form.elements.interaction_mode.disabled = resultsMode;
-    form.elements.session_mode.disabled = resultsMode;
   }
 
   form.addEventListener("input", saveForm);
   form.addEventListener("change", saveForm);
-  form.elements.entry_mode.addEventListener("change", () => {
-    if (form.elements.entry_mode.value !== "results") lastNonResultsOptions = null;
-    syncEntryModeConstraints();
-    saveForm();
-  });
   for (const name of ["origin", "destination"]) {
     form.elements[name].addEventListener("blur", event => {
       event.target.value = event.target.value.trim().toUpperCase();
@@ -269,8 +237,6 @@
       if (field.type === "checkbox") field.checked = recommendedForm[name];
       else field.value = recommendedForm[name];
     }
-    lastNonResultsOptions = null;
-    syncEntryModeConstraints();
     saveForm();
     form.elements.origin.focus();
   });
@@ -634,12 +600,6 @@
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!form.reportValidity()) return;
-    if (form.elements.entry_mode.value === "results" &&
-        (form.elements.session_mode.value !== "reuse" || form.elements.interaction_mode.value !== "stop")) {
-      document.getElementById("airchinaExperimentError").textContent =
-        "结果页续查需要选择“短时复用”和“无人值守”；请先通过官网表单取得并保留同条件的参考结果。";
-      return;
-    }
     const payload = Object.fromEntries(new FormData(form));
     payload.interaction_mode = form.elements.interaction_mode.value;
     payload.session_mode = form.elements.session_mode.value;

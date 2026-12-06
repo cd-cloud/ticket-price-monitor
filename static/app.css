@@ -1752,8 +1752,10 @@ pre {
 #tailDiscoveryPanel .tail-candidate-summary { padding: 10px; border-radius: 8px; }
 #tailDiscoveryPanel .tail-candidate-summary small { font-size: 12px; }
 #tailDiscoveryPanel .tail-candidate-box { margin: 0 0 14px; border-radius: 8px; }
-#tailDiscoveryPanel .tail-candidate-list { grid-template-columns: repeat(3, minmax(0, 1fr)); max-height: 280px; overflow-y: auto; }
-#tailDiscoveryPanel .tail-candidate-chip { padding: 8px; font-size: 12px; }
+#tailDiscoveryPanel .tail-candidate-body { display: grid; gap: 8px; padding: 4px 12px 12px; }
+#tailDiscoveryPanel .tail-candidate-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-height: 280px; overflow-y: auto; }
+#tailDiscoveryPanel .tail-candidate-chip { min-width: 0; padding: 8px; font-size: 12px; }
+#tailDiscoveryPanel .tail-candidate-chip span { min-width: 0; overflow-wrap: anywhere; }
 #tailDiscoveryPanel .tail-inline-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 #tailConnectionStatus { padding: 12px; background: #fff2d6; color: #794300; border-radius: 8px; }
 #tailDiscoveryPanel .tail-job-summary { margin: 4px 0 24px; padding: 16px; background: #eef5f3; border-radius: 12px; }

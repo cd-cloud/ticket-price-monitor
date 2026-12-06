@@ -153,7 +153,6 @@ async def run(output):
                 await form.locator('[name="origin"]').fill("PEK")
                 await form.locator('[name="destination"]').fill("SHA")
                 await form.locator('[name="departure_date"]').fill((date.today() + timedelta(days=10)).isoformat())
-                await form.locator('[name="entry_mode"]').evaluate("el => { el.value = 'form'; el.dispatchEvent(new Event('change', {bubbles: true})); }")
                 await form.locator('[type="submit"]').click()
                 await expect(page.locator("#airchinaExperimentContinue")).to_be_visible()
                 await expect(page.locator("#airchinaExperimentStatus")).to_contain_text("官网表单")
@@ -281,7 +280,7 @@ async def run(output):
                 assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 await page.screenshot(path=str(output / "airchina-diagnostics-offline.png"), full_page=True)
                 # Stop mode is a terminal result, never a fake resumable session.
-                await form.locator('[name="interaction_mode"]').evaluate("el => { el.value = 'stop'; el.dispatchEvent(new Event('change', {bubbles: true})); }")
+                await form.locator('[name="interaction_mode"]').evaluate("el => { el.value = 'stop'; }")
                 await form.locator('[type="submit"]').click()
                 await expect(page.locator("#airchinaExperimentStatus")).to_contain_text("无人值守已停止")
                 await expect(page.locator("#airchinaExperimentResults")).to_contain_text("当时停止读取")
@@ -294,11 +293,8 @@ async def run(output):
                 await expect(page.locator("#airchinaSessionStatus")).to_contain_text("登录档案")
                 assert len(actions) == 4 and actions[-1].endswith("/session/close")
                 await page.screenshot(path=str(output / "airchina-unattended-offline.png"), full_page=True)
-                await form.locator('[name="entry_mode"]').evaluate("el => { el.value = 'results'; el.dispatchEvent(new Event('change', {bubbles: true})); }")
-                await expect(form.locator('[name="interaction_mode"]')).to_have_value("stop")
-                await expect(form.locator('[name="interaction_mode"]')).to_be_disabled()
-                await expect(form.locator('[name="session_mode"]')).to_have_value("reuse")
-                await expect(form.locator('[name="session_mode"]')).to_be_disabled()
+                await form.locator('[name="entry_mode"]').evaluate("el => { el.value = 'results'; }")
+                await form.locator('[name="session_mode"]').evaluate("el => { el.value = 'reuse'; }")
                 await form.locator('[type="submit"]').click()
                 await expect(page.locator("#airchinaExperimentError")).to_be_empty()
                 assert jobs[0]["request"]["interaction_mode"] == "stop"
@@ -390,8 +386,7 @@ async def run(output):
                 await expect(form.locator('[name="origin"]')).to_have_value("PEK")
                 await expect(form.locator('[name="destination"]')).to_have_value("SHA")
                 saved = json.loads(await page.evaluate("localStorage.getItem('airchina_experiment_form_v1')"))
-                assert set(saved) == {"origin", "destination", "departure_date", "cabin", "query_engine",
-                                      "entry_mode", "interaction_mode", "session_mode", "flight_no",
+                assert set(saved) == {"origin", "destination", "departure_date", "cabin", "flight_no",
                                       "auto_confirm_notices"}
                 assert "password" not in saved and "token" not in saved and "cookie" not in saved
                 await page.locator("#airchinaFormReset").click()

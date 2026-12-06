@@ -120,7 +120,6 @@ class RouteService:
             self.refresh_config()
             config = self.get_config()
             previous_key = str(payload.get("previous_route_key") or "").strip()
-            previous_group_id = str(payload.get("previous_group_id") or "").strip()
             route_type = str(payload.get("route_type") or "one_way")
             existing_route = next(
                 (
@@ -136,16 +135,7 @@ class RouteService:
             )
             self._validate_route(route)
 
-            routes = [
-                existing for existing in config.routes
-                if not (
-                    payload.get("dissolve_group") is True
-                    and previous_group_id
-                    and not route.group_id
-                    and existing.group_id == previous_group_id
-                    and existing.route_key != previous_key
-                )
-            ]
+            routes = list(config.routes)
             replaced = False
             for index, existing in enumerate(routes):
                 if existing.route_key == previous_key or existing.route_key == route.route_key:

@@ -3,9 +3,19 @@ function tailFormFieldIds() {
     "tailFeizhuScopeInput",
     "tailQueryMaxPriceInput", "tailDepartureTimeStartInput", "tailDepartureTimeEndInput",
     "tailCabinSelect", "tailAirlineSelect", "tailAirlineInput", "tailFilterScopeInput",
-    "tailSearchScopeInput", "tailFollowupBudgetInput", "tailCallBudgetInput", "tailPassengersInput",
-    "tailBudgetCitiesInput", "tailBudgetMinutesInput", "tailTargetInput", "tailBaselineBudgetInput",
+    "tailSearchScopeInput", "tailPassengersInput",
     "tailCandidateProfileSelect", "tailScheduleIntervalInput", "tailScheduleTimeInput"];
+}
+
+function tailDefaultBudgets() {
+  return {
+    max_candidates: 0,
+    max_minutes: 0,
+    target_results: 0,
+    max_baseline_queries: 3,
+    max_followup_candidates: 5,
+    max_provider_calls: 20,
+  };
 }
 
 
@@ -50,16 +60,6 @@ function updateTailFormSummary() {
     ? `携程 ${selectedTailCandidates().length} 城市 · 飞猪${{open:"开放发现", hybrid:"开放 + 补查", candidates:"同城市查询"}[value("tailFeizhuScopeInput")] || "开放发现"}`
     : value("tailSearchScopeInput") === "open" ? "开放发现 · 非全量"
     : `${value("tailSearchScopeInput") === "hybrid" ? "开放 + 定向补查 · " : ""}已选 ${selectedTailCandidates().length} 城市`;
-  const budgetSummary = document.getElementById("tailBudgetSummary");
-  if (budgetSummary) {
-    const adjusted = ["tailBudgetCitiesInput", "tailBudgetMinutesInput", "tailTargetInput",
-      "tailFollowupBudgetInput", "tailCallBudgetInput", "tailBaselineBudgetInput"]
-      .filter(id => {
-        const input = document.getElementById(id);
-        return input && !input.disabled && input.value !== input.defaultValue;
-      }).length;
-    budgetSummary.textContent = adjusted ? `${adjusted} 项已调整` : "默认预算";
-  }
   updateTailResultContext();
 }
 
@@ -73,21 +73,14 @@ function tailConditionLabel(payload = {}) {
 
 function tailQueryDiffers(saved, draft) {
   // Compare only recorded settings: older tasks may not have a complete payload.
-  const numeric = new Set(["max_price", "passengers", "max_candidates", "max_minutes",
-    "target_results", "max_baseline_queries", "max_followup_candidates", "max_provider_calls"]);
-  const ignored = new Set(["mode", "ignore_cache"]);
+  const numeric = new Set(["max_price", "passengers"]);
+  const ignored = new Set([
+    "mode", "ignore_cache", "max_candidates", "max_minutes", "target_results",
+    "max_baseline_queries", "max_followup_candidates", "max_provider_calls",
+  ]);
   if (saved.provider !== "both" && draft.provider !== "both") ignored.add("feizhu_search_scope");
-  if (![saved.search_scope, draft.search_scope,
-    saved.provider === "both" ? saved.feizhu_search_scope : "",
-    draft.provider === "both" ? draft.feizhu_search_scope : ""].includes("hybrid")) ignored.add("max_followup_candidates");
-  if (!["feizhu", "both"].includes(saved.provider) && !["feizhu", "both"].includes(draft.provider)) {
-    for (const key of ["max_baseline_queries", "max_followup_candidates", "max_provider_calls"]) ignored.add(key);
-  }
   if (saved.search_scope === "open" && draft.search_scope === "open") {
-    for (const key of ["candidates", "candidate_profile", "max_candidates", "target_results"]) ignored.add(key);
-  }
-  if (saved.search_scope === "hybrid" && draft.search_scope === "hybrid") {
-    ignored.add("max_candidates"); ignored.add("target_results");
+    for (const key of ["candidates", "candidate_profile"]) ignored.add(key);
   }
   const normalize = (key, value) => {
     if (numeric.has(key)) return Number(value || 0);
@@ -231,12 +224,6 @@ function loadSelectedTailJobConditions() {
   assign("tailFilterScopeInput", "filter_scope");
   assign("tailPassengersInput", "passengers");
   assign("tailSearchScopeInput", "search_scope");
-  assign("tailBudgetCitiesInput", "max_candidates");
-  assign("tailBudgetMinutesInput", "max_minutes");
-  assign("tailTargetInput", "target_results");
-  assign("tailBaselineBudgetInput", "max_baseline_queries");
-  assign("tailFollowupBudgetInput", "max_followup_candidates");
-  assign("tailCallBudgetInput", "max_provider_calls");
   const candidates = Array.isArray(payload.candidates)
     ? payload.candidates.map(normalizeCode).filter(Boolean) : null;
   if (candidates) {
@@ -473,26 +460,22 @@ function ensureTailDiscoveryPanel() {
                 <p id="tailOpenScopeNotice" class="muted tail-wide" hidden>一次发现多个尾段城市，不代表全量。不使用城市数及首段数量预算；继续已完成任务不会翻页，再次搜索才会重新查询。</p>
                 <p id="tailHybridScopeNotice" class="muted tail-wide" hidden>先开放取样，再从所选城市与历史线索定向补查。补查城市上限按原任务累计，调用上限按本轮计算；历史路线不代表当前可售。</p>
               </div>
-              <input type="hidden" id="tailBudgetCitiesInput" value="0" />
-              <input type="hidden" id="tailBudgetMinutesInput" value="0" />
-              <input type="hidden" id="tailTargetInput" value="0" />
-              <input type="hidden" id="tailFollowupBudgetInput" value="5" />
-              <input type="hidden" id="tailCallBudgetInput" value="20" />
-              <input type="hidden" id="tailBaselineBudgetInput" value="3" />
               <div class="tail-candidates accordion-body">
                 <div class="tail-candidate-head">
                   <label>想顺便比价的更远城市<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option></select></label>
                   <div id="tailCandidateSummary" class="tail-candidate-summary" role="status">正在加载候选城市…</div>
                 </div>
                 <details class="tail-candidate-box accordion-item">
-                  <summary class="accordion-button"><span class="tail-settings-title">调整更远候选城市（多选）</span>
-                  <label>搜索城市<input id="tailCandidateSearch" type="search" placeholder="城市名 / 三字码" /></label>
-                  <div class="tail-inline-actions">
-                    <button type="button" class="ghost compact" data-candidates="all">选择搜索到的城市</button>
-                    <button type="button" class="ghost compact" data-candidates="none">清空选择</button>
-                    <button type="button" class="ghost compact" data-candidates="recommended">恢复推荐</button>
+                  <summary class="accordion-button"><span class="tail-settings-title">调整更远候选城市（多选）</span></summary>
+                  <div class="tail-candidate-body">
+                    <label>搜索城市<input id="tailCandidateSearch" type="search" placeholder="城市名 / 三字码" /></label>
+                    <div class="tail-inline-actions">
+                      <button type="button" class="ghost compact" data-candidates="all">选择搜索到的城市</button>
+                      <button type="button" class="ghost compact" data-candidates="none">清空选择</button>
+                      <button type="button" class="ghost compact" data-candidates="recommended">恢复推荐</button>
+                    </div>
+                    <div id="tailCandidateList" class="tail-candidate-list"></div>
                   </div>
-                  <div id="tailCandidateList" class="tail-candidate-list"></div>
                 </details>
               </div>
             </details>
@@ -838,7 +821,6 @@ function updateTailSearchScope() {
   const hybridNotice = document.getElementById("tailHybridScopeNotice");
   if (hybridNotice) hybridNotice.hidden = !hybrid;
 
-  const feizhu = both || document.getElementById("tailProviderSelect")?.value === "feizhu";
   const bothNotice = document.getElementById("tailBothNotice");
   if (bothNotice) bothNotice.hidden = !both;
   const quickNote = document.getElementById("tailBothQuickNote");
@@ -852,17 +834,13 @@ function updateTailSearchScope() {
   };
   setField("tailSearchScopeInput", allowed);
   setField("tailFeizhuScopeInput", both);
-  setField("tailFollowupBudgetInput", hybrid || both && document.getElementById("tailFeizhuScopeInput")?.value === "hybrid");
-  setField("tailCallBudgetInput", feizhu);
-  setField("tailBaselineBudgetInput", feizhu);
-  setField("tailBudgetCitiesInput", !open && !hybrid);
-  setField("tailTargetInput", !open && !hybrid);
   const candidates = document.querySelector("#tailDiscoveryForm .tail-candidates");
   if (candidates) candidates.hidden = open;
 
 }
 
 function buildTailQueryPayload() {
+  const budgets = tailDefaultBudgets();
   const payload = {
     origin: normalizeCode(document.getElementById("tailOriginInput").value),
     transfer: normalizeCode(document.getElementById("tailTransferInput").value),
@@ -879,23 +857,19 @@ function buildTailQueryPayload() {
     ignore_cache: false, // Retained API field; unsupported absence caches are disabled.
     passengers: Number(document.getElementById("tailPassengersInput")?.value || 1),
     mode: document.getElementById("tailModeInput")?.value || "explore",
-    max_candidates: Number(document.getElementById("tailBudgetCitiesInput")?.value || 0),
-    max_minutes: Number(document.getElementById("tailBudgetMinutesInput")?.value || 0),
-    target_results: Number(document.getElementById("tailTargetInput")?.value || 0),
+    max_candidates: budgets.max_candidates,
+    max_minutes: budgets.max_minutes,
+    target_results: budgets.target_results,
     candidates: selectedTailCandidates(),
     search_scope: document.getElementById("tailSearchScopeInput")?.value || "candidates",
     filter_scope: document.getElementById("tailFilterScopeInput")?.value || "first_leg",
-    max_baseline_queries: Number(document.getElementById("tailBaselineBudgetInput")?.value ?? 3),
-    max_followup_candidates: Number(document.getElementById("tailFollowupBudgetInput")?.value ?? 5),
+    max_baseline_queries: budgets.max_baseline_queries,
+    max_followup_candidates: budgets.max_followup_candidates,
     max_provider_calls: ["feizhu", "both"].includes(document.getElementById("tailProviderSelect")?.value)
-      ? Number(document.getElementById("tailCallBudgetInput")?.value ?? 20) : 0,
+      ? budgets.max_provider_calls : 0,
   };
   if (payload.search_scope === "open") {
     payload.candidates = [];
-  }
-  if (["open", "hybrid"].includes(payload.search_scope)) {
-    payload.max_candidates = 0;
-    payload.target_results = 0;
   }
   return payload;
 }

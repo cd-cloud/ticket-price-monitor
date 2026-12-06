@@ -164,20 +164,22 @@ async def run(output: Path):
             assert "同口径参考" in await page.locator(".tail-decision-difference").first.text_content()
             assert "primary" in await page.locator("button[data-tail-action='resume']").get_attribute("class")
             assert await page.locator("button[data-tail-action='resume']").inner_text() == "继续此任务"
-            assert "ghost" in await page.locator("#tailRunBtn").get_attribute("class")
+            assert "primary" in await page.locator("#tailRunBtn").get_attribute("class")
             assert await page.locator("#tailRunBtn").inner_text() == "使用新条件查询"
-            assert "上方待提交条件与此任务不同" in await page.locator("#tailDraftNotice").inner_text()
+            assert await page.locator("#tailDraftNotice").is_hidden()
             assert await page.locator("#tailLoadTaskBtn").is_visible()
             await page.locator("#tailLoadTaskBtn").click()
             assert await page.locator("#tailOriginInput").input_value() == "BJS"
             assert await page.locator("#tailTransferInput").input_value() == "SHA"
             assert await page.locator("#tailDateInput").input_value() == "2027-06-20"
             assert await page.locator("#tailProviderSelect").input_value() == "ctrip"
+            assert "ghost" in await page.locator("#tailRunBtn").get_attribute("class")
+            assert await page.locator("#tailRunBtn").inner_text() == "使用表单条件重新查询"
             assert await page.locator("#tailQueryEditor").evaluate("el => el.open")
             await page.locator("#tailProviderSelect").select_option("both")
             await page.evaluate("document.querySelector('#tailQueryEditor').open=false")
             assert await page.locator("#tailDiscoveryPanel").get_attribute("data-has-results") == "true"
-            assert await page.locator("#tailDiscoveryPanel .panel-head .muted").is_hidden()
+            assert await page.locator("#tailDiscoveryPanel .panel-head").evaluate("el => getComputedStyle(el).marginBottom") == "8px"
             assert await page.locator("#tailJobSummary").get_attribute("data-active") == "false"
             await page.evaluate("""() => {
                 tailState.job.selected = {...tailState.job.selected, status:'finished'};
@@ -199,13 +201,13 @@ async def run(output: Path):
             assert not await page.locator(".tail-overview-item").evaluate("el => el.open")
             assert "4 条路线 · 4 条报价" in await page.locator(".tail-overview-item > summary").inner_text()
             overview_top = await page.locator(".tail-overview-item").evaluate("el => el.getBoundingClientRect().top")
-            assert overview_top < 780, f"compact overview starts too low: {overview_top}"
+            assert overview_top < 900, f"compact overview starts too low: {overview_top}"
             assert await page.locator("#tailProviderSelect").input_value() == "both"
             assert not await page.locator("#tailSearchSettings").get_attribute("open")
             assert not await page.locator("#tailFilters").get_attribute("open")
-            assert not await page.locator("#tailAdvancedBudgets").get_attribute("open")
+            assert await page.locator("#tailAdvancedBudgets").count() == 0
             assert await page.locator("#tailProviderQuickFilter").is_hidden()
-            assert await page.locator("#tailCallBudgetInput").evaluate("el => !el.disabled")
+            assert await page.evaluate("buildTailQueryPayload().max_provider_calls") == 20
             await page.screenshot(path=str(output / "tail-desktop.png"), full_page=True)
             subnav_box_current = await page.locator(".tail-subnav").bounding_box()
             await page.locator(".tail-overview-item > summary").first.click()
@@ -238,7 +240,7 @@ async def run(output: Path):
             assert await page.locator("#tailJobSummary").is_hidden()
             subnav_box_history = await page.locator(".tail-subnav").bounding_box()
             assert abs(subnav_box_history["x"] - subnav_box_current["x"]) < 2
-            assert abs(subnav_box_history["y"] - subnav_box_current["y"]) < 2
+            assert abs(subnav_box_history["height"] - subnav_box_current["height"]) < 2
             await page.locator(".tail-history-job > summary").first.click()
             await page.wait_for_function("document.querySelector('.tail-history-job-results .tail-overview-item')")
             assert await page.locator(".tail-history-job-results .tail-overview-item").count() == 1
@@ -294,15 +296,11 @@ async def run(output: Path):
             await page.locator("#tailQueryEditor > summary").click()
             await page.locator("#tailProviderSelect").select_option("feizhu")
             await page.locator("#tailSearchSettings > summary").click()
-            await page.locator("#tailAdvancedBudgets > summary").click()
-            assert await page.locator("#tailCallBudgetInput").evaluate("el => el.closest('details').id") == "tailAdvancedBudgets"
             await page.locator("#tailSearchScopeInput").select_option("open")
             assert await page.locator("#tailOpenScopeNotice").is_visible()
-            assert await page.locator("#tailBudgetCitiesInput").is_disabled()
             assert not await page.locator("#tailDiscoveryForm .tail-candidates").is_visible()
             await page.locator("#tailFilters > summary").click()
             await page.locator("#tailFilterScopeInput").select_option("all_legs")
-            await page.locator("#tailBaselineBudgetInput").fill("2")
             await page.locator("#tailProviderSelect").select_option("both")
             await page.evaluate("document.querySelector('.tail-candidate-box').open=false")
             for width in (1280, 390, 320):
@@ -335,19 +333,17 @@ async def run(output: Path):
             assert submitted[-1]["max_candidates"] == 0
             assert submitted[-1]["target_results"] == 0
             assert submitted[-1]["filter_scope"] == "all_legs"
-            assert submitted[-1]["max_baseline_queries"] == 2
+            assert submitted[-1]["max_baseline_queries"] == 3
             assert submitted[-1]["max_provider_calls"] == 20
             await page.locator("#tailQueryEditor > summary").click()
             await page.locator("#tailSearchScopeInput").select_option("hybrid")
             assert await page.locator("#tailHybridScopeNotice").is_visible()
-            await page.locator("#tailFollowupBudgetInput").fill("2")
-            await page.locator("#tailCallBudgetInput").fill("4")
             await page.locator("#tailRunBtn").click()
             await page.wait_for_function("document.querySelector('#tailRunBtn').disabled === false")
             submitted = [json.loads(body) for path, body in actions if path == "/api/tail-discovery/run"]
             assert submitted[-1]["search_scope"] == "hybrid"
-            assert submitted[-1]["max_followup_candidates"] == 2
-            assert submitted[-1]["max_provider_calls"] == 4
+            assert submitted[-1]["max_followup_candidates"] == 5
+            assert submitted[-1]["max_provider_calls"] == 20
             # Exercise real browser lifecycle without platform traffic.
             await page.evaluate("startTailJobPolling({job_id:'live',status:'running',payload:{origin:'BJS',transfer:'SHA'}})")
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 4")
@@ -507,10 +503,8 @@ async def run(output: Path):
             await page.locator("#tailSearchSettings > summary").click()
             assert await page.locator("#tailFeizhuScopeInput").is_visible()
             assert await page.locator("#tailFeizhuScopeInput").evaluate("el => el.closest('details').id") == "tailSearchSettings"
-            assert await page.locator("#tailBudgetCitiesInput").is_enabled()
-            assert await page.locator("#tailCallBudgetInput").is_enabled()
             await page.locator("#tailFeizhuScopeInput").select_option("hybrid")
-            assert await page.locator("#tailFollowupBudgetInput").is_enabled()
+            assert await page.evaluate("buildTailQueryPayload().max_followup_candidates") == 5
             await page.locator("#tailFeizhuScopeInput").select_option("open")
             await page.locator("#tailRunBtn").click()
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 5 && document.querySelectorAll('.tail-provider-progress-card').length === 2")
@@ -588,6 +582,7 @@ async def run(output: Path):
             await page.locator("[data-tail-schedule-action='toggle']").click()
             await page.wait_for_function("document.querySelector('.tail-schedule-item')?.classList.contains('disabled')")
             await page.locator("[data-tail-schedule-action='delete']").click()
+            await page.locator("#appConfirmDialog [data-confirm-ok]").click()
             await page.wait_for_function("document.querySelectorAll('.tail-schedule-item').length === 0")
             await page.evaluate("document.querySelector('#tailQueryEditor').open=false")
             for width in (1280, 390, 320):

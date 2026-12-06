@@ -87,7 +87,7 @@ function ui() {
     'tailFullRouteLabel','tailItineraryKey','renderTailItineraryGroups',
     'renderTailResultCard','renderTailRouteGroup','renderTailResults','updateTailSearchScope','renderTailPriorities',
     'tailAttemptPhaseLabel','tailPlaceLabel','replaceTailMarkup','tailConditionLabel',
-    'tailQueryDiffers','updateTailRunAction','updateTailResultContext','updateTailResultTools','tailActiveContext','loadSelectedTailJobConditions',
+    'tailQueryDiffers','updateTailRunAction','updateTailResultContext','updateTailResultTools','tailActiveContext','loadSelectedTailJobConditions','tailDefaultBudgets',
     'renderTailSchedules','tailJobStatusLabel','tailHistoryScopeLabel','tailHistorySavedCount','tailHistoryEffectiveCandidates','tailHistoryResultState','tailHistoryCityName','tailHistoryDestinationPreview','tailHistoryConditionsSnapshot','tailHistorySortKey','sortTailHistoryJobs','tailHistoryPriceText','tailHistoryGroupKey','groupTailHistoryJobs','tailHistoryGroupState','renderTailHistoryGroup','renderTailHistoryJobs','renderTailHistoryJob',
     'tailComparableBaseline','tailDecisionDifference']) {
     const start = source.indexOf(`function ${name}(`);
@@ -109,14 +109,13 @@ test('latest identity is chosen before price filtering; stale cheap quote cannot
   const {ctx,elements}=ui(); elements.tailMaxPriceInput.value='800';
   assert.equal(ctx.prepareTailResults([quote({price:600}),quote({id:2,price:900,observed_at:'2026-10-27T01:00:00Z'})]).length,0);
 });
-test('open destination controls preserve hidden budgets but disable them and reset on unsupported platform',()=>{
+test('open destination controls hide candidates and reset on unsupported platform',()=>{
   const {ctx,elements}=ui();
   ctx.updateTailSearchScope();
   assert.equal(elements.tailOpenScopeNotice.hidden,false);
   assert.equal(elements.candidates.hidden,true);
-  assert.equal(elements.tailBudgetCitiesInput.disabled,true);
-  assert.equal(elements.tailTargetInput.disabled,true);
-  assert.equal(elements.tailBudgetCitiesInput.value,'10');
+  assert.equal(elements.tailSearchScopeInput.disabled,false);
+  assert.deepEqual({...ctx.tailDefaultBudgets()},{max_candidates:0,max_minutes:0,target_results:0,max_baseline_queries:3,max_followup_candidates:5,max_provider_calls:20});
   elements.tailProviderSelect.value='ctrip';
   ctx.updateTailSearchScope();
   assert.equal(elements.tailSearchScopeInput.value,'candidates');
@@ -207,13 +206,12 @@ test('new-query disclosure reset clears result expansion state',()=>{
   ctx.resetTailResultDisclosure();
   assert.equal(ctx.tailState.results.disclosureState.size,0);
 });
-test('selected task conditions can be loaded back into the query form',()=>{
+test('selected task conditions can be loaded back into the query form without hidden budgets',()=>{
   const {ctx,elements}=ui();
   const ids=['tailOriginInput','tailTransferInput','tailDateInput','tailProviderSelect','tailFeizhuScopeInput',
     'tailCabinSelect','tailQueryMaxPriceInput','tailDepartureTimeStartInput','tailDepartureTimeEndInput',
-    'tailAirlineInput','tailFilterScopeInput','tailPassengersInput','tailSearchScopeInput','tailBudgetCitiesInput',
-    'tailBudgetMinutesInput','tailTargetInput','tailBaselineBudgetInput','tailFollowupBudgetInput',
-    'tailCallBudgetInput','tailCandidateProfileSelect','tailModeInput'];
+    'tailAirlineInput','tailFilterScopeInput','tailPassengersInput','tailSearchScopeInput',
+    'tailCandidateProfileSelect','tailModeInput'];
   for (const id of ids) elements[id]={value:'',disabled:false};
   elements.tailQueryEditor={open:false};
   assignTailState(ctx,{tailSelectedJobId:'job',tailSelectedJob:{job_id:'job',payload:{
@@ -223,6 +221,7 @@ test('selected task conditions can be loaded back into the query form',()=>{
     target_results:0,max_baseline_queries:1,max_followup_candidates:0,max_provider_calls:0,
   }}});
   ctx.normalizeCode=value=>String(value||'').toUpperCase();
+  loadFunctions(ctx,['tailFormFieldIds']);
   for (const name of ['updateTailSearchScope','applyTailAirlineDefaults','updateTailCandidateSummary','updateTailFormSummary','saveTailForm','updateTailResultContext']) ctx[name]=()=>{};
   ctx.loadSelectedTailJobConditions();
   assert.equal(elements.tailOriginInput.value,'JHG');
@@ -231,8 +230,9 @@ test('selected task conditions can be loaded back into the query form',()=>{
   assert.equal(elements.tailProviderSelect.value,'feizhu');
   assert.equal(elements.tailQueryMaxPriceInput.value,'800');
   assert.equal(elements.tailAirlineInput.value,'MU');
-  assert.equal(elements.tailBudgetCitiesInput.value,'6');
-  assert.equal(elements.tailCallBudgetInput.value,'0');
+  assert.equal(elements.tailBudgetCitiesInput.value,'10');
+  assert.equal(elements.tailCallBudgetInput.value,'20');
+  assert.ok(!ctx.tailFormFieldIds().some(id=>/Budget|Target/.test(id)));
   assert.deepEqual(Array.from(ctx.tailState.form.savedCandidates),['KMG','TAO']);
   assert.equal(elements.tailQueryEditor.open,true);
 });
@@ -386,22 +386,18 @@ test('result cards distinguish first-leg and entire-itinerary filter scopes',()=
   assert.match(ctx.renderTailResultCard(quote({filter_scope:'first_leg'}),1),/舱位／航司仅约束我要乘坐的航段/);
   assert.match(ctx.renderTailResultCard(quote({filter_scope:'all_legs'}),1),/舱位／航司约束完整购票行程/);
 });
-test('hybrid controls retain seed cities and expose separate finite budgets',()=>{
+test('hybrid controls retain seed cities and show hybrid notice',()=>{
   const {ctx,elements}=ui();
   elements.tailSearchScopeInput.value='hybrid';
   ctx.updateTailSearchScope();
   assert.equal(elements.candidates.hidden,false);
   assert.equal(elements.tailHybridScopeNotice.hidden,false);
   assert.equal(elements.tailOpenScopeNotice.hidden,true);
-  assert.equal(elements.tailBudgetCitiesInput.disabled,true);
-  assert.equal(elements.tailTargetInput.disabled,true);
-  assert.equal(elements.tailFollowupBudgetInput.disabled,false);
-  assert.equal(elements.tailCallBudgetInput.disabled,false);
+  assert.equal(elements.tailSearchScopeInput.disabled,false);
   elements.tailProviderSelect.value='ctrip';
   ctx.updateTailSearchScope();
   assert.equal(elements.tailSearchScopeInput.value,'candidates');
-  assert.equal(elements.tailCallBudgetInput.disabled,true);
-  assert.equal(elements.tailFollowupBudgetInput.disabled,true);
+  assert.equal(elements.tailSearchScopeInput.disabled,true);
 });
 test('priority explanations escape source data and do not promise bookability',()=>{
   const {ctx}=ui();
@@ -428,15 +424,16 @@ test('unknown date evidence is distinguished from a conflicting date',()=>{
   assert.doesNotMatch(ctx.tailAttemptPhaseLabel('date_unconfirmed'),/无航班/);
 });
 
-test('query comparison normalizes code lists and numbers and detects advanced edits',()=>{
+test('query comparison normalizes code lists and numbers and detects visible edits',()=>{
   const {ctx}=ui();
   ctx.normalizeCode=value=>String(value).trim().toUpperCase();
   const saved={origin:'BJS',transfer:'SHA',provider:'feizhu',departure_date:'2027-06-20',
-    preferred_airlines:['CA','ZH'],candidates:['CAN','SZX'],max_price:null,max_minutes:10};
+    preferred_airlines:['CA','ZH'],candidates:['CAN','SZX'],max_price:null,max_minutes:10,passengers:1};
   const draft={...saved,origin:' bjs ',preferred_airlines:'ZH, CA,CA',candidates:['SZX','CAN'],
     max_price:0,max_minutes:'10'};
   assert.equal(ctx.tailQueryDiffers(saved,draft),false);
-  for (const patch of [{departure_date:'2027-06-21'},{max_minutes:11},{candidates:['CAN']},
+  assert.equal(ctx.tailQueryDiffers(saved,{...draft,max_minutes:11}),false);
+  for (const patch of [{departure_date:'2027-06-21'},{max_price:500},{passengers:2},{candidates:['CAN']},
     {preferred_airlines:'MU'},{provider:'ctrip'}]) {
     assert.equal(ctx.tailQueryDiffers(saved,{...draft,...patch}),true);
   }
@@ -444,15 +441,15 @@ test('query comparison normalizes code lists and numbers and detects advanced ed
     'missing legacy settings must not be guessed');
 });
 
-test('query comparison ignores unsupported and open-scope controls, not effective budgets',()=>{
+test('query comparison ignores open-scope candidates and non-editable budgets',()=>{
   const {ctx}=ui();ctx.normalizeCode=x=>x;
   assert.equal(ctx.tailQueryDiffers({provider:'ctrip',max_provider_calls:0},
     {provider:'ctrip',max_provider_calls:20}),false);
   const saved={provider:'feizhu',search_scope:'open',candidates:['CAN'],max_candidates:10,
     target_results:2,max_minutes:15,max_provider_calls:20};
   assert.equal(ctx.tailQueryDiffers(saved,{...saved,candidates:[],max_candidates:0,target_results:0}),false);
-  assert.equal(ctx.tailQueryDiffers(saved,{...saved,max_minutes:20}),true);
-  assert.equal(ctx.tailQueryDiffers(saved,{...saved,max_provider_calls:10}),true);
+  assert.equal(ctx.tailQueryDiffers(saved,{...saved,max_minutes:20,max_provider_calls:10}),false);
+  assert.equal(ctx.tailQueryDiffers(saved,{...saved,search_scope:'hybrid'}),true);
 });
 
 test('result identity stays tied to selected task while draft changes, history has separate context',()=>{
@@ -568,30 +565,26 @@ test('full itinerary preserves an airport change rather than silently skipping i
   assert.match(html,/涉及换机场/);
 });
 
-test('dual provider controls retain Ctrip candidates and separate Fliggy scope and budgets',()=>{
+test('dual provider controls retain Ctrip candidates and separate Fliggy scope',()=>{
   const {ctx,elements}=ui();
   elements.tailProviderSelect.value='both';
-  elements.tailFeizhuScopeInput={value:'open'};
+  elements.tailFeizhuScopeInput={value:'open',closest:()=>elements.tailFeizhuScopeField};
+  elements.tailFeizhuScopeField={hidden:true};
   elements.tailBothNotice={hidden:true};
   ctx.updateTailSearchScope();
   assert.equal(elements.tailSearchScopeInput.value,'candidates');
   assert.equal(elements.tailSearchScopeInput.disabled,true);
   assert.equal(elements.candidates.hidden,false);
-  assert.equal(elements.tailBudgetCitiesInput.disabled,false);
-  assert.equal(elements.tailTargetInput.disabled,false);
-  assert.equal(elements.tailCallBudgetInput.disabled,false);
   assert.equal(elements.tailFeizhuScopeInput.disabled,false);
-  assert.equal(elements.tailFollowupBudgetInput.disabled,true);
+  assert.equal(elements.tailFeizhuScopeField.hidden,false);
   assert.equal(elements.tailBothNotice.hidden,false);
-  elements.tailFeizhuScopeInput.value='hybrid';ctx.updateTailSearchScope();
-  assert.equal(elements.tailFollowupBudgetInput.disabled,false);
   elements.tailProviderSelect.value='ctrip';ctx.updateTailSearchScope();
-  assert.equal(elements.tailFeizhuScopeInput.value,'hybrid');
+  assert.equal(elements.tailFeizhuScopeInput.value,'open');
   assert.equal(elements.tailFeizhuScopeInput.disabled,true);
-  assert.equal(elements.tailCallBudgetInput.disabled,true);
+  assert.equal(elements.tailFeizhuScopeField.hidden,true);
 });
 
-test('dual submission builds one payload with independent provider settings',()=>{
+test('dual submission builds one payload with fixed default budgets',()=>{
   const {ctx,elements}=ui();
   loadFunctions(ctx,['tailFormFieldIds','buildTailQueryPayload']);
   for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value:''};
@@ -600,40 +593,38 @@ test('dual submission builds one payload with independent provider settings',()=
   elements.tailProviderSelect.value='both';elements.tailFeizhuScopeInput.value='open';
   elements.tailSearchScopeInput.value='candidates';
   elements.tailOriginInput.value='BJS';elements.tailTransferInput.value='SHA';
-  elements.tailDateInput.value='2027-06-20';elements.tailCallBudgetInput.value='8';
+  elements.tailDateInput.value='2027-06-20';
   const draft=ctx.buildTailQueryPayload();
   assert.equal(draft.provider,'both');assert.equal(draft.feizhu_search_scope,'open');
   assert.equal(draft.search_scope,'candidates');
   assert.deepEqual(Array.from(draft.candidates),['CAN']);
-  assert.equal(draft.max_candidates,10);
-  assert.equal(draft.target_results,2);
-  assert.equal(draft.max_provider_calls,8);
+  assert.equal(draft.max_candidates,0);
+  assert.equal(draft.target_results,0);
+  assert.equal(draft.max_baseline_queries,3);
+  assert.equal(draft.max_followup_candidates,5);
+  assert.equal(draft.max_provider_calls,20);
 });
 
-test('dual draft comparison detects Fliggy scope and its hybrid budget independently',()=>{
+test('dual draft comparison detects Fliggy scope and ignores non-editable budgets',()=>{
   const {ctx}=ui();
   const saved={provider:'both',search_scope:'candidates',feizhu_search_scope:'hybrid',max_followup_candidates:5};
-  assert.equal(ctx.tailQueryDiffers(saved,{...saved,max_followup_candidates:6}),true);
+  assert.equal(ctx.tailQueryDiffers(saved,{...saved,max_followup_candidates:6}),false);
   assert.equal(ctx.tailQueryDiffers(saved,{...saved,feizhu_search_scope:'open'}),true);
 });
 
-test('advanced budget summary counts only effective changes and retains values across providers',()=>{
+test('form summary renders route, filters and dual-provider search scope',()=>{
   const {ctx,elements}=ui();
-  for (const [id,value] of [['tailBudgetCitiesInput','10'],['tailBudgetMinutesInput',''],
-    ['tailTargetInput','2'],['tailFollowupBudgetInput','5'],['tailCallBudgetInput','20'],['tailBaselineBudgetInput','3']]) {
-    elements[id]={value,defaultValue:value};
-  }
-  elements.tailBudgetSummary={};elements.tailProviderSelect.value='both';
+  for (const id of ['tailOriginInput','tailTransferInput','tailDateInput','tailCabinSelect',
+    'tailAirlineInput','tailFilterScopeInput','tailSearchScopeInput']) elements[id]={value:''};
+  elements.tailQuerySummary={textContent:''};elements.tailFilterSummary={textContent:''};elements.tailSearchSummary={textContent:''};
+  elements.tailProviderSelect.value='both';
   elements.tailFeizhuScopeInput={value:'open'};elements.tailBothNotice={hidden:true};
   ctx.selectedTailCandidates=()=>['CAN'];loadFunctions(ctx,['updateTailFormSummary']);
-  ctx.updateTailFormSummary();assert.equal(elements.tailBudgetSummary.textContent,'默认预算');
-  elements.tailCallBudgetInput.value='21';ctx.updateTailFormSummary();
-  assert.equal(elements.tailBudgetSummary.textContent,'1 项已调整');
-  elements.tailProviderSelect.value='ctrip';ctx.updateTailSearchScope();ctx.updateTailFormSummary();
-  assert.equal(elements.tailBudgetSummary.textContent,'默认预算');
-  assert.equal(elements.tailCallBudgetInput.value,'21');
-  elements.tailProviderSelect.value='both';ctx.updateTailSearchScope();ctx.updateTailFormSummary();
-  assert.equal(elements.tailBudgetSummary.textContent,'1 项已调整');
+  ctx.updateTailFormSummary();
+  assert.equal(elements.tailSearchSummary.textContent,'携程 1 城市 · 飞猪开放发现');
+  elements.tailProviderSelect.value='feizhu';elements.tailSearchScopeInput.value='open';
+  ctx.updateTailFormSummary();
+  assert.equal(elements.tailSearchSummary.textContent,'开放发现 · 非全量');
 });
 
 test('complete itinerary groups align providers only with matching evidence and terms',()=>{
@@ -856,18 +847,16 @@ test('manual candidates survive route/airline edits while newly excluded endpoin
   assert.equal(boxes[0].checked,false);assert.equal(boxes[1].checked,true);
 });
 
-test('platform-specific inputs hide labels but retain budget values',()=>{
+test('platform-specific scope inputs hide labels on unsupported providers',()=>{
   const {ctx,elements}=ui();
-  for (const id of ['tailSearchScopeInput','tailFollowupBudgetInput','tailCallBudgetInput',
-    'tailBudgetCitiesInput','tailTargetInput']) {
+  elements.tailFeizhuScopeInput={value:'open'};
+  for (const id of ['tailSearchScopeInput','tailFeizhuScopeInput']) {
     elements[id].label={hidden:false};
     elements[id].closest=()=>elements[id].label;
   }
   elements.tailProviderSelect.value='ctrip';ctx.updateTailSearchScope();
-  assert.equal(elements.tailCallBudgetInput.label.hidden,true);
-  assert.equal(elements.tailFollowupBudgetInput.label.hidden,true);
   assert.equal(elements.tailSearchScopeInput.label.hidden,true);
-  assert.equal(elements.tailCallBudgetInput.value,'20');
+  assert.equal(elements.tailFeizhuScopeInput.label.hidden,true);
 });
 
 test('disclosure state including explicitly closed sections survives replacement',()=>{

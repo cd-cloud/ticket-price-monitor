@@ -431,6 +431,92 @@ test('airport UI resolves Chinese cities to preferred airports and parses traili
   assert.equal(vm.runInContext('resolveAirportEntry("首尔 (ICN)/釜山 (PUS)")', ctx), null);
 });
 
+test('route form locks batch toggle while editing and submits distinct group payloads', async () => {
+  const routeFormSource = fs.readFileSync(path.join(__dirname, '../static/app/route_form.js'), 'utf8');
+  const elements = {
+    previousRouteKey: {value: ''},
+    previousGroupId: {value: ''},
+    singleMemberGroupId: {value: ''},
+    routeGroupEnabled: {checked: false, disabled: false},
+    routeGroupLockHint: {hidden: true, textContent: ''},
+    routeTypeSelect: {value: 'one_way'},
+    expansionModeSelect: {value: 'cartesian'},
+    routeGroupLabelInput: {value: '京沪组合'},
+    originInput: {value: 'PEK'},
+    destinationInput: {value: 'SHA'},
+    originOptionsInput: {value: 'PEK/PKX'},
+    destinationOptionsInput: {value: 'SHA'},
+    departureDateInput: {value: '2099-08-01'},
+    returnDateInput: {value: ''},
+    cabinSelect: {value: 'economy'},
+    transferPolicySelect: {value: 'any'},
+    passengersInput: {value: '1'},
+    targetPriceInput: {value: ''},
+    targetCurrencyInput: {value: 'CNY'},
+    airlinesInput: {value: ''},
+    saveRouteBtn: {disabled: false},
+  };
+  const sent = [];
+  const ctx = vm.createContext({
+    Date, Number, String, Boolean, Array, JSON, console,
+    document: {
+      getElementById: id => elements[id] || null,
+      querySelectorAll: selector => selector.includes('#providerCheckboxes')
+        ? [{value: 'ctrip', checked: true, disabled: false}] : [],
+    },
+    parseCityList: value => String(value || '').split('/').filter(Boolean),
+    normalizeCode: value => String(value || '').trim().toUpperCase(),
+    normalizeAirlines: () => [],
+    markFieldError() {},
+    fetchApi: async (url, options) => {
+      sent.push(JSON.parse(options.body));
+      return {ok: true};
+    },
+    fetchDashboard: async () => {},
+    notifyComplete() {},
+    showSavedRouteNextSteps() {},
+  });
+  vm.runInContext(routeFormSource, ctx);
+  ctx.validateRouteFormFields = () => true;
+  ctx.collectSegmentRows = () => [];
+  ctx.resetRouteForm = () => {};
+
+  vm.runInContext('syncRouteGroupToggleState()', ctx);
+  assert.equal(elements.routeGroupEnabled.disabled, false);
+  assert.equal(elements.routeGroupLockHint.hidden, true);
+
+  elements.routeGroupEnabled.checked = true;
+  await vm.runInContext('submitRouteForm({preventDefault() {}})', ctx);
+  assert.equal(sent[0].route_batch, true);
+  assert.equal(sent[0].previous_group_id, '');
+  assert.deepEqual(Array.from(sent[0].origin_options), ['PEK', 'PKX']);
+  assert.ok(!('dissolve_group' in sent[0]));
+
+  elements.previousGroupId.value = 'grp-1';
+  elements.routeGroupEnabled.checked = true;
+  vm.runInContext('syncRouteGroupToggleState()', ctx);
+  assert.equal(elements.routeGroupEnabled.disabled, true);
+  assert.equal(elements.routeGroupEnabled.checked, true);
+  assert.equal(elements.routeGroupLockHint.hidden, false);
+  await vm.runInContext('submitRouteForm({preventDefault() {}})', ctx);
+  assert.equal(sent[1].route_batch, true);
+  assert.equal(sent[1].previous_group_id, 'grp-1');
+  assert.equal(sent[1].group_id, 'grp-1');
+  assert.ok(!('dissolve_group' in sent[1]));
+
+  elements.previousGroupId.value = '';
+  elements.previousRouteKey.value = 'PEK|SHA|2099-08-01||economy|any|1';
+  elements.singleMemberGroupId.value = 'grp-1';
+  vm.runInContext('syncRouteGroupToggleState()', ctx);
+  assert.equal(elements.routeGroupEnabled.disabled, true);
+  assert.equal(elements.routeGroupEnabled.checked, false);
+  await vm.runInContext('submitRouteForm({preventDefault() {}})', ctx);
+  assert.equal(sent[2].route_batch, false);
+  assert.equal(sent[2].previous_group_id, '');
+  assert.equal(sent[2].group_id, 'grp-1');
+  assert.ok(!('dissolve_group' in sent[2]));
+});
+
 
 
 
