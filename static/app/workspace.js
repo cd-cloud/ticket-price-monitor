@@ -120,7 +120,7 @@ function updateWorkspaceTabs() {
     routes: routes.length ? String(routes.length) : "",
     tasks: tasks.length ? String(tasks.length) : "",
     tail: tailRunning ? "运行中" : (tailState.results.items.length ? String(tailState.results.items.length) : ""),
-    profiles: profileWarnings ? String(profileWarnings) : "",
+    profiles: profileWarnings ? `${profileWarnings} 待处理` : "",
   };
   Object.entries(counts).forEach(([key, value]) => {
     const badge = tabs.querySelector(`[data-workspace-count="${key}"]`);

@@ -288,7 +288,9 @@
     closeSession.disabled = busy || uncertain || sessionBusy || queryRunning || preparing;
     submit.disabled = busy || uncertain || sessionBusy || queryRunning || preparing;
     const states = {
-      closed:"会话已关闭", preparing:"正在准备项目 Chrome", opening:"正在打开项目 Chrome",
+      closed: sessionInfo.persistent_profile_locked ? "项目 Chrome 打开中（登录后请关闭窗口）"
+        : sessionInfo.persistent_profile_ready ? "本机 Chrome 档案已就绪" : "尚未准备登录档案",
+      preparing:"正在准备项目 Chrome", opening:"正在打开项目 Chrome",
       waiting_user:"请在项目 Chrome 中完成登录或验证",
       validating:"正在确认页面状态", ready:"会话可复用", retained:"会话可复用", in_use:"会话正在查询",
       cancelling:"正在取消准备", error:"会话准备失败",
@@ -309,7 +311,9 @@
       access_validated:"访问状态可复用", manual_session_prepared:"人工准备登录态",
     };
     const retentionText = retentionLabels[sessionInfo.retention_reason] || "";
-    sessionStatus.textContent = `${states[sessionInfo.state] || sessionInfo.state || "状态未知"}${sessionInfo.reused ? " · 正在复用同一页面" : ""}${retentionText ? ` · ${retentionText}` : ""}${backupText}。登录态和验证码是否有效以官网实际响应为准。`;
+    sessionStatus.textContent = `${states[sessionInfo.state] || sessionInfo.state || "状态未知"}${sessionInfo.state === "closed" && sessionInfo.persistent_profile_ready ? "（可直接在「航线配置」勾选国航查询，或点击「准备登录态」保持窗口常驻）" : ""}${sessionInfo.reused ? " · 正在复用同一页面" : ""}${retentionText ? ` · ${retentionText}` : ""}${backupText}。登录态和验证码是否有效以官网实际响应为准。`;
+    const policyDetails = document.getElementById("airchinaQueryPolicy")?.closest("details");
+    if (policyDetails && queryPolicyInfo?.paused) policyDetails.open = true;
     if (sessionInfo.error_code === "environment_changed_restart_required") {
       sessionStatus.textContent += ` ${backupStates.environment_changed_restart_required}。`;
     }
@@ -577,6 +581,7 @@
       const gate = data.query_policy;
       queryPolicyInfo = gate || null;
       updateWorkflow();
+      renderSessionControls();
       const policyText = document.getElementById("airchinaQueryPolicy");
       const policyResume = document.getElementById("airchinaQueryResume");
       if (gate && policyText && policyResume) {

@@ -138,7 +138,13 @@ class RouteService:
 
             routes = [
                 existing for existing in config.routes
-                if not (previous_group_id and not route.group_id and existing.group_id == previous_group_id and existing.route_key != previous_key)
+                if not (
+                    payload.get("dissolve_group") is True
+                    and previous_group_id
+                    and not route.group_id
+                    and existing.group_id == previous_group_id
+                    and existing.route_key != previous_key
+                )
             ]
             replaced = False
             for index, existing in enumerate(routes):

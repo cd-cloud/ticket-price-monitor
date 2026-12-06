@@ -391,6 +391,48 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
             self.assertIn("recovery", forced_health["selected_profile_name"])
             self.assertFalse(forced_health["selected_ok"])
 
+    def test_editing_single_group_member_preserves_other_members(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            _write_config(config_path)
+
+            with TestClient(create_app(str(config_path))) as client:
+                group = client.post(
+                    "/api/routes",
+                    json={
+                        "route_batch": True,
+                        "group_label": "京沪组合",
+                        "origin_options": ["PEK", "PKX"],
+                        "destination_options": ["SHA"],
+                        "departure_date": "2099-08-01",
+                        "providers": ["ctrip"],
+                    },
+                ).json()
+                target_key = group["routes"][0]["route_key"]
+                group_id = group["group_id"]
+
+                # Edit only one member while keeping its group_id.
+                edited = client.post(
+                    "/api/routes",
+                    json={
+                        "previous_route_key": target_key,
+                        "previous_group_id": "",
+                        "group_id": group_id,
+                        "group_label": "京沪组合",
+                        "route_batch": False,
+                        "origin": "PEK",
+                        "destination": "SHA",
+                        "departure_date": "2099-08-10",
+                        "target_price": 650,
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(200, edited.status_code)
+                routes = client.get("/api/dashboard").json()["routes"]
+                self.assertEqual(2, len(routes))
+                self.assertTrue(all(r["group_id"] == group_id for r in routes))
+                self.assertIn("2099-08-10", {r["departure_date"] for r in routes})
+
     def test_concurrent_run_once_dispatch_is_atomic(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

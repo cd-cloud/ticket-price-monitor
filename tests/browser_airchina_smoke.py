@@ -194,7 +194,9 @@ async def run(output):
                 await expect(page.locator("#airchinaExperimentResults")).to_contain_text("缓存参考（未重新查价）")
                 await expect(page.locator("#airchinaQueryPolicy")).to_contain_text("已暂停：验证码")
                 await expect(page.locator("#airchinaQueryResume")).to_be_enabled()
-                await page.locator("#airchinaSessionCard .airchina-secondary summary").click()
+                policy_details = page.locator("#airchinaSessionCard details.airchina-secondary")
+                if not await policy_details.evaluate("el => el.open"):
+                    await policy_details.locator("summary").click()
                 await page.locator("#airchinaQueryResume").click()
                 await expect(page.locator("#appConfirmDialog")).to_be_visible()
                 await page.locator("#appConfirmDialog [data-confirm-ok]").click()
@@ -293,7 +295,7 @@ async def run(output):
                 await expect(page.locator("#airchinaExperimentResults table")).to_have_count(0)
                 assert len(actions) == 3  # No automatic continue or retry.
                 await page.locator("#airchinaSessionClose").click()
-                await expect(page.locator("#airchinaSessionStatus")).to_contain_text("会话已关闭")
+                await expect(page.locator("#airchinaSessionStatus")).to_contain_text("登录档案")
                 assert len(actions) == 4 and actions[-1].endswith("/session/close")
                 await page.screenshot(path=str(output / "airchina-unattended-offline.png"), full_page=True)
                 await form.locator('[name="entry_mode"]').select_option("results")

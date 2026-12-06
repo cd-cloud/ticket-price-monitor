@@ -36,8 +36,7 @@ function transferPolicyLabel(value) {
 }
 
 function cleanDisplayText(value) {
-  return String(value ?? "")
-    .replaceAll("→", "->");
+  return String(value ?? "");
 }
 
 function escapeHtml(value) {

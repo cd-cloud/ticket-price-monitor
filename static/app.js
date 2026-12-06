@@ -27,7 +27,12 @@ document.getElementById("cancelRunBtn")?.addEventListener("click", async () => {
     if (!response.ok) {
       throw new Error(await responseErrorMessage(response, "中止查询失败"));
     }
-    notifyComplete("已发送停止信号，当前航线结束后将中止剩余查询");
+    const data = await response.json().catch(() => ({}));
+    if (data.cancelling) {
+      notifyComplete("已发送停止信号，当前航线结束后将中止剩余查询");
+    } else {
+      notifyComplete("当前没有正在运行的普通查询");
+    }
     scheduleDashboardPolling(800);
   } catch (error) {
     handleUiError(error, "中止查询失败");
@@ -67,6 +72,9 @@ document.getElementById("savedGoTasksBtn")?.addEventListener("click", () => {
 document.getElementById("savedPrepareProfilesBtn")?.addEventListener("click", () => {
   document.getElementById("routeSavedNextSteps").hidden = true;
   setWorkspaceTab("profiles");
+});
+document.getElementById("dashboardOverviewDetails")?.addEventListener("toggle", (event) => {
+  event.target.dataset.userToggled = "true";
 });
 document.getElementById("cancelEditRouteBtn")?.addEventListener("click", resetRouteForm);
 document.getElementById("routeForm").addEventListener("submit", (event) => {
@@ -160,8 +168,26 @@ document.getElementById("taskTableBody").addEventListener("click", async (event)
     setWorkspaceTab("experiments");
     return;
   }
+  if (action === "goto-routes") {
+    setWorkspaceTab("routes");
+    return;
+  }
   if (action === "show-detail") {
     showTaskDetail(button.dataset.key, button.dataset.provider);
+    return;
+  }
+  if (action === "edit-route") {
+    fillRouteForm(button.dataset.key);
+    return;
+  }
+  if (action === "toggle-auto") {
+    button.disabled = true;
+    try {
+      await toggleAutoQuery(button.dataset.key, button.dataset.enabled !== "true");
+    } catch (error) {
+      handleUiError(error, "更新自动查询失败");
+      button.disabled = false;
+    }
     return;
   }
   if (action === "toggle-group-expand") {
@@ -244,6 +270,25 @@ document.getElementById("routeList").addEventListener("click", async (event) => 
   }
   if (action === "edit-group") {
     fillRouteGroupForm(button.dataset.groupId);
+    return;
+  }
+  if (action === "goto-profiles") {
+    setWorkspaceTab("profiles");
+    return;
+  }
+  if (action === "fill-example") {
+    resetRouteForm();
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 30);
+    const returnDay = new Date(tomorrow);
+    returnDay.setDate(returnDay.getDate() + 5);
+    document.getElementById("originInput").value = "北京 (PEK)";
+    document.getElementById("destinationInput").value = "上海 (SHA)";
+    document.getElementById("departureDateInput").value = formatDateInputValue(tomorrow);
+    document.getElementById("returnDateInput").value = formatDateInputValue(returnDay);
+    syncAirportInputDisplays();
+    syncRouteTypeMode();
+    notifyComplete("已填入示例航线，可直接修改后点击「保存航线」");
     return;
   }
   if (action === "delete") {

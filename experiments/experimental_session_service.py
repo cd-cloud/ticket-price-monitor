@@ -36,6 +36,17 @@ class ExperimentalSessionService:
             except Exception:
                 state = {"state": "error", "error_code": "session_status_unavailable"}
         state["backup"] = backup_override or self.store.status()
+        if not active and state.get("state") in {"closed", "ready"}:
+            try:
+                from browser.browser_session_manager import BrowserSessionManager
+                config = self.query_service.get_config()
+                provider = config.providers.get("airchina")
+                if provider is not None:
+                    health = BrowserSessionManager(config).chrome_profile_health(provider, "chrome")
+                    state["persistent_profile_ready"] = bool(health.get("selected_exists") and not health.get("locked"))
+                    state["persistent_profile_locked"] = bool(health.get("locked"))
+            except Exception:
+                pass
         return state
 
     def mark_closed(self):

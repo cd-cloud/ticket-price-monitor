@@ -260,6 +260,11 @@ function syncProviderCapabilities() {
       if (pill) {
         pill.classList.add("is-disabled");
         pill.title = `${providerLabel(checkbox.value)}：${reason}`;
+        const reasonEl = pill.querySelector(".provider-reason");
+        if (reasonEl) {
+          reasonEl.textContent = reason;
+          reasonEl.hidden = false;
+        }
       }
       disabledReasons.push(`${providerLabel(checkbox.value)}（${reason}）`);
     } else {
@@ -271,6 +276,11 @@ function syncProviderCapabilities() {
       if (pill) {
         pill.classList.remove("is-disabled");
         pill.removeAttribute("title");
+        const reasonEl = pill.querySelector(".provider-reason");
+        if (reasonEl) {
+          reasonEl.textContent = "";
+          reasonEl.hidden = true;
+        }
       }
     }
   });
@@ -335,6 +345,8 @@ function resetRouteForm() {
   document.getElementById("routeForm").reset();
   document.getElementById("previousRouteKey").value = "";
   document.getElementById("previousGroupId").value = "";
+  const singleGroupInput = document.getElementById("singleMemberGroupId");
+  if (singleGroupInput) singleGroupInput.value = "";
   document.getElementById("routeGroupEnabled").checked = false;
   document.getElementById("routeGroupLabelInput").value = "";
   document.getElementById("originOptionsInput").value = "";
@@ -346,10 +358,14 @@ function resetRouteForm() {
   markFieldError(null, "");
   updateRouteFormEditingBanner("");
   renderSegmentRows();
+  const cabinSelect = document.getElementById("cabinSelect");
+  if (cabinSelect && Array.from(cabinSelect.options).some((opt) => opt.value === "economy")) {
+    cabinSelect.value = "economy";
+  }
   for (const checkbox of document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')) {
     delete checkbox.dataset.wasCheckedBeforeDisable;
     checkbox.disabled = false;
-    checkbox.checked = true;
+    checkbox.checked = checkbox.value === "ctrip";
   }
   syncRouteTypeMode();
   renderRouteExpansionPreview();
@@ -363,6 +379,8 @@ function fillRouteForm(routeKey) {
   if (!route) return;
   document.getElementById("previousRouteKey").value = route.route_key;
   document.getElementById("previousGroupId").value = route.group_id || "";
+  const singleGroupInput = document.getElementById("singleMemberGroupId");
+  if (singleGroupInput) singleGroupInput.value = route.group_id || "";
   document.getElementById("routeTypeSelect").value = route.route_type || "one_way";
   document.getElementById("originInput").value = route.origin;
   document.getElementById("destinationInput").value = route.destination;
@@ -376,7 +394,7 @@ function fillRouteForm(routeKey) {
   const targetCurrency = document.getElementById("targetCurrencyInput");
   if (targetCurrency) targetCurrency.value = route.target_currency || "CNY";
   document.getElementById("airlinesInput").value = (route.preferred_airlines || []).join(", ");
-  document.getElementById("routeGroupEnabled").checked = Boolean(route.group_id);
+  document.getElementById("routeGroupEnabled").checked = false;
   document.getElementById("routeGroupLabelInput").value = route.group_label || "";
   document.getElementById("originOptionsInput").value = route.origin;
   document.getElementById("destinationOptionsInput").value = route.destination;
@@ -389,7 +407,7 @@ function fillRouteForm(routeKey) {
   renderRouteExpansionPreview();
   enhanceAirportInputs(document.getElementById("routeForm"));
   syncAirportInputDisplays();
-  updateRouteFormEditingBanner(`${routeLabel(route)} (${route.departure_date})`);
+  updateRouteFormEditingBanner(`${routeLabel(route)} (${route.departure_date})${route.group_id ? " · 仅编辑此条，不影响组内其他航线" : ""}`);
   markFieldError(null, "");
   document.getElementById("routeForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -401,6 +419,8 @@ function fillRouteGroupForm(groupId) {
   const first = routes[0];
   document.getElementById("previousRouteKey").value = "";
   document.getElementById("previousGroupId").value = groupId;
+  const singleGroupInput = document.getElementById("singleMemberGroupId");
+  if (singleGroupInput) singleGroupInput.value = "";
   document.getElementById("routeTypeSelect").value = first.route_type || "one_way";
   document.getElementById("departureDateInput").value = first.departure_date || "";
   document.getElementById("returnDateInput").value = first.return_date || "";
@@ -573,10 +593,12 @@ async function submitRouteForm(event) {
   const firstSegment = segments[0] || {};
   const lastSegment = segments[segments.length - 1] || {};
   const groupEnabled = isRouteGroupEnabled();
+  const singleMemberGroupId = document.getElementById("singleMemberGroupId")?.value || "";
   const payload = {
     previous_route_key: document.getElementById("previousRouteKey").value,
-    previous_group_id: document.getElementById("previousGroupId").value,
+    previous_group_id: groupEnabled ? "" : document.getElementById("previousGroupId").value,
     route_batch: groupEnabled,
+    group_id: !groupEnabled && singleMemberGroupId ? singleMemberGroupId : null,
     group_label: document.getElementById("routeGroupLabelInput").value.trim() || null,
     expansion_mode: document.getElementById("expansionModeSelect").value,
     route_type: routeType,

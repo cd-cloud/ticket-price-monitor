@@ -44,6 +44,7 @@
           <form id="routeForm" class="route-form" novalidate>
             <input type="hidden" id="previousRouteKey" />
             <input type="hidden" id="previousGroupId" />
+            <input type="hidden" id="singleMemberGroupId" />
 
             <label>
               行程类型
@@ -153,6 +154,7 @@
               <legend>查询平台</legend>
               <div id="providerCheckboxes" class="provider-options"></div>
               <p id="providerCapabilityHint" class="muted provider-capability-hint" hidden></p>
+              <p id="airchinaRouteHint" class="muted provider-capability-hint" hidden>国航官网风控较严：首次查询前建议先到「国航实验」或「浏览器档案」完成一次登录与验证；日常单程监控可直接勾选国航。</p>
             </fieldset>
 
             <div class="span-2 form-actions">
@@ -189,8 +191,12 @@
           </div>
         </div>
         <div id="airchinaGateBanner" class="airchina-gate-banner" hidden></div>
-        <div id="runProgressSummary" class="run-progress-summary"></div>
-        <div id="resultChangeSummary" class="result-change-summary"></div>
+        <details id="dashboardOverviewDetails" class="dashboard-overview-details" open>
+          <summary id="dashboardOverviewSummary">本轮概况与统计</summary>
+          <div id="runProgressSummary" class="run-progress-summary"></div>
+          <div id="resultChangeSummary" class="result-change-summary"></div>
+          <div class="task-summary" id="taskSummary"></div>
+        </details>
         <div class="filters">
           <label>
             平台
@@ -209,7 +215,6 @@
             <input id="routeSearchInput" placeholder="如 PEK、SHA、SIN、北京" />
           </label>
         </div>
-        <div class="task-summary" id="taskSummary"></div>
         <div class="table-wrap">
           <table>
             <thead>

@@ -339,7 +339,8 @@ async function saveTailSchedule() {
   const data = await response.json();
   if (!response.ok) throw new Error(data.detail || "保存定时查询失败");
   saveTailForm();
-  renderTailSchedules([data, ...((await tailGetJson("/api/tail-discovery/schedules")).schedules || []).filter(item => item.schedule_id !== data.schedule_id)]);
+  const refreshed = await tailGetJson("/api/tail-discovery/schedules");
+  renderTailSchedules(refreshed.schedules || [data]);
   notifyComplete("定时查询已保存；服务运行时会按计划执行。");
 }
 
@@ -411,7 +412,7 @@ function ensureTailDiscoveryPanel() {
         <summary><span>我要乘坐的行程</span><span id="tailQuerySummary" class="muted">先选出发地、要乘坐的城市和日期</span></summary>
         <fieldset id="tailQueryFields">
           <div class="tail-basic-grid">
-            <label>出发地<input id="tailOriginInput" data-airport-input placeholder="北京 (BJS)" autocomplete="off" required /></label>
+            <label>出发地<input id="tailOriginInput" data-airport-input placeholder="北京 (PEK)" autocomplete="off" required /></label>
             <label>首段实际抵达地 <small>例如：北京飞上海，填上海</small><input id="tailTransferInput" data-airport-input placeholder="上海 (SHA)" autocomplete="off" required /></label>
             <label>出发日期<input id="tailDateInput" type="date" required /></label>
             <label>查询平台<select id="tailProviderSelect"><option value="both">携程 + 飞猪同时查</option><option value="ctrip">仅携程</option><option value="feizhu">仅飞猪（实验）</option></select></label>
@@ -485,11 +486,11 @@ function ensureTailDiscoveryPanel() {
               </details>
               <div class="tail-candidates accordion-body">
                 <div class="tail-candidate-head">
-                  <label>尾段城市来源<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option></select></label>
+                  <label>想顺便比价的更远城市<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option></select></label>
                   <div id="tailCandidateSummary" class="tail-candidate-summary" role="status">正在加载候选城市…</div>
                 </div>
                 <details class="tail-candidate-box accordion-item">
-                  <summary class="accordion-button"><span class="tail-settings-title">调整尾段城市</summary>
+                  <summary class="accordion-button"><span class="tail-settings-title">调整更远候选城市（多选）</span>
                   <label>搜索城市<input id="tailCandidateSearch" type="search" placeholder="城市名 / 三字码" /></label>
                   <div class="tail-inline-actions">
                     <button type="button" class="ghost compact" data-candidates="all">选择搜索到的城市</button>
@@ -532,9 +533,11 @@ function ensureTailDiscoveryPanel() {
       <div class="tail-result-context">
         <p id="tailResultIdentity"></p>
         <p id="tailDraftNotice" class="tail-draft-notice" role="status" hidden></p>
+        <div class="tail-job-switcher">
+          <label id="tailJobPickerLabel">切换查看任务（最近 20 个）<select id="tailJobPicker"><option value="">尚无任务</option></select></label>
+        </div>
         <details id="tailTaskContextDetails">
-          <summary><span>切换任务 / 查询条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
-          <label id="tailJobPickerLabel">查看任务（最近 20 个）<select id="tailJobPicker"><option value="">尚无任务</option></select></label>
+          <summary><span>查看该任务的完整查询条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
           <p id="tailTaskConditions" class="muted"></p>
           <p id="tailResultScopeNote" class="muted">本次结果仅属于所选任务；继续任务会包含此前已完成的结果。</p>
         </details>

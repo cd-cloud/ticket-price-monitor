@@ -33,6 +33,7 @@ function ensureBrowserProfilePanel() {
         await postBrowserProfileAction(provider, "open", { profile: button.dataset.profile || "selected" });
         notifyComplete("已打开 Chrome 档案；完成登录后请先关闭该 Chrome 窗口再发起查询。", { durationMs: 5200 });
         await fetchBrowserProfiles();
+        scheduleProfileLockPolling();
         return;
       } else if (action === "switch") {
         await postBrowserProfileAction(provider, "switch", { profile: button.dataset.profile || "primary" });
@@ -68,6 +69,30 @@ function ensureBrowserProfilePanel() {
       notifyComplete(error.message || "浏览器档案操作失败", { kind: "warning", durationMs: 4200 });
     }
   });
+}
+
+let profileLockPollTimer = null;
+
+function scheduleProfileLockPolling() {
+  window.clearTimeout(profileLockPollTimer);
+  profileLockPollTimer = window.setTimeout(async () => {
+    const wasLocked = (browserProfileState.data.providers || []).some((item) => item.chrome_profile?.locked);
+    if (!wasLocked || document.hidden) {
+      if (wasLocked) scheduleProfileLockPolling();
+      return;
+    }
+    try {
+      await fetchBrowserProfiles();
+      const stillLocked = (browserProfileState.data.providers || []).some((item) => item.chrome_profile?.locked);
+      if (stillLocked) {
+        scheduleProfileLockPolling();
+      } else {
+        notifyComplete("已检测到 Chrome 窗口关闭，档案状态已更新");
+      }
+    } catch {
+      scheduleProfileLockPolling();
+    }
+  }, 3000);
 }
 
 async function fetchBrowserProfiles() {
@@ -138,6 +163,7 @@ function renderBrowserProfileCard(item) {
   const info = profileStateInfo(item);
   const isAirChina = item.provider === "airchina";
   const displayName = typeof providerLabel === "function" ? `${providerLabel(item.provider)} (${item.provider})` : item.provider;
+  const formatTime = (val) => (val && typeof formatQueryTime === "function" ? formatQueryTime(val) : val || "-");
   const profiles = (profile.profiles || []).map((entry) => `
     <div class="profile-row ${entry.name === selected ? "active" : ""}">
       <div>
@@ -150,6 +176,7 @@ function renderBrowserProfileCard(item) {
   const recoveryActions = isAirChina
     ? ""
     : `
+        <button class="ghost compact" type="button" data-profile-action="open" data-profile="primary" data-provider="${escapeHtml(item.provider)}">打开主档案</button>
         <button class="ghost compact" type="button" data-profile-action="switch" data-profile="primary" data-provider="${escapeHtml(item.provider)}">切回主档案</button>
         <button class="ghost compact" type="button" data-profile-action="switch" data-profile="recovery" data-provider="${escapeHtml(item.provider)}">切到 recovery</button>
         <button class="ghost compact" type="button" data-profile-action="clean" data-profile="primary" data-switch-recovery="true" data-provider="${escapeHtml(item.provider)}">清主档并切 recovery</button>
@@ -164,26 +191,28 @@ function renderBrowserProfileCard(item) {
         </div>
         <span class="profile-status ${info.tone}">${escapeHtml(info.label)}</span>
       </div>
-      <div class="profile-kpis">
-        <div><span>当前档案</span><strong>${escapeHtml(selected)}</strong></div>
-        <div><span>档案模式</span><strong>${info.isRecovery ? "Recovery（备用）" : "Primary（主档案）"}</strong></div>
-        <div><span>本地会话文件</span><strong>${item.storage_state_exists ? "已保存" : "未生成（使用持久档案）"}</strong></div>
-      </div>
       <div class="profile-activity">
-        <span>最近成功：${escapeHtml(activity.last_success_at || "-")}</span>
-        <span>最近验证：${escapeHtml(activity.last_verification_at || "-")}</span>
-        <span>最近失败：${escapeHtml(activity.last_failure_at || "-")}</span>
+        <span>最近成功：${escapeHtml(formatTime(activity.last_success_at))}</span>
+        <span>最近验证：${escapeHtml(formatTime(activity.last_verification_at))}</span>
+        <span>最近失败：${escapeHtml(formatTime(activity.last_failure_at))}</span>
       </div>
-      ${info.locked ? `<p class="profile-open-guide">该项目 Chrome 窗口仍在打开：请在此窗口完成登录后关闭整个 Chrome 窗口，然后点击右上角「刷新状态」。</p>` : ""}
+      ${info.locked ? `<p class="profile-open-guide">该项目 Chrome 窗口仍在打开：请在此窗口完成登录后关闭整个 Chrome 窗口，页面会自动检测并更新状态。</p>` : ""}
       <div class="profile-actions">
-        <button class="ghost compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">打开当前档案</button>
-        <button class="ghost compact" type="button" data-profile-action="open" data-profile="primary" data-provider="${escapeHtml(item.provider)}">打开主档案</button>
-        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}">清理当前档案</button>
-        ${recoveryActions}
+        <button class="primary compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">登录 / 打开浏览器</button>
+        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}">清理缓存与站点数据</button>
       </div>
       <p class="muted profile-lock-tip">${isAirChina ? "国航固定使用主档案，不会自动切换 recovery。打开 Chrome 登录后请先正常关闭窗口再查询。" : "打开 Chrome 维护登录态后，请先关闭该窗口再发起查询，避免文件锁冲突。"}</p>
-      <div class="profile-path"><span>当前路径</span><code title="${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}">${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}</code></div>
-      <div class="profile-rows">${profiles}</div>
+      <details class="profile-advanced">
+        <summary>高级维护与诊断路径</summary>
+        <div class="profile-kpis">
+          <div><span>当前档案</span><strong>${escapeHtml(selected)}</strong></div>
+          <div><span>档案模式</span><strong>${info.isRecovery ? "Recovery（备用）" : "Primary（主档案）"}</strong></div>
+          <div><span>本地会话文件</span><strong>${item.storage_state_exists ? "已保存" : "未生成（使用持久档案）"}</strong></div>
+        </div>
+        <div class="profile-actions">${recoveryActions}</div>
+        <div class="profile-path"><span>当前路径</span><code title="${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}">${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}</code></div>
+        <div class="profile-rows">${profiles}</div>
+      </details>
     </article>
   `;
 }

@@ -87,7 +87,7 @@ function taskFlightSummary(task) {
 }
 
 function routeCodeDisplay(origin, destination) {
-  return `${airportCodeDisplayText(origin)} -> ${airportCodeDisplayText(destination)}`;
+  return `${airportCodeDisplayText(origin)} → ${airportCodeDisplayText(destination)}`;
 }
 
 function taskRouteDisplay(task) {
@@ -122,7 +122,7 @@ function formatFlightDetails(task) {
       : `第 ${detail.segment_index || index + 1} 段`;
     const flightNo = detail.flight_no || "待解析";
     if (detail.origin && detail.destination) {
-      segmentName = `${airportCodeDisplayText(detail.origin)} -> ${airportCodeDisplayText(detail.destination)}`;
+      segmentName = `${airportCodeDisplayText(detail.origin)} → ${airportCodeDisplayText(detail.destination)}`;
     }
     const airline = detail.airline || "-";
     const cabin = cabinLabel(detail.cabin || task.cabin);
@@ -248,16 +248,22 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
   const maxVal = Math.max(...prices, ...(hasTarget ? [numericTarget] : []));
   const span = Math.max(maxVal - minVal, 1);
   const width = 460;
-  const height = 136;
-  const padX = 16;
+  const height = 148;
+  const padX = 46;
+  const padRight = 14;
   const padY = 16;
-  const innerW = width - padX * 2;
+  const innerW = width - padX - padRight;
   const innerH = height - padY * 2;
   const coords = valid.map((item, idx) => {
-    const x = valid.length === 1 ? width / 2 : padX + (idx / (valid.length - 1)) * innerW;
+    const x = valid.length === 1 ? padX + innerW / 2 : padX + (idx / (valid.length - 1)) * innerW;
     const y = padY + innerH - ((Number(item.price) - minVal) / span) * innerH;
     return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), item };
   });
+  const yTicks = [maxVal, minVal + span / 2, minVal].map((val) => {
+    const ty = Number((padY + innerH - ((val - minVal) / span) * innerH).toFixed(1));
+    return `<line x1="${padX}" y1="${ty}" x2="${width - padRight}" y2="${ty}" class="history-grid-line" />
+      <text x="${padX - 6}" y="${ty + 3}" text-anchor="end" class="history-y-label">${Math.round(val)}</text>`;
+  }).join("");
   const polyline = coords.map((pt) => `${pt.x},${pt.y}`).join(" ");
   const dots = coords.map((pt) => `
     <circle cx="${pt.x}" cy="${pt.y}" r="3.5" class="history-chart-dot">
@@ -267,7 +273,7 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
   let targetLine = "";
   if (hasTarget) {
     const ty = Number((padY + innerH - ((numericTarget - minVal) / span) * innerH).toFixed(1));
-    targetLine = `<line x1="${padX}" y1="${ty}" x2="${width - padX}" y2="${ty}" class="history-target-line" />`;
+    targetLine = `<line x1="${padX}" y1="${ty}" x2="${width - padRight}" y2="${ty}" class="history-target-line" />`;
   }
   const currency = valid[valid.length - 1].currency || "CNY";
   const recentRows = valid.slice(-10).reverse().map((item) => `
@@ -280,6 +286,7 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
   return `
     <div class="history-chart-wrap">
       <svg class="history-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="价格历史趋势图">
+        ${yTicks}
         ${targetLine}
         ${coords.length > 1 ? `<polyline fill="none" class="history-chart-line" points="${polyline}" />` : ""}
         ${dots}
@@ -403,13 +410,14 @@ function renderProviderOptions(providers) {
   filter.innerHTML = '<option value="">全部</option>';
 
   for (const provider of providers) {
-    const isChecked = !hadExisting || previouslyChecked.has(provider);
+    const isChecked = !hadExisting ? provider === "ctrip" : previouslyChecked.has(provider);
     const labelText = provider === "airchina" ? `${providerLabel(provider)}（不含税起价）` : providerLabel(provider);
     const wrapper = document.createElement("label");
     wrapper.className = "provider-pill";
     wrapper.innerHTML = `
       <input type="checkbox" name="providers" value="${escapeHtml(provider)}"${isChecked ? " checked" : ""} />
       <span>${escapeHtml(labelText)}</span>
+      <small class="provider-reason" hidden></small>
     `;
     container.appendChild(wrapper);
 
@@ -441,6 +449,7 @@ function renderCabinOptions(cabins) {
     filter.appendChild(filterOption);
   }
   if (selected) select.value = selected;
+  else if (cabins.includes("economy")) select.value = "economy";
   filter.value = selectedFilter;
 }
 
@@ -600,7 +609,7 @@ function renderResultChangeSummary(feedback = {}) {
         <div class="change-item ${escapeHtml(item.direction || "same")}">
           <strong>${escapeHtml(cleanDisplayText(item.route_display || item.route_key || "-"))}</strong>
           <span>${escapeHtml(providerLabel(item.provider || ""))}</span>
-          <small>${escapeHtml(formatCurrencyAmount(item.currency, item.previous_price))} -> ${escapeHtml(formatCurrencyAmount(item.currency, item.latest_price))} (${sign}${delta.toFixed(0)})</small>
+          <small>${escapeHtml(formatCurrencyAmount(item.currency, item.previous_price))} → ${escapeHtml(formatCurrencyAmount(item.currency, item.latest_price))} (${sign}${delta.toFixed(0)})</small>
         </div>
       `;
     }).join("");
@@ -834,7 +843,7 @@ function taskDateText(task) {
     return task.itinerary_summary || task.departure_date || "-";
   }
   return task.return_date
-    ? `${task.departure_date} -> ${task.return_date}`
+    ? `${task.departure_date} → ${task.return_date}`
     : (task.departure_date || "-");
 }
 
@@ -969,6 +978,8 @@ function renderTaskGroupDetailRow(group) {
       <div>${detailButton(task)}</div>
       <div>
         <button class="ghost compact" type="button" data-task-action="run-route" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}" ${task.is_expired ? "disabled" : ""}>查询</button>
+        <button class="ghost compact" type="button" data-task-action="edit-route" data-key="${escapeHtml(task.route_key)}">编辑</button>
+        <button class="ghost compact" type="button" data-task-action="toggle-auto" data-key="${escapeHtml(task.route_key)}" data-enabled="${task.auto_query_enabled ? "true" : "false"}" ${task.is_expired ? "disabled" : ""}>${task.auto_query_enabled ? "关自动" : "开自动"}</button>
       </div>
     </div>
   `).join("");
@@ -1007,7 +1018,10 @@ function renderTasks(tasks) {
   body.innerHTML = "";
 
   if (!filtered.length) {
-    body.innerHTML = '<tr><td colspan="10" class="muted">暂无任务</td></tr>';
+    const hasAnyRoutes = (dashboardState.data.routes || []).length > 0;
+    body.innerHTML = hasAnyRoutes
+      ? '<tr><td colspan="10" class="muted">当前筛选条件下暂无任务</td></tr>'
+      : '<tr><td colspan="10" class="empty-tasks-cell"><p>还没有监控任务。请先在「航线配置」添加想盯的航线。</p><button type="button" class="primary compact" data-task-action="goto-routes">去添加第一条航线</button></td></tr>';
     return;
   }
 
@@ -1053,7 +1067,20 @@ function renderRoutes(routes) {
   container.innerHTML = "";
 
   if (!routes.length) {
-    container.innerHTML = '<p class="empty-state">暂无已配置航线</p>';
+    container.innerHTML = `
+      <div class="onboarding-card">
+        <h3>3 步开始盯机票价格</h3>
+        <ol>
+          <li><strong>添加想盯的航线</strong>：在左侧填写出发地、目的地和日期（支持往返、多程、多城市组合）。</li>
+          <li><strong>准备登录态</strong>：到「浏览器档案」登录携程；飞猪使用 CLI 凭据，国航在「国航实验」准备。</li>
+          <li><strong>自动盯价</strong>：开启 12h 自动查询或点「立即查询」，在「查询任务」查看价格走势与目标价达标提醒。</li>
+        </ol>
+        <div class="actions">
+          <button type="button" class="primary compact" data-action="fill-example">填入示例航线</button>
+          <button type="button" class="ghost compact" data-action="goto-profiles">去准备登录态</button>
+        </div>
+      </div>
+    `;
     return;
   }
 
@@ -1062,7 +1089,7 @@ function renderRoutes(routes) {
     const card = document.createElement("article");
     card.className = "route-card";
     if (group.routes.length > 1) card.classList.add("route-group-card");
-    const providers = route.providers?.join(", ") || "-";
+    const providers = (route.providers || []).map(providerLabel).join("、");
     const airlines = route.preferred_airlines?.join(", ") || "不限";
     const transferPolicy = transferPolicyLabel(route.transfer_policy || "any");
     const autoEnabledCount = group.routes.filter((item) => item.auto_query_enabled).length;
@@ -1078,7 +1105,7 @@ function renderRoutes(routes) {
       ? `<p>目标价：${escapeHtml(route.target_currency || "CNY")} ${escapeHtml(route.target_price)}</p>`
       : "";
     const segments = (route.segments || [])
-      .map((item) => `${item.origin}->${item.destination} ${item.departure_date}`)
+      .map((item) => `${item.origin}→${item.destination} ${item.departure_date}`)
       .join(" / ");
     const groupSummary = group.routes.length > 1
       ? `<p class="route-group-summary">${group.routes.length} 条候选 · ${escapeHtml(group.routes.slice(0, 6).map(routeLabel).join(" / "))}${group.routes.length > 6 ? " ..." : ""}</p>`
@@ -1168,20 +1195,36 @@ function renderDashboard(data) {
     if (typeof syncProviderCapabilities === "function") {
       syncProviderCapabilities();
     }
+    const airchinaHint = document.getElementById("airchinaRouteHint");
+    if (airchinaHint) {
+      airchinaHint.hidden = !(data.provider_options || []).includes("airchina");
+    }
     const tailProviderSelect = document.getElementById("tailProviderSelect");
     const enabledProviders = data.provider_options || [];
-    if (
-      tailProviderSelect
-      && typeof tailState !== "undefined"
-      && !tailState.form?.touched
-      && !localStorage.getItem("tail-search-form-v1")
-      && tailProviderSelect.value === "both"
-      && enabledProviders.includes("ctrip")
-      && !enabledProviders.includes("feizhu")
-    ) {
-      tailProviderSelect.value = "ctrip";
-      if (typeof updateTailSearchScope === "function") updateTailSearchScope();
-      if (typeof updateTailFormSummary === "function") updateTailFormSummary();
+    if (tailProviderSelect) {
+      const hasCtrip = enabledProviders.includes("ctrip");
+      const hasFeizhu = enabledProviders.includes("feizhu");
+      for (const option of Array.from(tailProviderSelect.options || [])) {
+        if (option.value === "ctrip") option.disabled = !hasCtrip;
+        else if (option.value === "feizhu") option.disabled = !hasFeizhu;
+        else if (option.value === "both") option.disabled = !(hasCtrip && hasFeizhu);
+      }
+      if (!hasFeizhu && ["both", "feizhu"].includes(tailProviderSelect.value)) {
+        tailProviderSelect.value = hasCtrip ? "ctrip" : tailProviderSelect.value;
+        if (typeof updateTailSearchScope === "function") updateTailSearchScope();
+        if (typeof updateTailFormSummary === "function") updateTailFormSummary();
+      } else if (
+        typeof tailState !== "undefined"
+        && !tailState.form?.touched
+        && !localStorage.getItem("tail-search-form-v1")
+        && tailProviderSelect.value === "both"
+        && hasCtrip
+        && !hasFeizhu
+      ) {
+        tailProviderSelect.value = "ctrip";
+        if (typeof updateTailSearchScope === "function") updateTailSearchScope();
+        if (typeof updateTailFormSummary === "function") updateTailFormSummary();
+      }
     }
   }
   renderTasks(data.tasks || []);
@@ -1192,6 +1235,22 @@ function renderDashboard(data) {
   renderRoutes(data.routes || []);
   renderSessionHints(data.session_hints || []);
   updateWorkspaceTabs();
+  const overviewDetails = document.getElementById("dashboardOverviewDetails");
+  const overviewSummary = document.getElementById("dashboardOverviewSummary");
+  if (overviewDetails && overviewSummary) {
+    const progress = data.run_feedback?.progress || {};
+    const changes = data.run_feedback?.changes || {};
+    const downCount = Number(changes.counts?.down || 0);
+    const upCount = Number(changes.counts?.up || 0);
+    overviewSummary.textContent = progress.running
+      ? `本轮概况：查询进行中（${progress.completed_targets || 0}/${progress.total_targets || 0}）`
+      : `本轮概况：降价 ${downCount} · 涨价 ${upCount} · 已保存 ${progress.saved || 0} 条`;
+    if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {
+      if (!overviewDetails.dataset.userToggled) overviewDetails.open = false;
+    } else if (!overviewDetails.dataset.userToggled) {
+      overviewDetails.open = true;
+    }
+  }
   const hasRoutes = (data.routes || []).length > 0;
   const runAllBtn = document.getElementById("runAllBtn");
   const reloadBtn = document.getElementById("reloadBtn");
@@ -1229,7 +1288,7 @@ function renderLogLines() {
   const errorOnly = Boolean(document.getElementById("logErrorOnlyInput")?.checked);
   const filtered = cachedLogLines.filter((line) => {
     const lowered = line.toLowerCase();
-    if (errorOnly && !/(error|failed|exception|traceback|timed out)/.test(lowered)) {
+    if (errorOnly && !/(error|failed|failure|exception|traceback|timed out|warning|critical|失败|错误|异常|警告|暂停|验证|限流|受限|失效)/.test(lowered)) {
       return false;
     }
     return !keyword || lowered.includes(keyword);
@@ -1260,8 +1319,7 @@ async function runAction(url, successMessage = "操作已完成") {
   const result = await response.json().catch(() => ({}));
   await fetchDashboard();
   await fetchLog();
-  const reportPath = result?.markdown_path || result?.csv_path;
-  notifyComplete(reportPath ? `${successMessage}：${reportPath}` : successMessage, { durationMs: reportPath ? 4200 : 2200 });
+  notifyComplete(result?.markdown_path ? `${successMessage}，可点击「下载报告」查看` : successMessage);
   return result;
 }
 

@@ -323,8 +323,9 @@ test('renderPriceHistorySparkline renders SVG trend line, ignores null targetPri
     {observed_at: '2099-01-03T00:00:00Z', price: 900, currency: 'CNY'}
   ], null)`, ctx);
   assert.ok(!noTargetHtml.includes('history-target-line'));
-  // Lowest price (800) should map to bottom of plot area (padY + innerH = 120), highest (900) to top (16).
-  assert.ok(noTargetHtml.includes('points="16,120 444,16"'));
+  // Lowest price (800) maps to bottom of plot area (padY + innerH = 132), highest (900) to top (16).
+  assert.ok(noTargetHtml.includes('points="46,132 446,16"'));
+  assert.ok(noTargetHtml.includes('history-y-label'));
 });
 
 test('syncRoundTripDateBounds does not auto-fill returnDate for one-way edits', () => {
@@ -380,7 +381,7 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
     last_error: 'query timed out <script>x</script>',
   })})`, ctx);
   assert.ok(row.innerHTML.includes('查询失败'));
-  assert.ok(row.innerHTML.includes('2099-06-01 -&gt; 2099-06-05'));
+  assert.ok(row.innerHTML.includes('2099-06-01 → 2099-06-05'));
   assert.ok(row.innerHTML.includes('上次：CNY 880'));
   assert.ok(row.innerHTML.includes('query timed out'));
   assert.ok(!row.innerHTML.includes('<script>x</script>'));
