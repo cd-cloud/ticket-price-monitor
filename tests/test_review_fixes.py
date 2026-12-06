@@ -433,6 +433,79 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 self.assertTrue(all(r["group_id"] == group_id for r in routes))
                 self.assertIn("2099-08-10", {r["departure_date"] for r in routes})
 
+                # Editing the whole group with a new date replaces old members instead of duplicating.
+                whole_edit = client.post(
+                    "/api/routes",
+                    json={
+                        "previous_group_id": group_id,
+                        "group_id": group_id,
+                        "route_batch": True,
+                        "group_label": "京沪组合",
+                        "origin_options": ["PEK", "PKX"],
+                        "destination_options": ["SHA"],
+                        "departure_date": "2099-09-01",
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(200, whole_edit.status_code)
+                routes_after = client.get("/api/dashboard").json()["routes"]
+                self.assertEqual(2, len(routes_after))
+                self.assertEqual({"2099-09-01"}, {r["departure_date"] for r in routes_after})
+                self.assertEqual({group_id}, {r["group_id"] for r in routes_after})
+
+                # Multi-city single member edit with origin_options on segments must not wipe the group.
+                mc_group = client.post(
+                    "/api/routes",
+                    json={
+                        "route_batch": True,
+                        "route_type": "multi_city",
+                        "group_label": "多程组",
+                        "segments": [
+                            {"origin": "SEL", "destination": "BJS", "departure_date": "2099-08-01"},
+                            {"origin": "BJS", "destination": "ATH", "departure_date": "2099-08-05"},
+                        ],
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(200, mc_group.status_code)
+                # Add a second member manually to the same group to verify single-member edit keeps siblings.
+                client.post(
+                    "/api/routes",
+                    json={
+                        "route_type": "multi_city",
+                        "group_id": mc_group.json()["group_id"],
+                        "group_label": "多程组",
+                        "segments": [
+                            {"origin": "SEL", "destination": "SHA", "departure_date": "2099-08-01"},
+                            {"origin": "SHA", "destination": "ATH", "departure_date": "2099-08-05"},
+                        ],
+                        "providers": ["ctrip"],
+                    },
+                )
+                all_routes = client.get("/api/dashboard").json()["routes"]
+                mc_routes = [r for r in all_routes if r.get("group_label") == "多程组"]
+                self.assertEqual(2, len(mc_routes))
+                first_mc = mc_routes[0]
+                single_mc = client.post(
+                    "/api/routes",
+                    json={
+                        "previous_route_key": first_mc["route_key"],
+                        "previous_group_id": "",
+                        "group_id": first_mc["group_id"],
+                        "route_batch": False,
+                        "route_type": "multi_city",
+                        "target_price": 1200,
+                        "segments": [
+                            {**seg, "origin_options": [seg["origin"]], "destination_options": [seg["destination"]]}
+                            for seg in first_mc["segments"]
+                        ],
+                        "providers": ["ctrip"],
+                    },
+                )
+                self.assertEqual(200, single_mc.status_code)
+                remaining_mc = [r for r in client.get("/api/dashboard").json()["routes"] if r.get("group_label") == "多程组"]
+                self.assertEqual(2, len(remaining_mc))
+
     def test_concurrent_run_once_dispatch_is_atomic(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

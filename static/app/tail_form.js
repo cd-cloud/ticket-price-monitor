@@ -473,17 +473,12 @@ function ensureTailDiscoveryPanel() {
                 <p id="tailOpenScopeNotice" class="muted tail-wide" hidden>一次发现多个尾段城市，不代表全量。不使用城市数及首段数量预算；继续已完成任务不会翻页，再次搜索才会重新查询。</p>
                 <p id="tailHybridScopeNotice" class="muted tail-wide" hidden>先开放取样，再从所选城市与历史线索定向补查。补查城市上限按原任务累计，调用上限按本轮计算；历史路线不代表当前可售。</p>
               </div>
-              <details id="tailAdvancedBudgets" class="tail-advanced-budgets accordion-item">
-                <summary class="accordion-button"><span class="tail-settings-title">高级控制 <span id="tailBudgetSummary" class="muted">默认预算</span></summary>
-                <div class="tail-settings-grid accordion-body">
-                  <label>查询城市上限<input id="tailBudgetCitiesInput" type="number" min="0" max="500" placeholder="不限" /><small>留空或 0 表示不限</small></label>
-                  <label>运行时间上限（分钟）<input id="tailBudgetMinutesInput" type="number" min="0" max="1440" placeholder="不限" /><small>留空或 0 表示不限</small></label>
-                  <label>已校验首段达到几个后停止<input id="tailTargetInput" type="number" min="0" max="100" placeholder="不限" /><small>留空或 0 表示不限，不等于确认省钱</small></label>
-                  <label>定向补查城市上限<input id="tailFollowupBudgetInput" type="number" min="0" max="50" value="5" /><small>0 表示关闭</small></label>
-                  <label>本轮调用上限<input id="tailCallBudgetInput" type="number" min="0" max="500" value="20" /><small>含基准查询，0 表示不限；不等于计费次数</small></label>
-                  <label>同首段航班基准补查次数<input id="tailBaselineBudgetInput" type="number" min="0" max="20" value="3" /><small>每轮计数，不含初始基准；0 表示关闭</small></label>
-                </div>
-              </details>
+              <input type="hidden" id="tailBudgetCitiesInput" value="0" />
+              <input type="hidden" id="tailBudgetMinutesInput" value="0" />
+              <input type="hidden" id="tailTargetInput" value="0" />
+              <input type="hidden" id="tailFollowupBudgetInput" value="5" />
+              <input type="hidden" id="tailCallBudgetInput" value="20" />
+              <input type="hidden" id="tailBaselineBudgetInput" value="3" />
               <div class="tail-candidates accordion-body">
                 <div class="tail-candidate-head">
                   <label>想顺便比价的更远城市<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option></select></label>

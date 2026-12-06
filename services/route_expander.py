@@ -151,16 +151,9 @@ def payload_has_city_groups(payload: dict[str, Any]) -> bool:
     for segment in segments:
         if not isinstance(segment, dict):
             continue
-        seg_has_origins = segment.get("origin_options") not in (None, "")
-        seg_has_dests = segment.get("destination_options") not in (None, "")
-        if seg_has_origins or seg_has_dests:
-            parse_city_list(
-                segment.get("origin_options") if seg_has_origins else segment.get("origin")
-            )
-            parse_city_list(
-                segment.get("destination_options") if seg_has_dests else segment.get("destination")
-            )
-            return True
+        for field in ("origin_options", "destination_options"):
+            if segment.get(field) not in (None, ""):
+                parse_city_list(segment.get(field))
     if len(origins) > 1 or len(destinations) > 1:
         return True
     for segment in segments:

@@ -246,7 +246,7 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
   const prices = valid.map((item) => Number(item.price));
   const minVal = Math.min(...prices, ...(hasTarget ? [numericTarget] : []));
   const maxVal = Math.max(...prices, ...(hasTarget ? [numericTarget] : []));
-  const span = Math.max(maxVal - minVal, 1);
+  const span = maxVal - minVal;
   const width = 460;
   const height = 148;
   const padX = 46;
@@ -256,13 +256,15 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
   const innerH = height - padY * 2;
   const coords = valid.map((item, idx) => {
     const x = valid.length === 1 ? padX + innerW / 2 : padX + (idx / (valid.length - 1)) * innerW;
-    const y = padY + innerH - ((Number(item.price) - minVal) / span) * innerH;
+    const y = span === 0 ? padY + innerH / 2 : padY + innerH - ((Number(item.price) - minVal) / span) * innerH;
     return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), item };
   });
-  const yTicks = [maxVal, minVal + span / 2, minVal].map((val) => {
-    const ty = Number((padY + innerH - ((val - minVal) / span) * innerH).toFixed(1));
+  const formatTick = (val) => (span > 0 && span < 10 ? Number(val.toFixed(1)) : Math.round(val));
+  const tickValues = span === 0 ? [minVal] : [maxVal, minVal + span / 2, minVal];
+  const yTicks = tickValues.map((val) => {
+    const ty = Number((padY + innerH - ((val - minVal) / Math.max(span, 1)) * innerH).toFixed(1));
     return `<line x1="${padX}" y1="${ty}" x2="${width - padRight}" y2="${ty}" class="history-grid-line" />
-      <text x="${padX - 6}" y="${ty + 3}" text-anchor="end" class="history-y-label">${Math.round(val)}</text>`;
+      <text x="${padX - 6}" y="${ty + 3}" text-anchor="end" class="history-y-label">${formatTick(val)}</text>`;
   }).join("");
   const polyline = coords.map((pt) => `${pt.x},${pt.y}`).join(" ");
   const dots = coords.map((pt) => `
@@ -272,7 +274,7 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
   `).join("");
   let targetLine = "";
   if (hasTarget) {
-    const ty = Number((padY + innerH - ((numericTarget - minVal) / span) * innerH).toFixed(1));
+    const ty = Number((padY + innerH - ((numericTarget - minVal) / Math.max(span, 1)) * innerH).toFixed(1));
     targetLine = `<line x1="${padX}" y1="${ty}" x2="${width - padRight}" y2="${ty}" class="history-target-line" />`;
   }
   const currency = valid[valid.length - 1].currency || "CNY";
@@ -878,9 +880,12 @@ function renderTaskRow(task) {
   row.innerHTML = `
     <td data-label="状态">${statusBadge(task.status)}</td>
     <td data-label="平台">${escapeHtml(providerLabel(task.provider))}</td>
-    <td data-label="航线">${escapeHtml(taskRouteDisplay(task))}${groupLine}${renderTaskErrorSnippet(task)}</td>
+    <td data-label="航线与条件">
+      <strong>${escapeHtml(taskRouteDisplay(task))}</strong>
+      <br><span class="muted">${escapeHtml(cabinLabel(task.cabin))} · ${escapeHtml(transferPolicy)} · ${escapeHtml(airlines)}${task.group_label ? ` · ${escapeHtml(task.group_label)}` : ""}</span>
+      ${renderTaskErrorSnippet(task)}
+    </td>
     <td data-label="日期">${escapeHtml(dateText)}</td>
-    <td data-label="筛选">${escapeHtml(cabinLabel(task.cabin))}<br><span class="muted">${escapeHtml(transferPolicy)} · ${escapeHtml(airlines)}</span></td>
     <td data-label="最新价格">
       <div class="price-cell">
         ${priceContent}
@@ -927,12 +932,12 @@ function renderTaskGroupRow(group) {
   row.innerHTML = `
     <td data-label="状态">${groupStatusBadge(summary)}</td>
     <td data-label="平台">${escapeHtml(providerLabel(group.provider))}</td>
-    <td data-label="航线">
+    <td data-label="航线与条件">
       <strong>${escapeHtml(group.group_label)}</strong>
+      <br><span class="muted">${escapeHtml(cabinLabel(sampleTask.cabin))} · ${escapeHtml(transferPolicyLabel(sampleTask.transfer_policy || "any"))} · ${summary.origins.length} 个出发地 / ${summary.destinations.length} 个目的地</span>
       <br><span class="muted">${summary.tasks.length} 条具体航线${routePreview ? ` · ${escapeHtml(routePreview)}${summary.tasks.length > 4 ? " ..." : ""}` : ""}</span>
     </td>
     <td data-label="日期">${escapeHtml(summary.dates.join(" / ") || "-")}</td>
-    <td data-label="筛选">${escapeHtml(cabinLabel(sampleTask.cabin))}<br><span class="muted">${escapeHtml(transferPolicyLabel(sampleTask.transfer_policy || "any"))} · ${summary.origins.length} 个出发地 / ${summary.destinations.length} 个目的地</span></td>
     <td data-label="最新价格">
       <div class="price-cell">
         <strong>${bestLabel}</strong>
@@ -986,7 +991,7 @@ function renderTaskGroupDetailRow(group) {
   const detailRow = document.createElement("tr");
   detailRow.setAttribute("role", "row");
   detailRow.className = "multi-city-group-detail-tr";
-  detailRow.innerHTML = `<td colspan="10" role="cell"><div class="multi-city-detail-list">${detailRows}</div></td>`;
+  detailRow.innerHTML = `<td colspan="9" role="cell"><div class="multi-city-detail-list">${detailRows}</div></td>`;
   return detailRow;
 }
 
@@ -1020,8 +1025,8 @@ function renderTasks(tasks) {
   if (!filtered.length) {
     const hasAnyRoutes = (dashboardState.data.routes || []).length > 0;
     body.innerHTML = hasAnyRoutes
-      ? '<tr><td colspan="10" class="muted">当前筛选条件下暂无任务</td></tr>'
-      : '<tr><td colspan="10" class="empty-tasks-cell"><p>还没有监控任务。请先在「航线配置」添加想盯的航线。</p><button type="button" class="primary compact" data-task-action="goto-routes">去添加第一条航线</button></td></tr>';
+      ? '<tr><td colspan="9" class="muted">当前筛选条件下暂无任务</td></tr>'
+      : '<tr><td colspan="9" class="empty-tasks-cell"><p>还没有监控任务。请先在「航线配置」添加想盯的航线。</p><button type="button" class="primary compact" data-task-action="goto-routes">去添加第一条航线</button></td></tr>';
     return;
   }
 
@@ -1126,7 +1131,7 @@ function renderRoutes(routes) {
         <button class="ghost" type="button" data-action="toggle-group-auto" data-enabled="${groupAutoAllOn ? "true" : "false"}" data-group-id="${escapeHtml(group.group_id)}">
           ${groupAutoAllOn ? "关闭整组自动查询" : "开启整组 12h 自动"}
         </button>
-        <button class="ghost" type="button" data-action="edit-group" data-group-id="${escapeHtml(group.group_id)}">编辑整组</button>
+        ${route.route_type === "multi_city" ? "" : `<button class="ghost" type="button" data-action="edit-group" data-group-id="${escapeHtml(group.group_id)}">编辑整组</button>`}
         <button class="ghost danger" type="button" data-action="delete-group" data-group-id="${escapeHtml(group.group_id)}">删除整组</button>
       `
       : `
@@ -1209,19 +1214,12 @@ function renderDashboard(data) {
         else if (option.value === "feizhu") option.disabled = !hasFeizhu;
         else if (option.value === "both") option.disabled = !(hasCtrip && hasFeizhu);
       }
-      if (!hasFeizhu && ["both", "feizhu"].includes(tailProviderSelect.value)) {
-        tailProviderSelect.value = hasCtrip ? "ctrip" : tailProviderSelect.value;
-        if (typeof updateTailSearchScope === "function") updateTailSearchScope();
-        if (typeof updateTailFormSummary === "function") updateTailFormSummary();
-      } else if (
-        typeof tailState !== "undefined"
-        && !tailState.form?.touched
-        && !localStorage.getItem("tail-search-form-v1")
-        && tailProviderSelect.value === "both"
-        && hasCtrip
-        && !hasFeizhu
-      ) {
-        tailProviderSelect.value = "ctrip";
+      const currentVal = tailProviderSelect.value;
+      const currentDisabled = Array.from(tailProviderSelect.options || []).some(
+        (opt) => opt.value === currentVal && opt.disabled
+      );
+      if (currentDisabled || !["both", "ctrip", "feizhu"].includes(currentVal)) {
+        tailProviderSelect.value = hasCtrip && hasFeizhu ? "both" : hasCtrip ? "ctrip" : hasFeizhu ? "feizhu" : currentVal;
         if (typeof updateTailSearchScope === "function") updateTailSearchScope();
         if (typeof updateTailFormSummary === "function") updateTailFormSummary();
       }
@@ -1288,7 +1286,9 @@ function renderLogLines() {
   const errorOnly = Boolean(document.getElementById("logErrorOnlyInput")?.checked);
   const filtered = cachedLogLines.filter((line) => {
     const lowered = line.toLowerCase();
-    if (errorOnly && !/(error|failed|failure|exception|traceback|timed out|warning|critical|失败|错误|异常|警告|暂停|验证|限流|受限|失效)/.test(lowered)) {
+    const isBenign = /(errors=0\s+failed=0|验证已解除|暂停已解除|未失效)/.test(lowered);
+    const isAbnormal = /(error|failed|failure|exception|traceback|timed out|warning|critical|失败|错误|异常|警告|暂停|验证|限流|受限|失效)/.test(lowered);
+    if (errorOnly && (!isAbnormal || isBenign)) {
       return false;
     }
     return !keyword || lowered.includes(keyword);

@@ -349,6 +349,16 @@ class RouteService:
         )
         if target_currency not in ALLOWED_TARGET_CURRENCIES:
             raise ValueError("target_currency must be CNY or USD.")
+        group_id = (
+            (str(payload["group_id"]).strip() or None)
+            if "group_id" in payload
+            else (existing_route.group_id if existing_route else None)
+        )
+        group_label = (
+            (str(payload["group_label"]).strip() or None)
+            if "group_label" in payload
+            else (existing_route.group_label if existing_route else None)
+        )
 
         if route_type == "multi_city" and segments:
             return RouteQuery(
@@ -366,8 +376,8 @@ class RouteService:
                 auto_query_enabled=auto_query_enabled,
                 auto_query_interval_hours=self.auto_query_interval_hours,
                 auto_query_next_run_at=auto_query_next_run_at,
-                group_id=str(payload.get("group_id") or "").strip() or None,
-                group_label=str(payload.get("group_label") or "").strip() or None,
+                group_id=group_id,
+                group_label=group_label,
                 target_price=target_price,
                 target_currency=target_currency,
             )
@@ -387,8 +397,8 @@ class RouteService:
             auto_query_enabled=auto_query_enabled,
             auto_query_interval_hours=self.auto_query_interval_hours,
             auto_query_next_run_at=auto_query_next_run_at,
-            group_id=str(payload.get("group_id") or "").strip() or None,
-            group_label=str(payload.get("group_label") or "").strip() or None,
+            group_id=group_id,
+            group_label=group_label,
             target_price=target_price,
             target_currency=target_currency,
         )

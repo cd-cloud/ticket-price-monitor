@@ -74,8 +74,6 @@ function collectSegmentRows() {
     .map((row) => ({
       origin: normalizeCode(row.querySelector(".segment-origin").value),
       destination: normalizeCode(row.querySelector(".segment-destination").value),
-      origin_options: parseCityList(row.querySelector(".segment-origin").value),
-      destination_options: parseCityList(row.querySelector(".segment-destination").value),
       departure_date: row.querySelector(".segment-date").value,
     }))
     .filter((segment) => segment.origin || segment.destination || segment.departure_date);
@@ -294,6 +292,13 @@ function syncProviderCapabilities() {
 
 function syncRouteTypeMode() {
   const isMultiCity = document.getElementById("routeTypeSelect").value === "multi_city";
+  const groupFieldset = document.querySelector(".route-group-fieldset");
+  if (groupFieldset) {
+    groupFieldset.hidden = isMultiCity;
+    if (isMultiCity) {
+      document.getElementById("routeGroupEnabled").checked = false;
+    }
+  }
   document.getElementById("multiCityBuilder").hidden = !isMultiCity;
   document.querySelectorAll("[data-single-route-field]").forEach((field) => {
     field.hidden = isMultiCity;
@@ -593,12 +598,19 @@ async function submitRouteForm(event) {
   const firstSegment = segments[0] || {};
   const lastSegment = segments[segments.length - 1] || {};
   const groupEnabled = isRouteGroupEnabled();
+  const previousGroupId = document.getElementById("previousGroupId").value;
   const singleMemberGroupId = document.getElementById("singleMemberGroupId")?.value || "";
+  const effectivePreviousGroupId = groupEnabled
+    ? (previousGroupId || singleMemberGroupId)
+    : previousGroupId;
   const payload = {
     previous_route_key: document.getElementById("previousRouteKey").value,
-    previous_group_id: groupEnabled ? "" : document.getElementById("previousGroupId").value,
+    previous_group_id: effectivePreviousGroupId,
+    dissolve_group: Boolean(!groupEnabled && previousGroupId),
     route_batch: groupEnabled,
-    group_id: !groupEnabled && singleMemberGroupId ? singleMemberGroupId : null,
+    group_id: groupEnabled
+      ? (previousGroupId || singleMemberGroupId || null)
+      : (singleMemberGroupId || null),
     group_label: document.getElementById("routeGroupLabelInput").value.trim() || null,
     expansion_mode: document.getElementById("expansionModeSelect").value,
     route_type: routeType,
@@ -621,13 +633,7 @@ async function submitRouteForm(event) {
     })(),
     target_currency: document.getElementById("targetCurrencyInput")?.value || "CNY",
     preferred_airlines: normalizeAirlines(document.getElementById("airlinesInput").value),
-    segments: groupEnabled && isMultiCity
-      ? segments.map((segment) => ({
-          ...segment,
-          origin_options: segment.origin_options?.length ? segment.origin_options : [segment.origin].filter(Boolean),
-          destination_options: segment.destination_options?.length ? segment.destination_options : [segment.destination].filter(Boolean),
-        }))
-      : segments,
+    segments,
     providers: Array.from(document.querySelectorAll('#providerCheckboxes input[type="checkbox"]:checked:not(:disabled)'))
       .map((checkbox) => checkbox.value),
   };

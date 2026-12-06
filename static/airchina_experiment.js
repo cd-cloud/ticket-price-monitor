@@ -208,8 +208,10 @@
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(formStorageKey) || "null"); } catch (_) { /* Ignore invalid local data. */ }
     const values = {...recommendedForm};
+    const restorableFields = new Set(["origin", "destination", "departure_date", "cabin", "flight_no", "auto_confirm_notices"]);
     if (saved && typeof saved === "object") {
       for (const name of formFields) {
+        if (!restorableFields.has(name)) continue;
         const field = form.elements[name];
         const value = saved[name];
         if (field.type === "checkbox" && typeof value === "boolean") values[name] = value;

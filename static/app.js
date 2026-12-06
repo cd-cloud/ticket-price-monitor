@@ -73,8 +73,9 @@ document.getElementById("savedPrepareProfilesBtn")?.addEventListener("click", ()
   document.getElementById("routeSavedNextSteps").hidden = true;
   setWorkspaceTab("profiles");
 });
-document.getElementById("dashboardOverviewDetails")?.addEventListener("toggle", (event) => {
-  event.target.dataset.userToggled = "true";
+document.querySelector("#dashboardOverviewDetails > summary")?.addEventListener("click", () => {
+  const details = document.getElementById("dashboardOverviewDetails");
+  if (details) details.dataset.userToggled = "true";
 });
 document.getElementById("cancelEditRouteBtn")?.addEventListener("click", resetRouteForm);
 document.getElementById("routeForm").addEventListener("submit", (event) => {
