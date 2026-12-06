@@ -231,7 +231,7 @@ function loadSelectedTailJobConditions() {
   }
   const candidates = Array.isArray(payload.candidates)
     ? payload.candidates.map(normalizeCode).filter(Boolean) : null;
-  if (candidates?.length && payload.search_scope !== "open") {
+  if (candidates && payload.search_scope !== "open") {
     tailState.form.candidatesManual = true;
     tailState.form.savedCandidates = candidates;
     document.querySelectorAll('#tailCandidateList input').forEach(input => {
@@ -239,6 +239,7 @@ function loadSelectedTailJobConditions() {
     });
   } else {
     tailState.form.candidatesManual = false;
+    tailState.form.savedCandidates = null;
   }
   const mode = document.getElementById("tailModeInput");
   if (mode) mode.value = "explore";

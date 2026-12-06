@@ -237,7 +237,7 @@ test('selected task conditions can be loaded back into the query form without hi
   assert.equal(elements.tailQueryEditor.open,true);
 });
 
-test('loading open-scope task restores candidate_profile and keeps recommended candidates ready',()=>{
+test('loading tasks restores candidate_profile, open recommendations and empty hybrid seeds',()=>{
   const {ctx,elements}=ui();
   const ids=['tailOriginInput','tailTransferInput','tailDateInput','tailProviderSelect','tailFeizhuScopeInput',
     'tailCabinSelect','tailQueryMaxPriceInput','tailDepartureTimeStartInput','tailDepartureTimeEndInput',
@@ -245,20 +245,30 @@ test('loading open-scope task restores candidate_profile and keeps recommended c
     'tailCandidateProfileSelect','tailModeInput'];
   for (const id of ids) elements[id]={value:'',disabled:false};
   elements.tailQueryEditor={open:false};
-  assignTailState(ctx,{tailSelectedJobId:'job',tailSelectedJob:{job_id:'job',payload:{
-    origin:'BJS',transfer:'SHA',departure_date:'2027-01-03',provider:'feizhu',search_scope:'open',
-    candidates:[],candidate_profile:'ALL_DOMESTIC',
-  }}});
-  ctx.normalizeCode=value=>String(value||'').toUpperCase();
-  loadFunctions(ctx,['tailFormFieldIds']);
-  let appliedDefaults=0;
+  const boxes=[{value:'CAN',checked:false},{value:'SZX',checked:false},{value:'KMG',checked:true}];
+  ctx.document.querySelectorAll=sel=>sel.includes('#tailCandidateList')?(sel.includes(':checked')?boxes.filter(b=>b.checked):boxes):[];
+  ctx.normalizeCode=value=>String(value||'').trim().toUpperCase();
+  loadFunctions(ctx,['tailFormFieldIds','tailDefaultCodesForAirlines','excludedTailDestinationCodes','applyTailAirlineDefaults','selectedTailCandidates']);
   for (const name of ['updateTailSearchScope','updateTailCandidateSummary','updateTailFormSummary','saveTailForm','updateTailResultContext']) ctx[name]=()=>{};
-  ctx.applyTailAirlineDefaults=()=>{appliedDefaults+=1;};
+  assignTailState(ctx,{tailDefaultProfiles:{ALL_DOMESTIC:['CAN','SZX']},tailSavedCandidates:['KMG']});
+
+  const openPayload={origin:'BJS',transfer:'SHA',departure_date:'2027-01-03',provider:'feizhu',search_scope:'open',
+    candidates:[],candidate_profile:'ALL_DOMESTIC'};
+  assignTailState(ctx,{tailSelectedJobId:'job',tailSelectedJob:{job_id:'job',payload:openPayload}});
   ctx.loadSelectedTailJobConditions();
   assert.equal(ctx.tailState.form.candidateProfileOverride,'ALL_DOMESTIC');
   assert.equal(elements.tailCandidateProfileSelect.value,'ALL_DOMESTIC');
   assert.equal(ctx.tailState.form.candidatesManual,false);
-  assert.equal(appliedDefaults,1);
+  assert.equal(ctx.tailState.form.savedCandidates,null);
+  assert.deepEqual(boxes.map(b=>b.checked),[true,true,false]);
+
+  const hybridPayload={...openPayload,search_scope:'hybrid',candidates:[]};
+  assignTailState(ctx,{tailSelectedJobId:'job',tailSelectedJob:{job_id:'job',payload:hybridPayload}});
+  ctx.loadSelectedTailJobConditions();
+  assert.equal(ctx.tailState.form.candidatesManual,true);
+  assert.deepEqual(boxes.map(b=>b.checked),[false,false,false]);
+  assert.deepEqual(Array.from(ctx.selectedTailCandidates()),[]);
+  assert.equal(ctx.tailQueryDiffers(hybridPayload,{...hybridPayload,candidates:[]}),false);
 });
 test('tail schedules render next run, last status and management actions safely',()=>{
   const {ctx,elements}=ui();
