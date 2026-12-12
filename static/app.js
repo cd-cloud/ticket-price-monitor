@@ -414,4 +414,4 @@ setInterval(() => {
   }
 }, 60000);
 
-import "./airchina_experiment.js";
+import("./airchina_experiment.js").catch((error) => console.error("airchina workspace init failed", error));

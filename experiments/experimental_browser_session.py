@@ -38,13 +38,16 @@ class ExperimentalBrowserSession:
         self._timer = None
         self._poisoned = False
 
+    _STAMP_UNSET = object()
+
     @staticmethod
-    def _key(config, provider):
+    def _key(config, provider, stamp=_STAMP_UNSET):
         # Compare private configuration in memory; never serialize headers/paths
         # into task evidence. Profile preference changes invalidate reuse too.
-        from browser.browser_session_manager import BrowserSessionManager
+        if stamp is ExperimentalBrowserSession._STAMP_UNSET:
+            from browser.browser_session_manager import BrowserSessionManager
 
-        stamp = BrowserSessionManager(config).profile_state_revision()
+            stamp = BrowserSessionManager(config).profile_state_revision()
         return deepcopy((config.runtime_dir, config.browser_backend, config.browser_backend_fallbacks,
                          config.browser_channel, config.automation_backend, config.headless, provider, stamp))
 
@@ -113,7 +116,10 @@ class ExperimentalBrowserSession:
             if self._poisoned:
                 raise RuntimeError("实验浏览器清理结果不确定，请重启应用后再试。")
             now = self.clock()
-            key = self._key(config, provider)
+            from browser.browser_session_manager import BrowserSessionManager
+
+            stamp = await asyncio.to_thread(BrowserSessionManager(config).profile_state_revision)
+            key = self._key(config, provider, stamp)
             record = self._record
             reason = "first_use"
             if record:
@@ -175,7 +181,8 @@ class ExperimentalBrowserSession:
                     page, context = await automation._new_page(provider)
                     record["lease"].page, record["lease"].context = page, context
                     # Browser startup may create/update profile metadata.
-                    record["key"] = self._key(config, provider)
+                    post_start_stamp = await asyncio.to_thread(BrowserSessionManager(config).profile_state_revision)
+                    record["key"] = self._key(config, provider, post_start_stamp)
                 lease = record["lease"]
                 lease.keep = False
                 lease.retention_reason = None

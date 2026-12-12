@@ -65,6 +65,9 @@ def test_frontend_uses_native_es_modules_without_window_state_mirrors() -> None:
     html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
     assert '<script type="module" src="/static/app.js?v={{ static_version }}"></script>' in html
     assert '<script src="/static/app/' not in html
+    app_entry = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    assert '\nimport "./airchina_experiment.js";' not in app_entry
+    assert app_entry.index("organizeDashboardLayout();") < app_entry.index('import("./airchina_experiment.js")')
     for path in (ROOT / "static").rglob("*.js"):
         text = path.read_text(encoding="utf-8")
         assert "window.tailCandidateNames" not in text, path.name

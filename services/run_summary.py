@@ -42,7 +42,15 @@ class RunSummaryStore:
         if restored is None and state_store is not None:
             persisted = state_store.get(self.STATE_KEY)
             if isinstance(persisted, dict):
-                restored = {**persisted, "running": False, "current_target": None}
+                # Historical stats survive restarts, but errors from a previous
+                # process must not mark routes failed or hide their latest price.
+                restored = {
+                    **persisted,
+                    "running": False,
+                    "current_target": None,
+                    "errors": [],
+                    "recent_failures": [],
+                }
         self._summary = dict(restored or DEFAULT_RUN_SUMMARY)
 
     def get(self) -> dict[str, Any]:

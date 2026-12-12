@@ -1,8 +1,10 @@
 import asyncio
+import gc
 import json
 import logging
 import os
 import socket
+import sqlite3
 import stat
 import tempfile
 import threading
@@ -20,6 +22,8 @@ from fastapi.testclient import TestClient
 from browser.browser_session_manager import BrowserSessionManager
 from core.config_manager import ConfigConflictError, ConfigManager, RouteQuery
 from core.data_storage import PriceRepository, PriceSnapshot
+from core.state_store import get_state_store
+from experiments.experimental_browser_session import ExperimentalBrowserSession
 from providers import ctrip, ctrip_itinerary, ctrip_network_parser
 from providers.ctrip_tail_runner import CtripTailDiscoveryRunner, _TailUserCancelled
 from scheduling.auto_worker import AutoQueryWorker
@@ -894,6 +898,119 @@ class UnifiedStateAndSchedulerTests(unittest.TestCase):
             self.assertIsNone(app.tail_discovery_manager.tail_queue_file)
             store = RunSummaryStore()
             self.assertFalse(store.get()["running"])
+
+
+class RefactorRegressionTests(unittest.TestCase):
+    def test_state_store_closes_connections_reuses_instance_and_avoids_write_on_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "state.db"
+            repo = PriceRepository(db_path)
+            repo.initialize()
+
+            store = get_state_store(db_path)
+            self.assertIs(store, get_state_store(db_path))
+            config = SimpleNamespace(runtime_dir=Path(tmp_dir), database_path=db_path)
+            self.assertIs(store, BrowserSessionManager(config)._state_store)
+
+            store._ready = True
+            statements: list[str] = []
+            connections: list[sqlite3.Connection] = []
+            real_connect = sqlite3.connect
+
+            class TracedConnection:
+                def __init__(self, raw):
+                    self._raw = raw
+                    self.row_factory = raw.row_factory
+                    connections.append(raw)
+
+                def execute(self, sql, *args):
+                    statements.append(str(sql))
+                    return self._raw.execute(sql, *args)
+
+                def __enter__(self):
+                    self._raw.__enter__()
+                    return self
+
+                def __exit__(self, *exc):
+                    return self._raw.__exit__(*exc)
+
+                def close(self):
+                    self._raw.close()
+
+            gc.disable()
+            try:
+                with patch("core.state_store.sqlite3.connect", side_effect=lambda *a, **kw: TracedConnection(real_connect(*a, **kw))):
+                    for _ in range(10):
+                        store.get("missing")
+            finally:
+                gc.enable()
+
+            self.assertEqual(10, len(connections))
+            for raw in connections:
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    raw.execute("SELECT 1")
+            self.assertFalse(any("CREATE TABLE" in sql.upper() for sql in statements), statements)
+
+    def test_experimental_lease_reads_profile_revision_off_event_loop_thread(self) -> None:
+        from contextlib import asynccontextmanager
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            config = ConfigManager(config_path=config_path).load()
+            provider = config.providers["airchina"]
+            seen_threads: list[int] = []
+
+            original = BrowserSessionManager.profile_state_revision
+
+            def spy_revision(self):
+                seen_threads.append(threading.get_ident())
+                return original(self)
+
+            @asynccontextmanager
+            async def factory(_cfg, _creds):
+                page = SimpleNamespace(closed=False, is_closed=lambda: page.closed)
+                context = object()
+                automation = SimpleNamespace(
+                    _new_page=AsyncMock(return_value=(page, context)),
+                    _close_context_quietly=AsyncMock(),
+                )
+                yield automation
+
+            async def scenario():
+                loop_thread = threading.get_ident()
+                pool = ExperimentalBrowserSession()
+                with patch.object(BrowserSessionManager, "profile_state_revision", spy_revision):
+                    async with pool.lease(config, provider, factory, mode="fresh"):
+                        pass
+                await pool.close()
+                self.assertTrue(seen_threads)
+                self.assertTrue(all(tid != loop_thread for tid in seen_threads), seen_threads)
+
+            asyncio.run(scenario())
+
+    def test_restart_restores_run_stats_without_marking_routes_failed(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            route = app.upsert_route({
+                "origin": "SHA", "destination": "PEK", "departure_date": FUTURE_DATE, "providers": ["ctrip"],
+            })["route"]
+            app.repository.insert_snapshot(make_snapshot(RouteQuery("SHA", "PEK", FUTURE_DATE), price=680))
+            app.run_summary.finished(
+                saved=0,
+                errors=[f"provider=ctrip route={route['route_key']} failed: query timed out"],
+                finished_at="2026-12-12T02:00:00Z",
+            )
+
+            restarted = FlightPriceApplication(ConfigManager(config_path=config_path))
+            payload = restarted.dashboard_payload()
+            task = next(item for item in payload["tasks"] if item["route_key"] == route["route_key"])
+            self.assertNotEqual("error", task["status"])
+            self.assertEqual(680, task["latest_price"])
+            self.assertIsNone(task["last_error"])
+            self.assertEqual("2026-12-12T02:00:00Z", payload["last_run"]["finished_at"])
 
 
 if __name__ == "__main__":

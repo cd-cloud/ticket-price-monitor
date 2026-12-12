@@ -25,7 +25,7 @@ from browser.browser_session_policy import (
     session_artifact_for_backend,
 )
 from core.config_manager import AppConfig, ProviderConfig
-from core.state_store import AppStateStore
+from core.state_store import AppStateStore, get_state_store
 from browser.browser_environment import environment_key
 from core.private_files import atomic_write_text, ensure_private_directory, make_file_private
 
@@ -80,7 +80,7 @@ class BrowserSessionManager:
     def __init__(self, app_config: AppConfig, *, state_store: AppStateStore | None = None) -> None:
         self.app_config = app_config
         database_path = getattr(app_config, "database_path", None)
-        self._state_store = state_store or (AppStateStore(Path(database_path)) if database_path else None)
+        self._state_store = state_store or (get_state_store(Path(database_path)) if database_path else None)
         self._backend_manager: BackendFallbackManager | None = None
         self._context_session_metadata: dict[int, BrowserSessionMetadata] = {}
         self._context_profile_names: dict[int, str] = {}
