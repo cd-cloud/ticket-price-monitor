@@ -314,12 +314,11 @@
   function render(job) {
     updateWorkflow(job);
     results.replaceChildren();
+    const noticesDetails = document.getElementById("airchinaNoticesDetails");
+    if (noticesDetails) noticesDetails.hidden = !job?.notices?.length;
     const openNotices = new Set([...notices.querySelectorAll("details[open]")].map(el => el.dataset.noticeId));
     notices.replaceChildren();
     if (job?.notices?.length) {
-      const heading = document.createElement("h3");
-      heading.textContent = `官网提示记录（${job.notices.length} 条）`;
-      notices.appendChild(heading);
       const explanation = document.createElement("p");
       explanation.textContent = "以下为官网提示的采集记录，并非对乘机资格或可出票性的确认。任务失败或超时仍保留；链接参数及疑似个人号码已隐藏。";
       notices.appendChild(explanation);
@@ -347,13 +346,15 @@
     cancel.hidden = !job || !active.has(job.status);
     resume.disabled = cancel.disabled = busy || uncertain || job?.status === "cancelling";
     if (!job) {
-      status.textContent = "尚未选择任务。";
+      status.textContent = "";
+      status.hidden = true;
       const empty = document.createElement("p");
       empty.className = "airchina-muted";
-      empty.textContent = "暂无查询结果。先准备登录态，再开始实验查询。";
+      empty.textContent = "完成登录并提交查询后，这里会显示参考票价与诊断记录。";
       results.appendChild(empty);
       return;
     }
+    status.hidden = false;
     status.textContent = `${labels[job.status] || job.status} · ${job.request.origin} → ${job.request.destination} · ${job.request.departure_date} · ${engineLabels[job.request.query_engine || "native"] || "未知引擎"} · ${entryLabels[job.request.entry_mode || "direct"] || "未知入口"} · ${interactionLabels[job.request.interaction_mode || "wait"] || "未知处理方式"} · ${sessionLabels[job.request.session_mode || "fresh"] || "未知会话模式"}\n${job.message}\n更新时间：${new Date(job.updated_at).toLocaleString()}${active.has(job.status) ? `；截止：${new Date(job.deadline_at).toLocaleTimeString()}` : ""}`;
     if (job.access_events?.length) {
       const box = diagnosticDetails("access", "访问阻塞记录（历史观察，不代表当前官网状态）", diagnosticOpen.has("access"));
@@ -553,6 +554,11 @@
       uncertain = false;
       if (!jobs.some(j => j.job_id === selected)) selected = jobs[0]?.job_id || "";
       select.replaceChildren();
+      if (!jobs.length) {
+        const emptyOption = new Option("暂无任务", "");
+        emptyOption.disabled = true;
+        select.add(emptyOption);
+      }
       for (const job of jobs) {
         const option = new Option(`${job.request.origin} → ${job.request.destination} ${job.request.departure_date} · ${entryLabels[job.request.entry_mode || "direct"] || "未知入口"} · ${sessionLabels[job.request.session_mode || "fresh"] || "未知会话模式"} · ${labels[job.status] || job.status} · ${new Date(job.created_at).toLocaleTimeString()}`, job.job_id);
         select.add(option);

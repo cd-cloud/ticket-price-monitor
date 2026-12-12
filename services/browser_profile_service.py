@@ -42,15 +42,16 @@ class BrowserProfileService:
             if health.get("selected_ok"):
                 continue
             reason = str(health.get("selected_reason") or "")
+            label = {"ctrip": "携程", "airchina": "国航", "priceline": "Priceline"}.get(provider.name, provider.name)
             if health.get("locked") or health.get("any_locked"):
-                message = f"{provider.name} 的 Chrome 档案仍被打开占用，请先关闭该 Chrome 窗口再发起查询。"
+                message = f"{label}的 Chrome 窗口仍在打开，请先关闭该窗口再发起查询。"
             elif not health.get("selected_exists"):
-                message = f"{provider.name} 尚未创建 Chrome 登录档案，请先打开浏览器登录一次。"
+                message = f"{label}尚未登录，首次查询前请到「浏览器档案」打开浏览器登录一次。"
             else:
                 message = (
-                    "国航主档案存在占用或健康异常；不会自动切换档案，请正常退出项目 Chrome 后检查。"
+                    "国航登录档案异常，请关闭 Chrome 后到「浏览器档案」重新登录。"
                     if provider.name == "airchina" else
-                    f"{provider.name} 的 Chrome 登录档案异常，已切换 recovery profile；下次查询可能需要重新登录。"
+                    f"{label}的 Chrome 登录档案异常，下次查询可能需要重新登录。"
                 )
             hints.append(
                 {

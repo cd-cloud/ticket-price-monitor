@@ -113,10 +113,11 @@ function updateTailRunAction() {
   const busy = tailBusy();
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   const differs = Boolean(job && tailQueryDiffers(job.payload || {}, buildTailQueryPayload()));
+  const edited = Boolean(differs && tailState.form.touched);
   button.classList.toggle("primary", !job || differs);
   button.classList.toggle("ghost", Boolean(job && !differs));
   button.textContent = busy ? "查询进行中" : !job ? "开始查询"
-    : differs ? "使用新条件查询" : "使用表单条件重新查询";
+    : !differs ? "使用表单条件重新查询" : edited ? "使用新条件查询" : "开始新查询";
   const view = document.getElementById("tailViewResultsBtn");
   if (view) {
     const emphasize = !busy && tailState.results.items.length > 0
@@ -131,8 +132,9 @@ function updateTailRunAction() {
     : busy ? "已完成的结果会逐步出现；停止查询会保留已保存结果。"
       : !job ? "填写我要乘坐的行程后开始查询；条件只保存在本机。"
         : tailState.results.view === "history" ? "当前浏览历史方案；新查询使用上方表单条件，不改变历史结果。"
-          : differs ? "将使用已修改的条件开始新查询；下方仍为原任务结果。"
-            : "使用上方表单条件开始新查询；已保存结果仍会保留。";
+          : edited ? "将使用已修改的条件开始新查询；下方仍为原任务结果。"
+            : differs ? "上方表单条件与当前任务不同；可点击「载入此任务条件」或填写后查询。"
+              : "使用上方表单条件开始新查询；已保存结果仍会保留。";
 }
 
 function updateTailResultContext() {
@@ -651,6 +653,7 @@ function ensureTailDiscoveryPanel() {
     if (!button) return;
     const action = button.dataset.tailAction;
     if (action === "clear-filters") { clearTailResultFilters(); return; }
+    if (action === "goto-history") { setTailResultView("history"); return; }
     if (action === "load-task") {
       if (!tailBusy()) loadSelectedTailJobConditions();
       return;

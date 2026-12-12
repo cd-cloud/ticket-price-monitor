@@ -212,12 +212,15 @@ function syncProviderCapabilities() {
   const container = document.getElementById("providerCheckboxes");
   const hint = document.getElementById("providerCapabilityHint");
   if (!container) return;
-  const disabledReasons = [];
+  const autoUnchecked = [];
   container.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
     const reason = providerIncompatibilityReason(checkbox.value);
     const pill = checkbox.closest(".provider-pill");
     if (reason) {
-      if (checkbox.checked) checkbox.dataset.wasCheckedBeforeDisable = "true";
+      if (checkbox.checked) {
+        checkbox.dataset.wasCheckedBeforeDisable = "true";
+        autoUnchecked.push(`${providerLabel(checkbox.value)}（${reason}）`);
+      }
       checkbox.checked = false;
       checkbox.disabled = true;
       if (pill) {
@@ -229,7 +232,6 @@ function syncProviderCapabilities() {
           reasonEl.hidden = false;
         }
       }
-      disabledReasons.push(`${providerLabel(checkbox.value)}（${reason}）`);
     } else {
       checkbox.disabled = false;
       if (checkbox.dataset.wasCheckedBeforeDisable === "true") {
@@ -248,15 +250,27 @@ function syncProviderCapabilities() {
     }
   });
   if (hint) {
-    hint.hidden = disabledReasons.length === 0;
-    hint.textContent = disabledReasons.length
-      ? `按当前条件已自动排除不支持的平台：${disabledReasons.join("、")}`
+    hint.hidden = autoUnchecked.length === 0;
+    hint.textContent = autoUnchecked.length
+      ? `已按当前条件取消勾选不支持的平台：${autoUnchecked.join("、")}`
       : "";
   }
   const airchinaHint = document.getElementById("airchinaRouteHint");
   if (airchinaHint) {
     airchinaHint.hidden = !container.querySelector('input[value="airchina"]:checked');
   }
+}
+
+function syncRouteResetButton() {
+  const resetBtn = document.getElementById("resetRouteBtn");
+  if (!resetBtn) return;
+  const editing = Boolean(
+    document.getElementById("previousRouteKey")?.value || document.getElementById("previousGroupId")?.value
+  );
+  const hasInput = ["originInput", "destinationInput", "departureDateInput", "returnDateInput", "airlinesInput", "targetPriceInput"]
+    .some((id) => Boolean(document.getElementById(id)?.value?.trim()))
+    || Array.from(document.querySelectorAll(".segment-origin, .segment-destination, .segment-date")).some((input) => Boolean(input.value?.trim()));
+  resetBtn.hidden = !editing && !hasInput;
 }
 
 function syncRouteTypeMode() {
@@ -267,6 +281,12 @@ function syncRouteTypeMode() {
     if (isMultiCity) {
       document.getElementById("routeGroupEnabled").checked = false;
     }
+  }
+  const moreSummary = document.querySelector("#routeMoreOptions > summary");
+  if (moreSummary) {
+    moreSummary.textContent = isMultiCity
+      ? "更多条件（舱位 / 目标价 / 航司，可选）"
+      : "更多条件（舱位 / 目标价 / 航司 / 批量添加，可选）";
   }
   document.getElementById("multiCityBuilder").hidden = !isMultiCity;
   document.querySelectorAll("[data-single-route-field]").forEach((field) => {
@@ -285,6 +305,7 @@ function syncRouteTypeMode() {
   syncRoundTripDateBounds();
   syncProviderCapabilities();
   renderRouteExpansionPreview();
+  syncRouteResetButton();
 }
 
 function syncRouteGroupToggleState() {

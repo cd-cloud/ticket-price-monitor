@@ -165,7 +165,7 @@ async def run(output: Path):
             assert "primary" in await page.locator("button[data-tail-action='resume']").get_attribute("class")
             assert await page.locator("button[data-tail-action='resume']").inner_text() == "继续此任务"
             assert "primary" in await page.locator("#tailRunBtn").get_attribute("class")
-            assert await page.locator("#tailRunBtn").inner_text() == "使用新条件查询"
+            assert await page.locator("#tailRunBtn").inner_text() == "开始新查询"
             assert await page.locator("#tailDraftNotice").is_hidden()
             assert await page.locator("#tailLoadTaskBtn").is_visible()
             await page.locator("#tailLoadTaskBtn").click()

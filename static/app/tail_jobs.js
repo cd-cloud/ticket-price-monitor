@@ -134,7 +134,10 @@ function setTailResultView(view) {
   const jobPickerLabel = document.getElementById("tailJobPickerLabel");
   if (jobPickerLabel) jobPickerLabel.hidden = tailState.results.view === "history";
   const resultsHeading = document.getElementById("tailResultsHeading");
-  if (resultsHeading) resultsHeading.textContent = tailState.results.view === "history" ? "历史方案" : "航班方案";
+  if (resultsHeading) {
+    resultsHeading.textContent = "航班方案";
+    resultsHeading.hidden = tailState.results.view === "history";
+  }
   const historyPanel = document.getElementById("tailHistoryPanel");
   if (historyPanel) {
     historyPanel.hidden = tailState.results.view !== "history";
@@ -153,7 +156,7 @@ function setTailResultView(view) {
     fetchTailHistoryJobs().catch(() => {
       const historyList = document.getElementById("tailHistoryPanel");
       if (historyList && tailState.results.view === "history" && !historyList.querySelector(".tail-history-job")) {
-        historyList.innerHTML = '<div class="tail-history-head"><h3>历史查询记录</h3><p class="muted">历史任务读取失败，请稍后刷新重试。</p></div>';
+        historyList.innerHTML = '<div class="tail-history-head"><h3>按任务查看</h3><p class="muted">历史任务读取失败，请稍后刷新重试。</p></div>';
       }
     });
   }
@@ -389,7 +392,7 @@ function renderTailJobCandidate(item) {
   const status = String(item.status || "pending");
   const label = tailAttemptStatusLabel(status);
   const price = item.price || item.last_price;
-  const detail = price ? `CNY ${price}` : tailAttemptPhaseLabel(item.phase || item.last_phase || "");
+  const detail = price ? formatCurrencyAmount(item.currency || "CNY", price) : tailAttemptPhaseLabel(item.phase || item.last_phase || "");
   return `
     <div class="tail-job-candidate">
       <span>${escapeHtml(destination === "__OPEN__" ? "开放目的地查询" : airportCodeDisplayText(destination))}</span>
@@ -629,12 +632,12 @@ function renderTailHistoryJobs() {
   if (!panel) return;
   const jobs = tailState.job.historyItems || [];
   if (!jobs.length) {
-    panel.innerHTML = '<div class="tail-history-head"><h3>历史查询记录</h3></div><p class="muted tail-history-empty">暂无历史任务。</p>';
+    panel.innerHTML = '<div class="tail-history-head"><h3>按任务查看</h3></div><p class="muted tail-history-empty">暂无历史任务。</p>';
     return;
   }
   const sort = tailState.results.historySort || "date";
   const sortButton = (value, label) => `<button type="button" data-history-sort="${value}" aria-pressed="${sort === value}">${label}</button>`;
-  panel.innerHTML = `<div class="tail-history-head"><h3>历史查询记录</h3>
+  panel.innerHTML = `<div class="tail-history-head"><h3>按任务查看</h3>
       <div class="tail-history-sort" role="group" aria-label="历史记录排序">${sortButton("date", "出发日期")}${sortButton("origin", "出发地")}${sortButton("transfer", "到达地")}</div>
     </div>
     <div class="tail-history-list">${groupTailHistoryJobs(sortTailHistoryJobs(jobs)).map(renderTailHistoryGroup).join("")}</div>`;
@@ -664,7 +667,7 @@ function groupTailHistoryJobs(jobs) {
 function tailHistoryGroupState(jobs) {
   const totalSaved = jobs.reduce((sum, job) => sum + tailHistorySavedCount(job), 0);
   const hasMinPrice = jobs.some(job => Number(job.min_price) > 0);
-  if (totalSaved > 0) return { label: hasMinPrice ? `有报价 · 共保存 ${totalSaved} 条` : `已保存 ${totalSaved} 条（无检查点最低价）`, tone: "good" };
+  if (totalSaved > 0) return { label: hasMinPrice ? `有报价 · 共保存 ${totalSaved} 条` : `已保存 ${totalSaved} 条`, tone: "good" };
   if (jobs.some(job => ["failed", "needs_verification"].includes(String(job.status)))) return { label: "待人工验证", tone: "alert" };
   if (jobs.some(job => ["queued", "running"].includes(String(job.status)))) return { label: "查询中", tone: "warn" };
   if (jobs.every(job => ["cancelled", "cancelling"].includes(String(job.status)))) return { label: "已取消 · 未保存报价", tone: "neutral" };
@@ -680,7 +683,7 @@ function renderTailHistoryGroup(jobs) {
   const totalSaved = jobs.reduce((sum, job) => sum + tailHistorySavedCount(job), 0);
   const priceText = prices.length
     ? tailHistoryPriceText(Math.min(...prices))
-    : (totalSaved > 0 ? "已保存报价（旧任务无检查点最低价）" : "暂无最低价");
+    : (totalSaved > 0 ? `共保存 ${totalSaved} 条 · 展开查看` : "暂无最低价");
   const latest = jobs.reduce((a, b) => (String(a.updated_at || a.created_at || "") >= String(b.updated_at || b.created_at || "") ? a : b));
   return `<details class="tail-history-group" data-disclosure="history-group-${escapeHtml(tailHistoryGroupKey(jobs[0]))}">
     <summary class="tail-history-job-summary">
@@ -704,7 +707,7 @@ function renderTailHistoryJob(job) {
   const savedCount = tailHistorySavedCount(job);
   const priceText = Number(job.min_price) > 0
     ? tailHistoryPriceText(job.min_price)
-    : (savedCount > 0 ? `已保存 ${savedCount} 条（无检查点最低价）` : "暂无最低价");
+    : (savedCount > 0 ? `已保存 ${savedCount} 条 · 展开查看` : "暂无最低价");
   return `<details class="tail-history-job" data-disclosure="history-job-${escapeHtml(job.job_id)}" data-job-id="${escapeHtml(job.job_id)}">
     <summary class="tail-history-job-summary">
       <span class="tail-history-route"><strong>${escapeHtml(route)}</strong><small>${escapeHtml(tailJobStatusLabel(status))} · ${escapeHtml(tailHistoryScopeLabel(job))}</small></span>

@@ -49,7 +49,7 @@ function buildTailRouteTimeSummaries(items, state = "") {
 
 function tailOverviewPriceLabel(entry) {
   if (!entry.providerPrices.length) return '<span><small>参考低价</small><strong>暂无</strong></span>';
-  return entry.providerPrices.map(item => `<span><small>${escapeHtml(providerLabel(item.provider))}</small><strong>${escapeHtml(item.currency || "CNY")} ${Number(item.price || 0).toFixed(0)}</strong></span>`).join("");
+  return entry.providerPrices.map(item => `<span><small>${escapeHtml(providerLabel(item.provider))}</small><strong>${escapeHtml(formatCurrencyAmount(item.currency, item.price))}</strong></span>`).join("");
 }
 
 function renderTailRouteTimeOverview(items, state = "", options = {}) {
@@ -58,7 +58,7 @@ function renderTailRouteTimeOverview(items, state = "", options = {}) {
   const title = options.title || (state === "stale" ? "较早检索" : "路线价格总览");
   const note = options.note || (state === "stale"
     ? "以下均为较早检索；展开查看完整行程，价格与库存需重新核实"
-    : "按航线、日期和首段航班时间聚合；点击一组查看完整行程与平台报价");
+    : "按首段航班聚合；点击一组查看完整行程与平台报价");
   return `<section class="tail-state-section tail-route-overview">
     <h3>${title} <span>${summaries.length} 组</span><small>${note}</small></h3>
     ${summaries.map(entry => renderTailRouteTimeItem(entry, state, options)).join("")}</section>`;
@@ -74,13 +74,17 @@ function renderTailRouteTimeItem(entry, state = "", options = {}) {
   const date = first.departure_date || "未标日期";
   const flight = `${leg.flight_no || "航班号待确认"} ${leg.departure_time || "--:--"} → ${leg.arrival_time || "--:--"}`;
   const airports = `${airportCodeDisplayText(leg.departure_airport || leg.origin)} → ${airportCodeDisplayText(leg.arrival_airport || leg.destination)}`;
+  const destinations = [...new Set(group.items.map(item => tailPlaceLabel(item.destination)).filter(Boolean))];
+  const destPreview = destinations.length
+    ? `尾段：${destinations.slice(0, 4).join(" / ")}${destinations.length > 4 ? ` 等 ${destinations.length} 城` : ""}`
+    : "";
   const freshness = entry.fresh ? "近期检索" : "较早检索";
   const observed = entry.best.observed_at ? ` · ${formatQueryTime(entry.best.observed_at)}` : "";
   return `<details class="tail-overview-item" data-disclosure="${key}"${open}>
     <summary data-focus-key="${key}">
       <span class="tail-overview-route"><strong>${escapeHtml(route)}</strong><small>${escapeHtml(date)}</small></span>
       <span class="tail-overview-flight"><strong>${escapeHtml(flight)}</strong><small>${escapeHtml(airports)}</small></span>
-      <span class="tail-overview-meta"><strong>${entry.optionCount} 条路线 · ${entry.itemCount} 条报价</strong><small>${freshness}${escapeHtml(observed)}</small></span>
+      <span class="tail-overview-meta"><strong>${entry.optionCount} 条路线 · ${entry.itemCount} 条报价</strong><small>${escapeHtml(destPreview)}${destPreview ? " · " : ""}${freshness}${escapeHtml(observed)}</small></span>
       <span class="tail-overview-prices">${tailOverviewPriceLabel(entry)}</span>
     </summary>
     <div class="tail-overview-details">${renderTailFlightGroups(group.items, state, {visibleOptions: 3})}</div>
@@ -162,10 +166,15 @@ function renderTailResults(results) {
     } else if (tailState.results.view === "current" && tailState.job.activeId === tailState.job.selectedId) {
       title = "正在查找，已完成的报价会逐步出现";
       message = tailState.connection.unknown ? "连接中断不代表任务已停止，正在重连。" : "你可以先查看任务进度，不必反复点击搜索。";
+    } else if (tailState.results.view === "current" && Number(tailState.job.selected?.progress?.saved || 0) > 0) {
+      const saved = Number(tailState.job.selected.progress.saved);
+      title = `本次任务已保存 ${saved} 条报价`;
+      message = "旧版任务未建立按任务检索索引。为避免混入其他任务的报价，请到「历史方案」按路线查看。";
+      action = `<button type="button" class="primary compact" data-tail-action="goto-history">去「历史方案」查看 ${saved} 条报价</button>`;
     } else {
       title = tailState.results.view === "history" ? "还没有已保存的历史方案" : "本次尚未确认符合条件的报价";
       message = tailState.results.view === "history" ? "开始一次搜索后，保存的结果会出现在这里。"
-        : "不代表没有航班。查看上方任务原因，再决定重试或调整条件。旧版任务若无检查点，可在「历史方案」中查看。";
+        : "不代表没有航班。可查看上方任务原因，再决定重试或调整条件。";
       action = '<button type="button" class="ghost compact" data-tail-action="edit">查看查询条件</button>';
     }
     replaceTailMarkup(container, `<div class="tail-empty-state"><strong>${title}</strong><span>${message}</span>${action}</div>`);
@@ -259,12 +268,12 @@ function tailComparableBaseline(item, key) {
 
 function tailDecisionDifference(item) {
   if (!tailQuoteFresh(item)) return "价格比较待复核";
-  for (const [key, label] of [["same_flight", "同首段单买"], ["market", "符合筛选条件的直飞价"]]) {
+  for (const [key, label] of [["same_flight", "同首段单买"], ["market", "直飞最低价"]]) {
     const baseline = tailComparableBaseline(item, key);
     if (!baseline) continue;
     const amount = Number(baseline.savings_amount);
     return amount === 0 ? `与${label}相同 · 同口径参考`
-      : `比${label}${amount > 0 ? "低" : "高"} ${item.currency} ${Math.abs(amount).toFixed(2).replace(/\.00$/, "")} · 同口径参考`;
+      : `比${label}${amount > 0 ? "便宜" : "贵"} ${formatCurrencyAmount(item.currency, Math.abs(amount))} · 同口径参考`;
   }
   return "无法判断能省多少";
 }
@@ -274,7 +283,7 @@ function renderTailBaselines(item) {
     const value = item.baselines?.[key];
     if (!value || value.price === null) return `<small>${label}：暂无可比基准</small>`;
     const detail = tailComparableBaseline(item, key) ? `可比价差 ${Number(value.savings_amount).toFixed(2)}` : "仅供参考，价差待复核";
-    return `<small>${label}：${escapeHtml(item.currency || "CNY")} ${Number(value.price).toFixed(0)} · ${detail}</small>
+    return `<small>${label}：${escapeHtml(formatCurrencyAmount(item.currency, value.price))} · ${detail}</small>
       <small>${escapeHtml((value.reasons || []).join("；"))}</small>`;
   }).join("");
 }
@@ -380,13 +389,11 @@ function renderTailResultCard(item, index, showRoute = true) {
   return `<article class="tail-result-card" data-provider="${escapeHtml(item.provider || "unknown")}">
     <div class="tail-result-summary">
       <div class="tail-result-main">${showRoute
-        ? `<small>${valid && details.length > 1 ? "实际购票行程" : "候选购票行程 · 待核实"} · ${escapeHtml(providerLabel(item.provider))}</small><strong>${escapeHtml(tailFullRouteLabel(item))}</strong>`
-        : `<small>报价平台 · ${escapeHtml(providerLabel(item.provider))}</small>`}
-        <span class="muted">${escapeHtml(cabinLabel(item.cabin))}</span>
+        ? `<small>${valid && details.length > 1 ? "实际购票行程" : "候选购票行程 · 待核实"} · ${escapeHtml(providerLabel(item.provider))}</small><strong>${escapeHtml(tailFullRouteLabel(item))}</strong><span class="muted">${escapeHtml(cabinLabel(item.cabin))}</span>`
+        : `<small>${escapeHtml(providerLabel(item.provider))} · ${escapeHtml(cabinLabel(item.cabin))}</small>`}
         ${item.suitability?.airport_change ? '<span class="tail-warning">涉及换机场</span>' : ""}</div>
-      <div class="tail-price"><strong>${escapeHtml(item.currency || "CNY")} ${Number(item.price || 0).toFixed(0)}</strong>
-        <small>${item.provider === "feizhu" ? "参考价 · 总价未核实" : "组合参考价"}</small>
-        <small>${escapeHtml(terms)}</small>
+      <div class="tail-price"><strong>${escapeHtml(formatCurrencyAmount(item.currency, item.price))}</strong>
+        <small>${escapeHtml(terms)}${item.provider === "feizhu" ? " · 总价未核实" : ""}</small>
       </div>
     </div>
     <div class="tail-result-decision">
@@ -460,12 +467,14 @@ function renderTailSummary(visibleResults, allResults) {
   const dateFilter = document.getElementById("tailDateFilter")?.value || "";
   const maxPrice = Number(document.getElementById("tailMaxPriceInput")?.value || 0);
   if (!visibleResults.length) {
+    const legacySaved = tailState.results.view === "current" ? Number(tailState.job.selected?.progress?.saved || 0) : 0;
     summary.textContent = allResults.length ? "当前筛选下暂无结果"
       : !tailState.results.loaded ? "正在读取已保存结果"
         : tailState.results.view === "history" ? "暂无已保存的历史方案"
           : !tailState.job.selectedId ? "尚未开始查询"
             : tailState.job.activeId === tailState.job.selectedId ? "查询进行中，尚未保存符合条件的报价"
-              : "本次暂未保存符合条件的报价";
+              : legacySaved > 0 ? `已保存 ${legacySaved} 条报价 · 请在「历史方案」查看`
+                : "本次暂未保存符合条件的报价";
     return;
   }
   const groups = groupTailResultsByRoute(visibleResults);

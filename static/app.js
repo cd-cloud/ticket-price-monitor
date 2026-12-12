@@ -3,6 +3,25 @@ function handleUiError(error, fallback = "操作失败") {
   notifyComplete(error?.message || fallback, { kind: "warning", durationMs: 5200 });
 }
 
+(() => {
+  const exportMenu = document.querySelector(".export-menu");
+  if (!exportMenu) return;
+  exportMenu.addEventListener("click", (event) => {
+    if (event.target.closest(".export-menu-body button, .export-menu-body a")) {
+      exportMenu.open = false;
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (exportMenu.open && !exportMenu.contains(event.target)) exportMenu.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && exportMenu.open) {
+      exportMenu.open = false;
+      exportMenu.querySelector("summary")?.focus();
+    }
+  });
+})();
+
 document.getElementById("logoutBtn")?.addEventListener("click", async () => {
   try {
     const response = await fetchApi("/api/session/logout", { method: "POST" });
@@ -81,6 +100,8 @@ document.getElementById("cancelEditRouteBtn")?.addEventListener("click", resetRo
 document.getElementById("routeForm").addEventListener("submit", (event) => {
   submitRouteForm(event).catch((error) => handleUiError(error, "保存航线失败"));
 });
+document.getElementById("routeForm").addEventListener("input", syncRouteResetButton);
+document.getElementById("routeForm").addEventListener("change", syncRouteResetButton);
 document.getElementById("routeTypeSelect").addEventListener("change", syncRouteTypeMode);
 document.getElementById("departureDateInput").addEventListener("change", () => {
   syncRoundTripDateBounds("departure");

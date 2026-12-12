@@ -528,15 +528,6 @@ function renderTaskSummary(tasks) {
   `;
 }
 
-function formatCurrencyAmount(currency, amount) {
-  if (amount === null || amount === undefined || amount === "" || Number.isNaN(Number(amount))) return "-";
-  const code = String(currency || "CNY").toUpperCase();
-  const symbol = code === "CNY" ? "¥" : code === "USD" ? "$" : `${code} `;
-  const numeric = Number(amount);
-  const formatted = Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(2);
-  return `${symbol}${formatted}`;
-}
-
 function renderPriceChangePill(task) {
   const direction = task.latest_price_delta_direction;
   const delta = Number(task.latest_price_delta_amount || 0);
@@ -871,11 +862,21 @@ function toggleTaskGroupExpanded(groupKey) {
 
 function taskDateText(task) {
   if (task.route_type === "multi_city") {
-    return task.itinerary_summary || task.departure_date || "-";
+    if (task.itinerary_summary) return task.itinerary_summary;
+    const segments = task.multi_city_segments || task.segments || [];
+    const firstDate = segments[0]?.departure_date || task.departure_date || "";
+    const lastDate = segments[segments.length - 1]?.departure_date || task.return_date || "";
+    if (firstDate && lastDate && lastDate !== firstDate) return `${firstDate} → ${lastDate}`;
+    return firstDate || "-";
   }
   return task.return_date
     ? `${task.departure_date} → ${task.return_date}`
     : (task.departure_date || "-");
+}
+
+function taskTripTypeLabel(task) {
+  if (task.route_type === "multi_city") return "多程";
+  return task.return_date ? "往返" : "单程";
 }
 
 function renderTaskErrorSnippet(task) {
@@ -904,11 +905,12 @@ function renderTaskRow(task) {
   const row = document.createElement("tr");
   row.setAttribute("role", "row");
   if (task.target_price_hit) row.className = "target-hit-row";
+  if (task.is_expired) row.classList.add("is-expired");
   const transferPolicy = transferPolicyLabel(task.transfer_policy || "any");
   const airlines = task.preferred_airlines?.length ? task.preferred_airlines.join(", ") : "不限";
   const dateText = taskDateText(task);
   const runDisabled = task.is_expired ? "disabled" : "";
-  const runTitle = task.is_expired ? 'title="行程日期已过，请更新日期后查询"' : "";
+  const runTitle = task.is_expired ? 'title="行程日期已过，请编辑更新日期"' : "";
   const deleteAction = `<button class="ghost compact danger" type="button" data-task-action="delete-route" data-key="${escapeHtml(task.route_key)}">删除</button>`;
   const priceContent = task.latest_price
     ? `<strong>${escapeHtml(formatCurrencyAmount(task.currency, task.latest_price))}</strong>`
@@ -919,9 +921,11 @@ function renderTaskRow(task) {
     <td data-label="状态">${statusBadge(task.status)}</td>
     <td data-label="平台">${escapeHtml(providerLabel(task.provider))}</td>
     <td data-label="航线与条件">
-      <strong title="${escapeHtml(taskRouteFullDisplay(task))}">${escapeHtml(taskRouteDisplay(task))}</strong>
-      <br><span class="muted">${escapeHtml(cabinLabel(task.cabin))} · ${escapeHtml(transferPolicy)}${airlines !== "不限" ? ` · ${escapeHtml(airlines)}` : ""}${task.group_label ? ` · ${escapeHtml(task.group_label)}` : ""}</span>
-      ${renderTaskErrorSnippet(task)}
+      <div class="task-route-main">
+        <strong title="${escapeHtml(taskRouteFullDisplay(task))}">${escapeHtml(taskRouteDisplay(task))}</strong>
+        <span class="muted task-route-meta">${escapeHtml(taskTripTypeLabel(task))} · ${escapeHtml(cabinLabel(task.cabin))} · ${escapeHtml(transferPolicy)}${airlines !== "不限" ? ` · ${escapeHtml(airlines)}` : ""}${task.group_label ? ` · ${escapeHtml(task.group_label)}` : ""}</span>
+        ${renderTaskErrorSnippet(task)}
+      </div>
     </td>
     <td data-label="日期">${escapeHtml(dateText)}</td>
     <td data-label="最新价格">
@@ -957,14 +961,17 @@ function renderTaskGroupRow(group) {
   const best = summary.best;
   const bestLabel = best
     ? escapeHtml(formatCurrencyAmount(best.currency, best.latest_price))
-    : summary.priced.length ? "条件/币种不同，无法比价" : "暂无";
+    : summary.priced.length ? "口径不同" : "暂无报价";
   const runDisabled = summary.expired ? "disabled" : "";
-  const runTitle = summary.expired ? 'title="行程日期已过，请更新日期后查询"' : "";
+  const runTitle = summary.expired ? 'title="行程日期已过，请编辑更新日期"' : "";
   const isMultiCity = summary.tasks.some((task) => task.route_type === "multi_city");
   const routePreview = isMultiCity
     ? summary.tasks.slice(0, 3).map(taskRouteDisplay).join(" / ")
     : `${summary.origins.join("/")} → ${summary.destinations.join("/")}`;
-  const dateText = summary.dates.map((date) => sampleTask.return_date ? `${date} → ${sampleTask.return_date}` : date).join(" / ") || "-";
+  const tripLabel = isMultiCity ? "多程" : sampleTask.return_date ? "往返" : "单程";
+  const dateText = isMultiCity
+    ? (summary.dates.join(" / ") || "-")
+    : summary.dates.map((date) => sampleTask.return_date ? `${date} → ${sampleTask.return_date}` : date).join(" / ") || "-";
   const expanded = dashboardState.expandedTaskGroups instanceof Set && dashboardState.expandedTaskGroups.has(group.key);
   const hitCount = summary.tasks.filter((task) => task.target_price_hit).length;
   const hitBadge = hitCount ? `<span class="price-change-pill target-hit">${hitCount} 条已达标</span>` : "";
@@ -972,13 +979,16 @@ function renderTaskGroupRow(group) {
     ? ""
     : `<button class="ghost compact" type="button" data-task-action="edit-group" data-group-id="${escapeHtml(group.group_id)}">编辑整组</button>`;
   const row = document.createElement("tr");
-  row.className = `multi-city-group-row${expanded ? " is-expanded" : ""}${hitCount ? " target-hit-row" : ""}`;
+  row.className = `multi-city-group-row${expanded ? " is-expanded" : ""}${hitCount ? " target-hit-row" : ""}${summary.expired ? " is-expired" : ""}`;
   row.innerHTML = `
     <td data-label="状态">${groupStatusBadge(summary)}</td>
     <td data-label="平台">${escapeHtml(providerLabel(group.provider))}</td>
     <td data-label="航线与条件">
-      <strong>${escapeHtml(group.group_label)}</strong>
-      <br><span class="muted">${escapeHtml(routePreview)} · 共 ${summary.tasks.length} 条 · ${escapeHtml(cabinLabel(sampleTask.cabin))}</span>
+      <div class="task-route-main">
+        <strong>${escapeHtml(group.group_label)}</strong>
+        <span class="muted task-route-meta">${escapeHtml(routePreview)}</span>
+        <span class="muted task-route-meta">共 ${summary.tasks.length} 条 · <span class="nowrap">${escapeHtml(tripLabel)} · ${escapeHtml(cabinLabel(sampleTask.cabin))}</span></span>
+      </div>
     </td>
     <td data-label="日期">${escapeHtml(dateText)}</td>
     <td data-label="最新价格">
@@ -998,7 +1008,7 @@ function renderTaskGroupRow(group) {
     <td data-label="自动查询">${summary.autoEnabled ? `${summary.autoEnabled}/${summary.tasks.length} 开启` : "未开启"}</td>
     <td data-label="操作">
       <div class="task-action-stack">
-        <button class="ghost compact" type="button" data-task-action="run-group" data-group-id="${escapeHtml(group.group_id)}" data-provider="${escapeHtml(group.provider)}" ${runDisabled} ${runTitle}>查询整组</button>
+        <button class="ghost compact" type="button" data-task-action="run-group" data-group-id="${escapeHtml(group.group_id)}" data-provider="${escapeHtml(group.provider)}" ${runDisabled} ${runTitle}>查本平台</button>
         ${editGroupButton}
         <button class="ghost compact danger" type="button" data-task-action="delete-group" data-group-id="${escapeHtml(group.group_id)}">删除整组</button>
       </div>
@@ -1014,7 +1024,7 @@ function renderTaskGroupDetailRow(group) {
       <div>${statusBadge(task.status)}</div>
       <div>
         <strong>${escapeHtml(taskRouteDisplay(task))}</strong>
-        <span>${escapeHtml(task.itinerary_summary || taskDateText(task))}</span>
+        <span>${escapeHtml(taskDateText(task))}</span>
         ${renderTaskErrorSnippet(task)}
       </div>
       <div class="price-cell">
@@ -1025,10 +1035,11 @@ function renderTaskGroupDetailRow(group) {
       </div>
       <div><span class="mobile-field-label muted">最近查询</span>${escapeHtml(formatQueryTime(task.last_query_time))}</div>
       <div>${detailButton(task)}</div>
-      <div>
+      <div class="multi-city-detail-actions">
         <button class="ghost compact" type="button" data-task-action="run-route" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}" ${task.is_expired ? "disabled" : ""}>查询</button>
         <button class="ghost compact" type="button" data-task-action="edit-route" data-key="${escapeHtml(task.route_key)}">编辑</button>
         <button class="ghost compact" type="button" data-task-action="toggle-auto" data-key="${escapeHtml(task.route_key)}" data-enabled="${task.auto_query_enabled ? "true" : "false"}" ${task.is_expired ? "disabled" : ""}>${task.auto_query_enabled ? "关自动" : "开自动"}</button>
+        <button class="ghost compact danger" type="button" data-task-action="delete-route" data-key="${escapeHtml(task.route_key)}">删除</button>
       </div>
     </div>
   `).join("");
@@ -1133,68 +1144,73 @@ function renderRoutes(routes) {
     return;
   }
 
-  for (const group of groupRoutesForDisplay(routes)) {
+  const orderedGroups = groupRoutesForDisplay(routes).slice().sort((left, right) => {
+    const leftExpired = left.routes.every((item) => item.is_expired) ? 1 : 0;
+    const rightExpired = right.routes.every((item) => item.is_expired) ? 1 : 0;
+    return leftExpired - rightExpired;
+  });
+
+  for (const group of orderedGroups) {
     const route = group.routes[0];
+    const isExpired = group.routes.every((item) => item.is_expired);
+    const disabledAttr = isExpired ? "disabled" : "";
     const card = document.createElement("article");
-    card.className = "route-card";
+    card.className = `route-card${isExpired ? " is-expired" : ""}`;
     if (group.routes.length > 1) card.classList.add("route-group-card");
-    const providers = groupProviderNames(group.routes).map(providerLabel).join("、");
+    const providerNames = groupProviderNames(group.routes);
+    const providers = providerNames.map(providerLabel).join("、");
     const airlines = route.preferred_airlines?.join(", ") || "";
     const transferPolicy = transferPolicyLabel(route.transfer_policy || "any");
     const autoEnabledCount = group.routes.filter((item) => item.auto_query_enabled).length;
     const groupAutoAllOn = group.routes.length > 1 && autoEnabledCount === group.routes.length;
-    const autoQueryStatus = group.routes.length > 1
-      ? (autoEnabledCount
-        ? `已开启 ${autoEnabledCount}/${group.routes.length} 条（12h 自动）`
-        : "未开启")
-      : (route.auto_query_enabled
-        ? `每 ${route.auto_query_interval_hours || 12} 小时 · 下次 ${formatQueryTime(route.auto_query_next_run_at)}`
-        : "未开启");
+    const autoQueryStatus = isExpired
+      ? "日期已过，已停用"
+      : group.routes.length > 1
+        ? (autoEnabledCount ? `已开启 ${autoEnabledCount}/${group.routes.length} 条（12h 自动）` : "未开启")
+        : (route.auto_query_enabled
+          ? `每 ${route.auto_query_interval_hours || 12} 小时 · 下次 ${formatQueryTime(route.auto_query_next_run_at)}`
+          : "未开启");
     const targetLine = route.target_price != null
       ? `<p>目标价：${escapeHtml(formatCurrencyAmount(route.target_currency || "CNY", route.target_price))}</p>`
       : "";
-    const segments = (route.segments || [])
-      .map((item) => `${item.origin}→${item.destination} ${item.departure_date}`)
-      .join(" / ");
     const isMultiCityGroup = group.routes.some((item) => item.route_type === "multi_city");
     const groupSummary = group.routes.length > 1
       ? `<p class="route-group-summary">${isMultiCityGroup
         ? `${group.routes.length} 条多程候选 · ${escapeHtml(group.routes.slice(0, 4).map(routeLabel).join(" / "))}${group.routes.length > 4 ? " ..." : ""}`
         : `${group.routes.length} 条候选 · ${escapeHtml(Array.from(new Set(group.routes.map((item) => item.origin))).join("/"))} → ${escapeHtml(Array.from(new Set(group.routes.map((item) => item.destination))).join("/"))}`}</p>`
       : "";
-    const groupProviderButtons = groupProviderNames(group.routes)
-      .map((provider) => `
-        <button class="ghost compact" type="button" data-action="run-group" data-group-id="${escapeHtml(group.group_id)}" data-provider="${escapeHtml(provider)}">
-          查${escapeHtml(providerLabel(provider))}
+    const groupProviderButtons = providerNames.length > 1
+      ? providerNames.map((provider) => `
+        <button class="ghost compact" type="button" data-action="run-group" data-group-id="${escapeHtml(group.group_id)}" data-provider="${escapeHtml(provider)}" ${disabledAttr}>
+          仅查${escapeHtml(providerLabel(provider))}
         </button>
-      `)
-      .join("");
+      `).join("")
+      : "";
     const routeActions = group.routes.length > 1
       ? `
+        <button class="ghost compact" type="button" data-action="run-group" data-group-id="${escapeHtml(group.group_id)}" ${disabledAttr}>查询整组</button>
         ${groupProviderButtons}
-        <button class="ghost compact" type="button" data-action="toggle-group-auto" data-enabled="${groupAutoAllOn ? "true" : "false"}" data-group-id="${escapeHtml(group.group_id)}">
+        <button class="ghost compact" type="button" data-action="toggle-group-auto" data-enabled="${groupAutoAllOn ? "true" : "false"}" data-group-id="${escapeHtml(group.group_id)}" ${disabledAttr}>
           ${groupAutoAllOn ? "关整组自动" : "开整组自动"}
         </button>
         ${isMultiCityGroup ? "" : `<button class="ghost compact" type="button" data-action="edit-group" data-group-id="${escapeHtml(group.group_id)}">编辑整组</button>`}
         <button class="ghost compact danger" type="button" data-action="delete-group" data-group-id="${escapeHtml(group.group_id)}">删除整组</button>
       `
       : `
-        <button class="ghost compact" type="button" data-action="run-route" data-key="${escapeHtml(route.route_key)}">立即查询</button>
-        <button class="ghost compact" type="button" data-action="toggle-auto" data-enabled="${route.auto_query_enabled ? "true" : "false"}" data-key="${escapeHtml(route.route_key)}">
+        <button class="ghost compact" type="button" data-action="run-route" data-key="${escapeHtml(route.route_key)}" ${disabledAttr}>立即查询</button>
+        <button class="ghost compact" type="button" data-action="toggle-auto" data-enabled="${route.auto_query_enabled ? "true" : "false"}" data-key="${escapeHtml(route.route_key)}" ${disabledAttr}>
           ${route.auto_query_enabled ? "关自动" : "开 12h 自动"}
         </button>
-        <button class="ghost compact" type="button" data-action="edit" data-key="${escapeHtml(route.route_key)}">编辑</button>
+        <button class="ghost compact" type="button" data-action="edit" data-key="${escapeHtml(route.route_key)}">${isExpired ? "改日期 / 编辑" : "编辑"}</button>
         <button class="ghost compact danger" type="button" data-action="delete" data-key="${escapeHtml(route.route_key)}">删除</button>
       `;
-    const dateLine = route.route_type === "multi_city"
-      ? segments
-      : `${route.departure_date}${route.return_date ? ` → ${route.return_date}` : ""}`;
+    const dateLine = taskDateText(route);
     card.innerHTML = `
       <div>
-        <h3>${escapeHtml(group.group_label)}</h3>
+        <h3>${escapeHtml(group.group_label)}${isExpired ? ' <span class="expired-tag">已过期</span>' : ""}</h3>
         ${groupSummary}
         <p>${escapeHtml(dateLine)} · ${escapeHtml(providers)}</p>
-        <p>${route.route_type === "multi_city" ? "多程" : route.return_date ? "往返" : "单程"} · ${escapeHtml(cabinLabel(route.cabin))} · ${escapeHtml(transferPolicy)} · ${escapeHtml(route.passengers)} 人${airlines ? ` · ${escapeHtml(airlines)}` : ""}</p>
+        <p>${taskTripTypeLabel(route)} · ${escapeHtml(cabinLabel(route.cabin))} · ${escapeHtml(transferPolicy)} · ${escapeHtml(route.passengers)} 人${airlines ? ` · ${escapeHtml(airlines)}` : ""}</p>
         ${targetLine}
         <p>自动查询：${escapeHtml(autoQueryStatus)}</p>
       </div>
@@ -1334,9 +1350,17 @@ function renderLogLines() {
       return false;
     }
     return !keyword || lowered.includes(keyword);
-  }).map((line) => line.replace(/^\[flight_tracker\.log\]\s*/, ""));
-  logBox.textContent = filtered.length ? filtered.join("\n") : (cachedLogLines.length ? "没有匹配的日志行" : "暂无日志");
-  logBox.scrollTop = logBox.scrollHeight;
+  }).map((line) => line.replace(/^\[flight_tracker\.log\]\s*/, "")).reverse();
+  if (!filtered.length) {
+    logBox.textContent = cachedLogLines.length ? "没有匹配的日志行" : "暂无日志";
+  } else {
+    logBox.innerHTML = filtered.map((line) => {
+      const level = /\b(ERROR|CRITICAL|Traceback)\b/.test(line) ? "error"
+        : /\b(WARNING|WARN)\b/.test(line) ? "warn" : "info";
+      return `<span class="log-line log-line-${level}">${escapeHtml(line)}</span>`;
+    }).join("\n");
+  }
+  logBox.scrollTop = 0;
 }
 
 async function fetchLog() {

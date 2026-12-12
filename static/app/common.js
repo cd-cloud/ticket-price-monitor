@@ -24,6 +24,15 @@ function cabinLabel(value) {
   return CABIN_LABELS[value] || value || "-";
 }
 
+function formatCurrencyAmount(currency, amount) {
+  if (amount === null || amount === undefined || amount === "" || Number.isNaN(Number(amount))) return "-";
+  const code = String(currency || "CNY").toUpperCase();
+  const symbol = code === "CNY" ? "¥" : code === "USD" ? "$" : `${code} `;
+  const numeric = Number(amount);
+  const formatted = Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(2);
+  return `${symbol}${formatted}`;
+}
+
 const TRANSFER_POLICY_LABELS = {
   any: "可转机",
   direct: "仅直飞",
@@ -58,6 +67,8 @@ function notifyComplete(message, options = {}) {
     toast.className = "completion-toast";
     toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");
+    toast.title = "点击关闭";
+    toast.addEventListener("click", () => { toast.hidden = true; });
     document.body.appendChild(toast);
   }
   toast.textContent = message;
@@ -70,11 +81,11 @@ function notifyComplete(message, options = {}) {
 }
 
 function renderSessionHints(hints = []) {
-  const loginHints = hints.filter((hint) => hint?.needs_login && hint.message);
+  const loginHints = hints.filter((hint) => hint?.needs_login && hint.message && hint.reason !== "profile not created yet");
   const signature = JSON.stringify(loginHints.map((hint) => [hint.provider, hint.reason, hint.message]));
   if (!loginHints.length || signature === dashboardState.sessionHintSignature) return;
   dashboardState.sessionHintSignature = signature;
-  notifyComplete(loginHints[0].message, { kind: "warning", durationMs: 5200 });
+  notifyComplete(loginHints[0].message, { kind: "warning", durationMs: 3600 });
 }
 
 let activeConfirmCleanup = null;

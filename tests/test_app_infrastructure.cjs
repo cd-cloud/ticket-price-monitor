@@ -382,9 +382,33 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
   })})`, ctx);
   assert.ok(row.innerHTML.includes('查询失败'));
   assert.ok(row.innerHTML.includes('2099-06-01 → 2099-06-05'));
+  assert.ok(row.innerHTML.includes('往返'));
   assert.ok(row.innerHTML.includes('上次：¥880'));
   assert.ok(row.innerHTML.includes('query timed out'));
   assert.ok(!row.innerHTML.includes('<script>x</script>'));
+
+  const mcRow = vm.runInContext(`renderTaskRow(${JSON.stringify({
+    status: 'idle', provider: 'ctrip', route_key: 'PEK|SIN|2099-02-01|2099-02-05|economy|any|1',
+    route_type: 'multi_city', origin: 'PEK', destination: 'SIN',
+    departure_date: '2099-02-01', cabin: 'economy', transfer_policy: 'any', preferred_airlines: [],
+    multi_city_segments: [
+      {origin: 'PEK', destination: 'CTU', departure_date: '2099-02-01'},
+      {origin: 'CTU', destination: 'SIN', departure_date: '2099-02-05'},
+    ],
+  })})`, ctx);
+  assert.ok(mcRow.innerHTML.includes('2099-02-01 → 2099-02-05'));
+  assert.ok(mcRow.innerHTML.includes('多程'));
+
+  ctx.document.createElement = () => ({className: '', innerHTML: '', setAttribute() {}});
+  const detailRow = vm.runInContext(`renderTaskGroupDetailRow(${JSON.stringify({
+    group_id: 'g1', provider: 'ctrip', group_label: '欧洲组合',
+    tasks: [{
+      status: 'idle', provider: 'ctrip', route_key: 'PEK|FCO|2099-05-01|2099-05-08|economy|any|1',
+      route_type: 'one_way', origin: 'PEK', destination: 'FCO', departure_date: '2099-05-01',
+      return_date: '2099-05-08', cabin: 'economy', transfer_policy: 'any', preferred_airlines: [],
+    }],
+  })})`, ctx);
+  assert.ok(detailRow.innerHTML.includes('data-task-action="delete-route"'));
 
   const acRow = vm.runInContext(`renderTaskRow(${JSON.stringify({
     status: 'ok',

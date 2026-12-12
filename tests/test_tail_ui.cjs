@@ -80,6 +80,9 @@ function ui() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/app/store.js'), 'utf8'), ctx);
   ctx.tailState = vm.runInContext('tailState', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/app/api.js'), 'utf8'), ctx);
+  const commonSrc = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
+  const fmtStart = commonSrc.indexOf('function formatCurrencyAmount(');
+  vm.runInContext(commonSrc.slice(fmtStart, commonSrc.indexOf('\nfunction ', fmtStart + 1)), ctx);
   assignTailState(ctx, {tailResultView:'history', tailResultsLoaded:true, tailSelectedJobId:'job'});
   for (const name of ['compareTailResults','tailQuoteFresh','tailQuoteVerified','prepareTailResults',
     'groupTailResultsByRoute','safeTailReviewUrl','tailQuoteTermsLabel','renderTailBaselines','renderTailFlightGroups',
@@ -173,8 +176,8 @@ test('overview lists provider low prices separately instead of merging platforms
   ctx.renderTailResults([quote({id:1,provider:'ctrip',price:800,itinerary_key:'ctrip-route'}),
     quote({id:2,provider:'feizhu',price:700,itinerary_key:'feizhu-route'})]);
   const html=elements.tailResults.innerHTML;
-  assert.match(html,/ctrip<\/small><strong>CNY 800/);
-  assert.match(html,/feizhu<\/small><strong>CNY 700/);
+  assert.match(html,/ctrip<\/small><strong>¥800/);
+  assert.match(html,/feizhu<\/small><strong>¥700/);
   assert.doesNotMatch(html,/全网|合并最低价/);
 });
 test('all earlier-retrieved results use an earlier-retrieval overview with dates',()=>{
@@ -295,7 +298,8 @@ test('history jobs render route, date, status, progress and escaped details',()=
     progress:{saved:11,attempted:6,total:6,message:'<script>bad</script>'},result:null}]});
   ctx.renderTailHistoryJobs();
   const html=elements.tailHistoryPanel.innerHTML;
-  assert.match(html,/历史查询记录/);
+  assert.match(html,/按任务查看/);
+  assert.doesNotMatch(html,/检查点/);
   assert.match(html,/BJS → CTU/);
   assert.match(html,/有报价 · 保存 11 条/);
   assert.match(html,/已完成 · 2 个尾段城市/);
@@ -537,9 +541,9 @@ function comparableQuote(extra={}) {
 
 test('decision difference prefers same-flight comparison and distinctly labels market fallback',()=>{
   const {ctx}=ui(); const item=comparableQuote();
-  assert.match(ctx.tailDecisionDifference(item),/比同首段单买低 CNY 400/);
+  assert.match(ctx.tailDecisionDifference(item),/比同首段单买便宜 ¥400/);
   delete item.baselines.same_flight;
-  assert.match(ctx.tailDecisionDifference(item),/比符合筛选条件的直飞价低 CNY 300/);
+  assert.match(ctx.tailDecisionDifference(item),/比直飞最低价便宜 ¥300/);
   const html=ctx.renderTailResultCard(item,1);
   assert.ok(html.indexOf('同口径参考')<html.indexOf('<details'),
     'comparable difference must be visible without opening details');
@@ -556,7 +560,7 @@ test('stale, unverified, unknown, inconsistent and legacy savings never become c
   ]) assert.equal(ctx.tailDecisionDifference(item),'无法判断能省多少');
   const stale=comparableQuote({expires_at:'2020-01-01'});
   assert.match(ctx.tailDecisionDifference(stale),/价格比较待复核/);
-  assert.doesNotMatch(ctx.renderTailResultCard(stale,1),/比同首段单买低/);
+  assert.doesNotMatch(ctx.renderTailResultCard(stale,1),/比同首段单买便宜/);
   for (const amount of [null,undefined,NaN,999]) {
     const item=comparableQuote();delete item.baselines.market;
     item.baselines.same_flight.savings_amount=amount;
@@ -567,7 +571,7 @@ test('stale, unverified, unknown, inconsistent and legacy savings never become c
 test('negative and zero differences are not presented as savings',()=>{
   const {ctx}=ui();const item=comparableQuote();delete item.baselines.market;
   item.baselines.same_flight.price=650;item.baselines.same_flight.savings_amount=-50;
-  assert.match(ctx.tailDecisionDifference(item),/比同首段单买高 CNY 50/);
+  assert.match(ctx.tailDecisionDifference(item),/比同首段单买贵 ¥50/);
   item.baselines.same_flight.price=700;item.baselines.same_flight.savings_amount=0;
   assert.match(ctx.tailDecisionDifference(item),/与同首段单买相同/);
 });
@@ -789,7 +793,10 @@ test('new search is secondary to an existing task and clearly distinguishes edit
   assert.equal(elements.tailRunBtn.textContent,'使用表单条件重新查询');
   assert.equal(classes.has('ghost'),true);assert.equal(classes.has('primary'),false);
   assert.equal(viewClasses.has('primary'),false);
-  ctx.buildTailQueryPayload=()=>({...payload,departure_date:'2027-06-21'});ctx.updateTailRunAction();
+  ctx.buildTailQueryPayload=()=>({...payload,departure_date:'2027-06-21'});
+  ctx.tailState.form.touched=false;ctx.updateTailRunAction();
+  assert.equal(elements.tailRunBtn.textContent,'开始新查询');
+  ctx.tailState.form.touched=true;ctx.updateTailRunAction();
   assert.equal(elements.tailRunBtn.textContent,'使用新条件查询');
   assert.match(elements.tailRunHint.textContent,/原任务结果/);
   ctx.tailBusy=()=>true;ctx.updateTailRunAction();
