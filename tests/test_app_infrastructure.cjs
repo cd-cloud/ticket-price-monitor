@@ -405,6 +405,9 @@ test('airport UI resolves Chinese cities to preferred airports and parses traili
   assert.equal(meta, 'PEK');
   assert.equal(vm.runInContext('resolveAirportEntry("首尔 (ICN)/釜山 (PUS)")', ctx), null);
   assert.equal(vm.runInContext('airportDisplayText(resolveAirportEntry("BJS"))', ctx), '北京 · 全部机场 (BJS)');
+  assert.equal(vm.runInContext('airportDisplayText(resolveAirportEntry("成都"))', ctx), '成都 · 全部机场 (CTU)');
+  assert.equal(vm.runInContext('airportInputDisplayText(resolveAirportEntry("成都"))', ctx), '成都全部 (CTU)');
+  assert.equal(vm.runInContext('airportDisplayText(resolveAirportEntry("双流"))', ctx), '成都 双流 (CTU)');
   assert.equal(vm.runInContext('airportInputDisplayText(resolveAirportEntry("PEK"))', ctx), '北京 首都 (PEK)');
   assert.equal(vm.runInContext('airportShortLabel("PEK")', ctx), '北京 PEK');
   assert.equal(vm.runInContext('airportShortLabel("FCO")', ctx), '罗马 FCO');

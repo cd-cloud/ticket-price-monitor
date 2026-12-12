@@ -8,7 +8,7 @@ export const AIRPORT_SUGGESTIONS = [
   { code: 'SHA', city: '上海', airport: '上海城市', pinyin: 'shanghai city', aliases: ['上海'] },
   { code: 'CAN', city: '广州', airport: '白云国际机场', pinyin: 'guangzhou baiyun', aliases: ['白云机场', '广州白云', 'baiyun'] },
   { code: 'SZX', city: '深圳', airport: '宝安国际机场', pinyin: 'shenzhen baoan', aliases: ['宝安机场', '深圳宝安', 'baoan'] },
-  { code: 'CTU', city: '成都', airport: '成都双机场', pinyin: 'chengdu city', aliases: ['成都', '成都两个机场', '成都双机场', '成都全部机场', 'chengdu'] },
+  { code: 'CTU', city: '成都', airport: '成都城市', pinyin: 'chengdu city', aliases: ['成都', '成都两个机场', '成都双机场', '成都全部机场', 'chengdu'] },
   { code: 'CTU', city: '成都', airport: '双流国际机场', pinyin: 'chengdu shuangliu', aliases: ['双流', '成都双流', 'shuangliu'] },
   { code: 'TFU', city: '成都', airport: '天府国际机场', pinyin: 'chengdu tianfu', aliases: ['天府', '成都天府', 'tianfu'] },
   { code: 'XIY', city: '西安', airport: '咸阳国际机场', pinyin: 'xian xianyang', aliases: ['咸阳机场', '西安咸阳', 'xianyang', '西安'] },
