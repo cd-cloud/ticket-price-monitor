@@ -198,6 +198,12 @@ CREATE TABLE IF NOT EXISTS tail_negative_cache (
 
 CREATE INDEX IF NOT EXISTS idx_tail_negative_cache_expiry
 ON tail_negative_cache(expires_at);
+
+CREATE TABLE IF NOT EXISTS app_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -330,6 +336,32 @@ class PriceRepository:
         ):
             if path.exists():
                 make_file_private(path)
+
+    def get_app_state(self, key: str, default: Any = None) -> Any:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
+        if row is None:
+            return default
+        try:
+            return sanitize_payload_urls(json.loads(row["value"]))
+        except (TypeError, ValueError):
+            return default
+
+    def app_state_updated_at(self, key: str) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT updated_at FROM app_state WHERE key=?", (key,)).fetchone()
+        return str(row["updated_at"]) if row else None
+
+    def set_app_state(self, key: str, value: Any) -> str:
+        updated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        payload = json.dumps(sanitize_payload_urls(value), ensure_ascii=False)
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO app_state(key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (key, payload, updated_at),
+            )
+        return updated_at
 
     def save_experimental_query(self, job: dict) -> None:
         """Separate namespace: never appears in snapshots, reports or tail learning."""

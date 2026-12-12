@@ -27,6 +27,7 @@ from services.app_service import FlightPriceApplication, PrivateRotatingFileHand
 from services.execution_coordinator import ExecutionCoordinator
 from services.query_service import QueryService, _RunCancelled
 from services.report_service import ReportService
+from services.run_summary import RunSummaryStore
 from tail.tail_jobs import TailDiscoveryJobManager
 from web.web_ui import _read_recent_log, create_app
 
@@ -828,6 +829,71 @@ class ExecutionCoordinatorTests(unittest.TestCase):
                         break
                     time.sleep(0.02)
             self.assertFalse(app.is_query_busy())
+
+
+class UnifiedStateAndSchedulerTests(unittest.TestCase):
+    def test_legacy_profile_state_json_migrates_to_sqlite_and_updates_session_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            config = ConfigManager(config_path=config_path).load()
+            legacy = config.runtime_dir / "browser_profiles" / "profile_state.json"
+            legacy.parent.mkdir(parents=True, exist_ok=True)
+            legacy.write_text(json.dumps({"ctrip": {"chrome": {"forced_profile": "ctrip-v2-recovery"}}}), encoding="utf-8")
+
+            manager = BrowserSessionManager(config)
+            first_revision = manager.profile_state_revision()
+            self.assertFalse(legacy.exists())
+            self.assertEqual(
+                "ctrip-v2-recovery",
+                manager._profile_state()["ctrip"]["chrome"]["forced_profile"],
+            )
+
+            manager._write_profile_state({"ctrip": {"chrome": {"forced_profile": None}}})
+            self.assertNotEqual(first_revision, manager.profile_state_revision())
+            self.assertFalse(legacy.exists())
+
+    def test_run_summary_store_restores_last_terminal_summary_across_restart(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            app.run_summary.running(started_at="2026-12-12T01:00:00Z", total_targets=2)
+            app.run_summary.finished(saved=2, errors=[], finished_at="2026-12-12T01:01:00Z")
+
+            restarted = FlightPriceApplication(ConfigManager(config_path=config_path))
+            summary = restarted.run_summary.get()
+            self.assertFalse(summary["running"])
+            self.assertEqual(2, summary["saved"])
+            self.assertEqual("2026-12-12T01:01:00Z", summary["finished_at"])
+
+    def test_unified_interval_worker_runs_filtered_queries_and_tail_schedules(self) -> None:
+        calls: list[object] = []
+        service = SimpleNamespace(
+            config=SimpleNamespace(runtime_dir=None),
+            refresh_config=lambda: None,
+            run_once_blocking=lambda provider_filter=None: (
+                calls.append(provider_filter) or {"running": False, "saved": 1, "errors": []}
+            ),
+            report=lambda: calls.append("report"),
+            tail_schedule_service=SimpleNamespace(process_due=lambda: calls.append("tail")),
+        )
+        worker = AutoQueryWorker(service, interval_hours=12, min_gap_minutes=10, provider_filter="ctrip", interval_minutes=30)
+        first = worker.process_interval_cycle()
+        second = worker.process_interval_cycle()
+        worker.process_tail_schedules()
+        self.assertEqual(1, first["saved"])
+        self.assertEqual(0, second["saved"])
+        self.assertEqual(["ctrip", "report", "tail"], calls)
+
+    def test_production_tail_manager_does_not_write_redundant_queue_json(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            self.assertIsNone(app.tail_discovery_manager.tail_queue_file)
+            store = RunSummaryStore()
+            self.assertFalse(store.get()["running"])
 
 
 if __name__ == "__main__":

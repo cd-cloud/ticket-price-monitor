@@ -18,11 +18,11 @@ from services.report_service import ReportService
 from services.route_service import RouteService
 from services.run_summary import RunSummaryStore
 from scheduling.auto_worker import AutoQueryWorker
-from scheduling.scheduler import TaskScheduler
 from tail.tail_discovery_manager import TailDiscoveryManager
 from tail.tail_schedule_service import TailScheduleService
 from providers.response_capture import sanitize_payload_urls, sanitize_sensitive_text
 from core.private_files import ensure_private_directory, make_file_private
+from core.state_store import AppStateStore
 
 
 class SanitizingFilter(logging.Filter):
@@ -110,7 +110,8 @@ class FlightPriceApplication:
             repository=self.repository,
             airchina_session_active=lambda: self.experimental_queries.has_active_browser_session(),
         )
-        self.run_summary = RunSummaryStore()
+        self.state_store = AppStateStore(self.config.database_path)
+        self.run_summary = RunSummaryStore(state_store=self.state_store)
         self.query_service = QueryService(
             config_manager=self.config_manager,
             repository=self.repository,
@@ -364,36 +365,17 @@ class FlightPriceApplication:
         return self.tail_schedule_service.delete_schedule(schedule_id)
 
     def schedule(self, provider_filter: str | None = None, interval_minutes: int | None = None) -> None:
-        if not provider_filter:
-            if not self.start_auto_query_worker():
-                logging.info("scheduler already running in another process; exiting")
-                return
-            try:
-                while self.auto_query_worker._thread and self.auto_query_worker._thread.is_alive():
-                    self.auto_query_worker._thread.join(timeout=1)
-            except KeyboardInterrupt:
-                logging.info("scheduler interrupted")
-            finally:
-                self.stop_auto_query_worker()
+        if not provider_filter and not interval_minutes:
+            self.auto_query_worker.run_forever()
             return
-
-        if not self.auto_query_worker.acquire_scheduler_lease():
-            logging.info("scheduler already running in another process; exiting")
-            return
-        try:
-            scheduler = TaskScheduler(
-                timezone=self.config.timezone,
-                interval_minutes=interval_minutes or self.config.scheduler_interval_minutes,
-            )
-
-            def job() -> None:
-                asyncio.run(self.run_once(provider_filter=provider_filter))
-
-            scheduler.add_price_job(job, interval_minutes=interval_minutes)
-            job()
-            scheduler.run_forever()
-        finally:
-            self.auto_query_worker._release_scheduler_lease()
+        worker = AutoQueryWorker(
+            self,
+            interval_hours=self.AUTO_QUERY_INTERVAL_HOURS,
+            min_gap_minutes=self.AUTO_QUERY_MIN_GAP_MINUTES,
+            provider_filter=provider_filter,
+            interval_minutes=interval_minutes or self.config.scheduler_interval_minutes,
+        )
+        worker.run_forever()
 
     def report(self, route_key: str | None = None, provider: str | None = None) -> dict[str, str]:
         return self.report_service.report(route_key=route_key, provider=provider)

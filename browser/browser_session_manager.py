@@ -25,6 +25,7 @@ from browser.browser_session_policy import (
     session_artifact_for_backend,
 )
 from core.config_manager import AppConfig, ProviderConfig
+from core.state_store import AppStateStore
 from browser.browser_environment import environment_key
 from core.private_files import atomic_write_text, ensure_private_directory, make_file_private
 
@@ -45,6 +46,7 @@ CHROME_PROFILE_VERSION = "v2"
 CHROME_PROFILE_LOCK_FILES = ("SingletonLock", "SingletonCookie", "SingletonSocket")
 CHROME_PROFILE_RECOVERY_SUFFIXES = ("recovery", "recovery-2", "recovery-3")
 PROFILE_STATE_FILENAME = "profile_state.json"
+PROFILE_STATE_KEY = "browser_profile_state"
 CHROME_PROFILE_SITE_DATA_DIRS = (
     "Cache",
     "Code Cache",
@@ -75,8 +77,10 @@ CHROME_PROFILE_SITE_DATA_FILES = (
 class BrowserSessionManager:
     """Owns browser backend startup, context creation, and session metadata."""
 
-    def __init__(self, app_config: AppConfig) -> None:
+    def __init__(self, app_config: AppConfig, *, state_store: AppStateStore | None = None) -> None:
         self.app_config = app_config
+        database_path = getattr(app_config, "database_path", None)
+        self._state_store = state_store or (AppStateStore(Path(database_path)) if database_path else None)
         self._backend_manager: BackendFallbackManager | None = None
         self._context_session_metadata: dict[int, BrowserSessionMetadata] = {}
         self._context_profile_names: dict[int, str] = {}
@@ -548,7 +552,7 @@ class BrowserSessionManager:
     def _profile_state_path(self) -> Path:
         return self.app_config.runtime_dir / "browser_profiles" / PROFILE_STATE_FILENAME
 
-    def _profile_state(self) -> dict[str, Any]:
+    def _read_legacy_profile_state(self) -> dict[str, Any]:
         path = self._profile_state_path()
         if not path.exists():
             return {}
@@ -558,13 +562,46 @@ class BrowserSessionManager:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def _profile_state(self) -> dict[str, Any]:
+        if self._state_store is None:
+            return self._read_legacy_profile_state()
+        legacy_path = self._profile_state_path()
+        if legacy_path.exists():
+            legacy = self._read_legacy_profile_state()
+            if legacy:
+                merged = {**legacy, **(self._state_store.get(PROFILE_STATE_KEY, {}) or {})}
+                self._write_profile_state(merged)
+            try:
+                legacy_path.unlink()
+            except OSError:
+                pass
+        stored = self._state_store.get(PROFILE_STATE_KEY, {})
+        return stored if isinstance(stored, dict) else {}
+
     def _write_profile_state(self, state: dict[str, object]) -> None:
-        path = self._profile_state_path()
         payload = {
             **state,
             "_updated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         }
-        atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
+        if self._state_store is not None:
+            self._state_store.set(PROFILE_STATE_KEY, payload)
+            legacy_path = self._profile_state_path()
+            if legacy_path.exists():
+                try:
+                    legacy_path.unlink()
+                except OSError:
+                    pass
+            return
+        atomic_write_text(self._profile_state_path(), json.dumps(payload, ensure_ascii=False, indent=2))
+
+    def profile_state_revision(self) -> str | int | None:
+        if self._state_store is not None:
+            self._profile_state()
+            revision = self._state_store.updated_at(PROFILE_STATE_KEY)
+            if revision is not None:
+                return revision
+        path = self._profile_state_path()
+        return path.stat().st_mtime_ns if path.exists() else None
 
     @staticmethod
     def _singleton_lock_has_live_owner(profile_dir: Path) -> bool | None:

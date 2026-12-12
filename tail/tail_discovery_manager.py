@@ -40,7 +40,7 @@ class TailDiscoveryManager:
         self.run_lock = self.coordinator.lock
         self.safe_batch_size = safe_batch_size
         self.on_finished = on_finished
-        self.tail_queue_file = self.config.runtime_dir / "tail_discovery_queue.json"
+        self.tail_queue_file: Path | None = None
         self.job_manager = TailDiscoveryJobManager(self._run_submitted_job, self.repository)
 
     def _run_submitted_job(
@@ -62,7 +62,6 @@ class TailDiscoveryManager:
 
     def refresh_config(self, config: AppConfig) -> None:
         self.config = config
-        self.tail_queue_file = self.config.runtime_dir / "tail_discovery_queue.json"
 
     def make_service(self, *, run_lock=None, queue_file=None):
         return TailDiscoveryService(

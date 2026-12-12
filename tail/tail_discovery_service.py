@@ -17,7 +17,6 @@ from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
 from tail.tail_service import (
     OPEN_DESTINATION,
     build_tail_request_queue,
-    load_tail_queue,
     normalize_tail_discovery_request,
     save_tail_queue,
     tail_batch_report,
@@ -49,7 +48,7 @@ class TailDiscoveryService:
         config_manager: ConfigManager,
         repository: PriceRepository,
         run_lock: threading.Lock,
-        queue_file: Path,
+        queue_file: Path | None,
         safe_batch_size: int,
     ) -> None:
         self.config = config
@@ -473,11 +472,12 @@ class TailDiscoveryService:
                                "effective_candidates": candidates, "execution_mode": execution_mode,
                                "candidate_policy": policy}
         summary = sanitize_payload_urls(summary)
-        # Diagnostic JSON is not used for recovery. SQLite is the source of truth.
-        try:
-            save_tail_queue(self.queue_file, root_job_id, {"attempts": attempts, "queue_items": queue})
-        except OSError:
-            LOGGER.warning("Failed to export diagnostic queue JSON", exc_info=True)
+        # Optional diagnostic export only; SQLite is the sole source of truth.
+        if self.queue_file is not None:
+            try:
+                save_tail_queue(self.queue_file, root_job_id, {"attempts": attempts, "queue_items": queue})
+            except OSError:
+                LOGGER.warning("Failed to export diagnostic queue JSON", exc_info=True)
         return summary
 
     @asynccontextmanager

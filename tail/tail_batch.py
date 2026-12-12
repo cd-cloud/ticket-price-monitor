@@ -108,7 +108,7 @@ class TailBatchRunner:
                     raise ValueError(plan["preflight_error"])
                 service = self.manager.make_service(
                     run_lock=threading.Lock(),
-                    queue_file=self.manager.config.runtime_dir / f"tail_discovery_queue_{provider}.json",
+                    queue_file=self.manager.tail_queue_file,
                 )
                 result = await service.run(
                     {**plan["payload"], "_job_id": child["job_id"]},

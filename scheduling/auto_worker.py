@@ -18,14 +18,25 @@ from core.private_files import ensure_private_directory, make_file_private
 
 
 class AutoQueryWorker:
-    def __init__(self, service, interval_hours: int, min_gap_minutes: int) -> None:
+    def __init__(
+        self,
+        service,
+        interval_hours: int,
+        min_gap_minutes: int,
+        *,
+        provider_filter: str | None = None,
+        interval_minutes: int | None = None,
+    ) -> None:
         self.service = service
         self.interval_hours = interval_hours
         self.min_gap_minutes = min_gap_minutes
+        self.provider_filter = provider_filter
+        self.interval_minutes = max(1, int(interval_minutes)) if interval_minutes else None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._cycle_lock = threading.Lock()
         self._last_query_started_at: datetime | None = None
+        self._last_interval_run_at: datetime | None = None
         self._lease_fd: int | None = None
 
     def _acquire_scheduler_lease(self) -> bool:
@@ -236,10 +247,49 @@ class AutoQueryWorker:
             return
         tail_schedules.process_due()
 
+    def run_forever(self) -> None:
+        if not self.start():
+            logging.info("scheduler already running in another process; exiting")
+            return
+        try:
+            while self._thread and self._thread.is_alive():
+                self._thread.join(timeout=1)
+        except KeyboardInterrupt:
+            logging.info("scheduler interrupted")
+        finally:
+            self.stop()
+
+    def process_interval_cycle(self) -> dict[str, Any]:
+        if not self._cycle_lock.acquire(blocking=False):
+            return {"running": True, "message": "scheduler is already processing"}
+        try:
+            self.service.refresh_config()
+            now = utc_now()
+            if (
+                self._last_interval_run_at is not None
+                and self.interval_minutes is not None
+                and now < self._last_interval_run_at + timedelta(minutes=self.interval_minutes)
+            ):
+                return {"running": False, "saved": 0, "errors": []}
+            result = self.service.run_once_blocking(provider_filter=self.provider_filter)
+            if result.get("running"):
+                return result
+            self._last_interval_run_at = now
+            try:
+                self.service.report()
+            except Exception:
+                logging.exception("report refresh failed after scheduled query")
+            return result
+        finally:
+            self._cycle_lock.release()
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                self.process()
+                if self.interval_minutes is not None:
+                    self.process_interval_cycle()
+                else:
+                    self.process()
             except Exception:
                 logging.exception("auto query worker cycle failed")
             try:

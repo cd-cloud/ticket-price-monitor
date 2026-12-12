@@ -42,8 +42,9 @@ class ExperimentalBrowserSession:
     def _key(config, provider):
         # Compare private configuration in memory; never serialize headers/paths
         # into task evidence. Profile preference changes invalidate reuse too.
-        state = config.runtime_dir / "browser_profiles" / "profile_state.json"
-        stamp = state.stat().st_mtime_ns if state.exists() else None
+        from browser.browser_session_manager import BrowserSessionManager
+
+        stamp = BrowserSessionManager(config).profile_state_revision()
         return deepcopy((config.runtime_dir, config.browser_backend, config.browser_backend_fallbacks,
                          config.browser_channel, config.automation_backend, config.headless, provider, stamp))
 
