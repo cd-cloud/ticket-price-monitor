@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from core.config_manager import RouteQuery
 from providers.airchina import validate_inspection
-from providers.airchina_form import validate_entry
+from providers.airchina.form import validate_entry
 from experiments.experimental_browser_session import ExperimentalSessionRunner, RetainedSessionUnavailable
 from browser.browser_session_manager import AirChinaSessionUnavailable
 

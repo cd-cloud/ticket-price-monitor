@@ -6,12 +6,12 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from playwright.async_api import Page
 
 from core.config_manager import ProviderConfig, RouteQuery
-from providers import ctrip_network_parser
-from providers import ctrip_page
-from providers import ctrip_result
+from providers.ctrip import network_parser as ctrip_network_parser
+from providers.ctrip import page as ctrip_page
+from providers.ctrip import result as ctrip_result
 from providers.response_capture import begin_response_batch, sanitize_url
 from providers.base import ProviderQueryOutcome
-from providers.ctrip_support import (
+from providers.ctrip.support import (
     CTRIP_RESULT_HOSTS,
     ctrip_city_code,
     is_ctrip_https_url,

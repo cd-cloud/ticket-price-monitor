@@ -11,9 +11,9 @@ from pathlib import Path
 
 from core.config_manager import ConfigManager, RouteQuery
 from core.data_storage import PriceRepository
-from providers.airchina_page import build_search_url
+from providers.airchina.page import build_search_url
 from services.query_service import QueryService
-from providers.airchina_source_contract import CABIN_NAMES, CAPABILITIES
+from providers.airchina.source_contract import CABIN_NAMES, CAPABILITIES
 
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR = ROOT / "vendor" / "flyclaw"

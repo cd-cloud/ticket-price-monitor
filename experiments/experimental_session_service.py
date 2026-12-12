@@ -6,7 +6,7 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 
 from core.local_session_state_store import LocalSessionStateStore, SessionStateError, restore_session_state
-from providers.airchina_page import HOME_URL
+from providers.airchina.page import HOME_URL
 
 
 class ExperimentalSessionService:

@@ -7,7 +7,7 @@ from typing import Any
 from browser.browser_session_policy import BrowserSessionMetadata
 from core.config_manager import RouteQuery
 from providers.base import ProviderQueryOutcome
-from providers.ctrip_network_parser import summarize_response_for_diagnostics
+from providers.ctrip.network_parser import summarize_response_for_diagnostics
 from providers.response_capture import sanitize_url
 
 

@@ -67,7 +67,7 @@ async def _inspect_airchina_page(
     # enabled=False remains intentional: explicit diagnostic use is not query
     # admission. Never modify the user's provider configuration.
     page, context = await automation._new_page(provider)
-    from providers.airchina_network_diagnostics import NetworkDiagnostics
+    from providers.airchina.network_diagnostics import NetworkDiagnostics
     audit = NetworkDiagnostics(rate_limit_callback=lambda seconds: gate.pause("rate_limited", retry_after=seconds))
     audit.attach(page)
     report = {

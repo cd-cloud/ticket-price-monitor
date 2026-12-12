@@ -24,7 +24,7 @@ from services.route_expander import (
     expand_route_payload,
     payload_has_city_groups,
 )
-from providers.airchina_page import CITY_ONLY_CODES as AIRCHINA_CITY_ONLY_CODES
+from providers.airchina.page import CITY_ONLY_CODES as AIRCHINA_CITY_ONLY_CODES
 from providers.registry import provider_definition
 
 

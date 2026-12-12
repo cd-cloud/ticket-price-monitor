@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from core.config_manager import ProviderConfig, RouteQuery
 from providers.base import ParsedProviderResult, ProviderQueryOutcome
-from providers import feizhu_flyai_adapter
+from providers.feizhu import flyai_adapter as feizhu_flyai_adapter
 from providers import ctrip_itinerary
 from domain.quotes import quote_terms
 

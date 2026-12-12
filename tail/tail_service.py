@@ -15,7 +15,7 @@ from tail.tail_discovery import (
     prioritize_tail_codes,
 )
 from tail.tail_models import TailQueueItem, coerce_tail_queue_item
-from providers.ctrip_tail_parser import details_match_airlines, tail_text_tokens
+from providers.ctrip.tail_parser import details_match_airlines, tail_text_tokens
 from providers.response_capture import sanitize_payload_urls
 from core.private_files import atomic_write_text
 

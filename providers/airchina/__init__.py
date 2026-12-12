@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import re
 
-from providers.airchina_page import QUERY_NOT_READY, build_search_url, classify_page
-from providers.airchina_result import build_preview_result
-from providers.airchina_result_wait import wait_for_results
-from providers.airchina_notices import NoticeHandler
-from providers.airchina_form import FormEntry, validate_entry
-from providers.airchina_requery import ResultsRequery
+from providers.airchina.page import QUERY_NOT_READY, build_search_url, classify_page
+from providers.airchina.result import build_preview_result
+from providers.airchina.result_wait import wait_for_results
+from providers.airchina.notices import NoticeHandler
+from providers.airchina.form import FormEntry, validate_entry
+from providers.airchina.requery import ResultsRequery
 from providers.base import ParsedProviderResult, ProviderQueryOutcome
 from domain.quotes import quote_terms
 
@@ -160,7 +160,7 @@ async def inspect(runtime, provider, route, page, *, flight_no=None, manual_wait
         entry_evidence = entered["entry_evidence"]
         verification_cleared = bool(entry_evidence.get("verification_cleared"))
         if entered["state"] != "query_submitted":
-            from providers.airchina_result import MESSAGES
+            from providers.airchina.result import MESSAGES
             # Manual inspection only: keep the failed document alive until the
             # user ends inspection, cancels, or the outer task deadline expires.
             # Never rerun entry or interpret a manually changed page as a quote.
@@ -200,7 +200,7 @@ async def inspect(runtime, provider, route, page, *, flight_no=None, manual_wait
                 text = await page.locator("body").inner_text(timeout=5000)
                 report = classify_page(page.url, text, target, http_status=status)
             else:
-                from providers.airchina_result import MESSAGES
+                from providers.airchina.result import MESSAGES
                 report.update(state=state, message=MESSAGES[state])
         if report["state"] in {"needs_verification", "needs_notice_confirmation"}:
             if manual_handler is None or manual_round == 3:
@@ -223,7 +223,7 @@ async def inspect(runtime, provider, route, page, *, flight_no=None, manual_wait
         )
         products = None
         if waited["state"] == "reference_fares_observed" and flight_no:
-            from providers.airchina_products import expand_fare_products
+            from providers.airchina.products import expand_fare_products
             if progress:
                 progress("reading_products")
             products = await expand_fare_products(

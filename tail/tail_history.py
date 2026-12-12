@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 import math
 
-from providers.ctrip_tail_parser import normalize_airline_filters
+from providers.ctrip.tail_parser import normalize_airline_filters
 from tail.tail_quotes import stable_key, itinerary_key
 from tail.tail_service import validate_tail_result
 

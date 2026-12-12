@@ -30,15 +30,15 @@ from browser.browser_use_adapter import BrowserUseAdapter
 from core.config_manager import AppConfig, ProviderConfig, RouteQuery
 from browser.provider_runtime import ProviderRuntime
 from providers.base import ProviderQueryOutcome
-from providers.ctrip_browser_operations import CtripBrowserOperations
-from providers.ctrip_runtime import CtripRuntime
-from providers.ctrip_support import provider_cabin_value
-from providers.ctrip_tail_operations import CtripTailOperations
+from providers.ctrip.browser_operations import CtripBrowserOperations
+from providers.ctrip.runtime import CtripRuntime
+from providers.ctrip.support import provider_cabin_value
+from providers.ctrip.tail_operations import CtripTailOperations
 from providers.response_capture import attach_response_listeners, ResponseStore, sanitize_url
 from core.private_files import atomic_write_text, ensure_private_directory, make_file_private
 from providers.tail_registry import create_tail_runner
 from providers import ctrip
-from providers import ctrip_network_parser
+from providers.ctrip import network_parser as ctrip_network_parser
 from providers import feizhu
 from providers import priceline
 
@@ -171,7 +171,7 @@ class BrowserAutomation:
 
     async def query_provider(self, provider_name: str, route: RouteQuery) -> QueryResult:
         if provider_name == "airchina":
-            from providers.airchina_page import QUERY_NOT_READY
+            from providers.airchina.page import QUERY_NOT_READY
             raise RuntimeError(QUERY_NOT_READY)
         provider = self.app_config.providers[provider_name]
         errors: list[str] = []
@@ -252,7 +252,7 @@ class BrowserAutomation:
 
     async def _query_provider_without_backend_retry(self, provider_name: str, route: RouteQuery) -> QueryResult:
         if provider_name == "airchina":
-            from providers.airchina_page import QUERY_NOT_READY
+            from providers.airchina.page import QUERY_NOT_READY
             raise RuntimeError(QUERY_NOT_READY)
         provider = self.app_config.providers[provider_name]
         page, context = await self._new_page(provider)
@@ -642,7 +642,7 @@ class BrowserAutomation:
         response_store: list[dict] | None = None,
     ) -> OfferDetails:
         if provider.name == "airchina":
-            from providers.airchina_page import QUERY_NOT_READY
+            from providers.airchina.page import QUERY_NOT_READY
             raise RuntimeError(QUERY_NOT_READY)
         if provider.name == "ctrip":
             match = (ctrip_network_parser.extract_multi_city_match_from_network(response_store or [], route)

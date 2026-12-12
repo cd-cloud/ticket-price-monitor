@@ -36,7 +36,13 @@ def test_core_layer_does_not_import_application_or_provider_packages() -> None:
 
 
 def test_ordinary_provider_handlers_do_not_depend_on_tail_or_services() -> None:
-    for name in ("ctrip_result.py", "feizhu.py", "airchina.py", "priceline.py", "ctrip_itinerary.py"):
+    for name in (
+        "ctrip/result.py",
+        "feizhu/__init__.py",
+        "airchina/__init__.py",
+        "priceline/__init__.py",
+        "ctrip/itinerary.py",
+    ):
         path = ROOT / "providers" / name
         imported = _imported_roots(path)
         violations = imported & {"tail", "services", "experiments", "web"}
