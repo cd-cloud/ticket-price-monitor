@@ -22,6 +22,10 @@ from providers.ctrip_tail_candidates import prepare_network_candidates, merge_ta
 LOGGER = logging.getLogger(__name__)
 
 
+class _TailUserCancelled(Exception):
+    pass
+
+
 class CtripTailDiscoveryRunner:
     """Runs the long Ctrip tail-discovery flow using explicit browser adapters."""
 
@@ -201,6 +205,8 @@ class CtripTailDiscoveryRunner:
         if not await self.ctrip_tail._wait_for_ctrip_verification_continue(
             page, cancel_checker=cancel_checker, verification_continue_checker=continue_checker,
         ):
+            if cancel_checker and cancel_checker():
+                raise _TailUserCancelled("用户已取消")
             raise RuntimeError("verification_timeout: manual verification was not completed")
         await self.automation._save_storage_state_if_allowed(context, self.app_config.providers["ctrip"])
         attempt.update(status="started", phase="verification_continued")
@@ -356,6 +362,9 @@ class CtripTailDiscoveryRunner:
                 except asyncio.CancelledError:
                     attempt.update(status="failed", phase="cancelled_before_query", error="Task deadline or cancellation")
                     raise
+                except _TailUserCancelled:
+                    stop = True
+                    attempt.update(status="cancelled", phase="cancelled", error="用户已取消", stop_reason="cancelled")
                 except Exception as exc:
                     context_error = True
                     limited = looks_like_rate_limit(exc)

@@ -1,0 +1,549 @@
+import asyncio
+import json
+import os
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from browser.browser_session_manager import BrowserSessionManager
+from core.config_manager import ConfigConflictError, ConfigManager, RouteQuery
+from core.data_storage import PriceRepository, PriceSnapshot
+from providers import ctrip, ctrip_itinerary, ctrip_network_parser
+from providers.ctrip_tail_runner import CtripTailDiscoveryRunner, _TailUserCancelled
+from scheduling.auto_worker import AutoQueryWorker
+from services.app_service import FlightPriceApplication
+from services.query_service import QueryService, _RunCancelled
+from tail.tail_jobs import TailDiscoveryJobManager
+from web.web_ui import _read_recent_log
+
+
+FUTURE_DATE = "2099-06-01"
+FUTURE_RETURN = "2099-06-08"
+NEW_DATE = "2099-07-01"
+NEW_RETURN = "2099-07-08"
+
+
+def write_app_config(config_path: Path, tmp_dir: Path) -> None:
+    runtime_dir = tmp_dir / "runtime"
+    output_dir = tmp_dir / "output"
+    payload = {
+        "storage": {
+            "runtime_dir": str(runtime_dir),
+            "output_dir": str(output_dir),
+            "database_path": str(runtime_dir / "prices.db"),
+            "encrypted_credentials_path": str(runtime_dir / "credentials.enc.json"),
+            "salt_file": str(runtime_dir / "master.salt"),
+            "log_file": str(runtime_dir / "app.log"),
+        },
+        "defaults": {"locale": "zh-CN", "currency": "CNY", "headless": True},
+        "scheduler": {"timezone": "Asia/Shanghai"},
+        "providers": {
+            "ctrip": {
+                "enabled": True,
+                "login_url": "https://example.test/login",
+                "search_url_template": "https://example.test/{origin}-{destination}",
+                "storage_state_file": str(runtime_dir / "ctrip_state.json"),
+            },
+            "airchina": {
+                "enabled": True,
+                "login_url": "https://example.test/ac",
+                "search_url_template": "https://example.test/ac/{origin}-{destination}",
+                "storage_state_file": str(runtime_dir / "ac_state.json"),
+            },
+        },
+        "routes": [],
+    }
+    config_path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def make_snapshot(route: RouteQuery, price: float = 680.0) -> PriceSnapshot:
+    return PriceSnapshot(
+        provider="ctrip",
+        route_key=route.route_key,
+        origin=route.origin,
+        destination=route.destination,
+        departure_date=route.departure_date,
+        return_date=route.return_date,
+        cabin=route.cabin,
+        passengers=route.passengers,
+        currency="CNY",
+        price=price,
+        observed_at="2026-11-01T10:00:00Z",
+        scraped_at="2026-11-01T10:00:05Z",
+        notes=[],
+        raw_payload={"best_offer": {"row_text": "CA1234 08:00 10:00"}},
+    )
+
+
+class ChromeLockRecoveryTests(unittest.TestCase):
+    def test_stale_symlink_lock_is_recognized_and_cleaned(self) -> None:
+        if os.name != "posix":
+            self.skipTest("POSIX symlink locks only")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = SimpleNamespace(
+                runtime_dir=Path(tmp_dir),
+                browser_backend="chrome",
+                browser_backend_fallbacks=[],
+                providers={},
+                headless=True,
+                browser_channel=None,
+            )
+            manager = BrowserSessionManager(config)
+            provider = SimpleNamespace(name="ctrip", browser_backend="chrome", browser_backend_fallbacks=[])
+            profile_dir = manager.persistent_profile_path_for_backend(provider, "chrome", "default")
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            dead_target = f"{socket.gethostname()}-99999999"
+            (profile_dir / "SingletonLock").symlink_to(dead_target)
+            (profile_dir / "SingletonSocket").symlink_to(str(Path(tmp_dir) / "missing.sock"))
+            (profile_dir / "SingletonCookie").symlink_to(dead_target)
+
+            self.assertFalse(manager.chrome_profile_is_locked(profile_dir))
+            result = manager.clean_chrome_profile_site_data(provider, "chrome", profile_name="default")
+            self.assertEqual([], result["skipped"])
+            self.assertFalse((profile_dir / "SingletonLock").is_symlink())
+            self.assertFalse((profile_dir / "SingletonSocket").is_symlink())
+            self.assertFalse((profile_dir / "SingletonCookie").is_symlink())
+
+    def test_pid_reuse_by_non_chrome_process_is_not_treated_as_locked(self) -> None:
+        if os.name != "posix":
+            self.skipTest("POSIX symlink locks only")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            profile_dir = Path(tmp_dir)
+            (profile_dir / "SingletonLock").symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+            self.assertFalse(BrowserSessionManager.chrome_profile_is_locked(profile_dir))
+
+    def test_regular_lock_file_and_foreign_host_symlink_remain_conservatively_locked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            profile_dir = Path(tmp_dir) / "regular"
+            profile_dir.mkdir()
+            (profile_dir / "SingletonLock").write_text("12345", encoding="utf-8")
+            self.assertTrue(BrowserSessionManager.chrome_profile_is_locked(profile_dir))
+
+            foreign_dir = Path(tmp_dir) / "foreign"
+            foreign_dir.mkdir()
+            (foreign_dir / "SingletonLock").symlink_to("some-other-host-12345")
+            self.assertTrue(BrowserSessionManager.chrome_profile_is_locked(foreign_dir))
+
+
+class QueryCancellationTests(unittest.TestCase):
+    def _make_query_service(self, tmp_dir: str) -> QueryService:
+        config_path = Path(tmp_dir) / "config.json"
+        write_app_config(config_path, Path(tmp_dir))
+        manager = ConfigManager(config_path=config_path)
+        config = manager.load()
+        repo = PriceRepository(config.database_path)
+        repo.initialize()
+        return QueryService(
+            config_manager=manager,
+            repository=repo,
+            run_lock=threading.Lock(),
+            get_config=lambda: config,
+            refresh_config=lambda: None,
+        )
+
+    def test_await_with_cancel_does_not_leak_executor_threads_on_asyncio_run_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service = self._make_query_service(tmp_dir)
+            started = time.monotonic()
+            value = asyncio.run(service._await_with_cancel(asyncio.sleep(0.01, result=42), timeout_seconds=2))
+            self.assertEqual(42, value)
+            self.assertLess(time.monotonic() - started, 2)
+
+    def test_await_with_cancel_interrupts_slow_coroutine_promptly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service = self._make_query_service(tmp_dir)
+
+            async def slow():
+                await asyncio.sleep(30)
+
+            async def trigger_cancel():
+                await asyncio.sleep(0.05)
+                service._cancel_event.set()
+
+            async def scenario():
+                asyncio.create_task(trigger_cancel())
+                with self.assertRaises(_RunCancelled):
+                    await service._await_with_cancel(slow(), timeout_seconds=10)
+
+            started = time.monotonic()
+            asyncio.run(scenario())
+            self.assertLess(time.monotonic() - started, 3)
+
+    def test_airchina_fresh_query_releases_resident_session_before_inspect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service = self._make_query_service(tmp_dir)
+            route = RouteQuery("PEK", "SHA", FUTURE_DATE, providers=["airchina"])
+            provider_cfg = SimpleNamespace(name="airchina", enabled=True)
+            config = SimpleNamespace(providers={"airchina": provider_cfg})
+            calls: list[str] = []
+            service.before_airchina_fresh_query = lambda: calls.append("released")
+
+            async def fake_inspect(*_a, **_kw):
+                calls.append("inspected")
+                return {
+                    "state": "reference_fares_observed",
+                    "reference_preview": {
+                        "offers": [{
+                            "reference_fare": 800,
+                            "flight_no": "CA1501",
+                            "departure_time": "08:00",
+                            "arrival_time": "10:00",
+                        }]
+                    },
+                }
+
+            with patch.object(QueryService, "inspect_airchina_experiment", side_effect=fake_inspect):
+                saved, _, _, _, _ = asyncio.run(service._query_airchina_provider_routes(
+                    config, [(route, "airchina", provider_cfg)], [], total_targets=1
+                ))
+            self.assertEqual(1, saved)
+            self.assertEqual(["released", "inspected"], calls)
+
+
+class SchedulerAndLockTests(unittest.TestCase):
+    def test_update_route_next_run_retries_config_conflict_without_mutating_cache_early(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            manager = ConfigManager(config_path=config_path)
+            config = manager.load()
+            route = RouteQuery(
+                "SHA", "PEK", FUTURE_DATE, providers=["ctrip"],
+                auto_query_enabled=True, auto_query_next_run_at="2026-11-01T00:00:00Z",
+            )
+            config.routes = [route]
+            original_due = route.auto_query_next_run_at
+            attempts = 0
+
+            def save_with_conflict(_routes):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise ConfigConflictError("conflict")
+
+            service = SimpleNamespace(
+                config=config,
+                config_manager=SimpleNamespace(lock=threading.Lock(), save_routes=save_with_conflict),
+                refresh_config=lambda: None,
+            )
+            worker = AutoQueryWorker(service, interval_hours=12, min_gap_minutes=10)
+            started = datetime(2026, 11, 1, 1, 0, tzinfo=timezone.utc)
+            worker.update_route_next_run(route.route_key, started_at=started)
+
+            self.assertEqual(2, attempts)
+            self.assertNotEqual(original_due, route.auto_query_next_run_at)
+
+    def test_cross_process_scheduler_lease_prevents_duplicate_workers(self) -> None:
+        if os.name != "posix":
+            self.skipTest("fcntl lease only")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = SimpleNamespace(runtime_dir=Path(tmp_dir))
+            service = SimpleNamespace(config=config, refresh_config=lambda: None, cancel_active_query=lambda: False)
+            worker_a = AutoQueryWorker(service, interval_hours=12, min_gap_minutes=10)
+            worker_b = AutoQueryWorker(service, interval_hours=12, min_gap_minutes=10)
+            self.assertTrue(worker_a.acquire_scheduler_lease())
+            try:
+                self.assertFalse(worker_b.start())
+            finally:
+                worker_a.stop()
+            self.assertTrue(worker_b.acquire_scheduler_lease())
+            worker_b.stop()
+
+    def test_try_claim_background_query_holds_run_lock_until_release(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            self.assertFalse(app.is_query_busy())
+            self.assertTrue(app.try_claim_background_query())
+            try:
+                self.assertTrue(app.is_query_busy())
+                self.assertFalse(app.try_claim_background_query())
+            finally:
+                app.release_background_query()
+            self.assertFalse(app.is_query_busy())
+
+
+class RouteHistoryRebindTests(unittest.TestCase):
+    def test_single_route_date_edit_preserves_dashboard_price_and_history(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            created = app.upsert_route({
+                "origin": "SHA", "destination": "PEK",
+                "departure_date": FUTURE_DATE, "return_date": FUTURE_RETURN,
+                "providers": ["ctrip"],
+            })["route"]
+            old_route = RouteQuery("SHA", "PEK", FUTURE_DATE, return_date=FUTURE_RETURN, providers=["ctrip"])
+            app.repository.insert_snapshot(make_snapshot(old_route, price=720))
+
+            updated = app.upsert_route({
+                "previous_route_key": created["route_key"],
+                "origin": "SHA", "destination": "PEK",
+                "departure_date": NEW_DATE, "return_date": NEW_RETURN,
+                "providers": ["ctrip"],
+            })["route"]
+            self.assertNotEqual(created["route_key"], updated["route_key"])
+
+            dashboard = app.dashboard_payload()
+            task = next(item for item in dashboard["tasks"] if item["route_key"] == updated["route_key"])
+            self.assertEqual(720, task["latest_price"])
+            history = app.route_price_history(updated["route_key"], provider="ctrip")
+            self.assertEqual(1, len(history["points"]))
+            rows = app.repository.fetch_route_price_history(updated["route_key"], provider="ctrip")
+            self.assertEqual(1, len(rows))
+            self.assertEqual(updated["route_key"], rows[0]["route_key"])
+            self.assertEqual(FUTURE_DATE, rows[0]["departure_date"])
+
+    def test_group_date_edit_rebinds_each_city_pair_snapshots(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            group = app.upsert_route({
+                "origin": ["SHA", "CAN"], "destination": "PEK",
+                "departure_date": FUTURE_DATE, "providers": ["ctrip"],
+                "group_id": "grp_1", "group_label": "华北行",
+            })
+            self.assertEqual(2, group["created"])
+            app.repository.insert_snapshot(make_snapshot(RouteQuery("SHA", "PEK", FUTURE_DATE, group_id="grp_1"), 650))
+            app.repository.insert_snapshot(make_snapshot(RouteQuery("CAN", "PEK", FUTURE_DATE, group_id="grp_1"), 880))
+
+            updated = app.upsert_route({
+                "previous_group_id": "grp_1",
+                "origin": ["SHA", "CAN"], "destination": "PEK",
+                "departure_date": NEW_DATE, "providers": ["ctrip"],
+                "group_id": "grp_1", "group_label": "华北行",
+            })
+            self.assertEqual(2, updated["created"])
+            sha_key = RouteQuery("SHA", "PEK", NEW_DATE).route_key
+            can_key = RouteQuery("CAN", "PEK", NEW_DATE).route_key
+            self.assertEqual(650, app.repository.latest_snapshot("ctrip", sha_key)["price"])
+            self.assertEqual(880, app.repository.latest_snapshot("ctrip", can_key)["price"])
+
+
+class TailJobAndCancelTests(unittest.TestCase):
+    def test_verification_gate_distinguishes_user_cancel_from_timeout(self) -> None:
+        async def scenario():
+            runner = CtripTailDiscoveryRunner(SimpleNamespace(
+                ctrip_runtime=None, ctrip_browser=None,
+                ctrip_tail=SimpleNamespace(
+                    _ctrip_verification_detected=lambda _p: asyncio.sleep(0, result=True),
+                    _wait_for_ctrip_verification_continue=lambda *_a, **_kw: asyncio.sleep(0, result=False),
+                ),
+                app_config=SimpleNamespace(providers={"ctrip": None}),
+                TAIL_DISCOVERY_CANDIDATE_TIMEOUT_SECONDS=10,
+                _close_context_quietly=lambda _c: asyncio.sleep(0),
+                _save_storage_state_if_allowed=lambda *_a: asyncio.sleep(0),
+            ))
+            attempt = {"destination": "KMG", "status": "started"}
+            with self.assertRaises(_TailUserCancelled):
+                await runner._verification_gate(None, None, attempt, None, lambda: True, None)
+            with self.assertRaisesRegex(RuntimeError, "verification_timeout"):
+                await runner._verification_gate(None, None, attempt, None, lambda: False, None)
+
+        asyncio.run(scenario())
+
+    def test_cancel_during_verification_finishes_as_cancelled_not_paused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo = PriceRepository(Path(tmp_dir) / "jobs.db")
+            repo.initialize()
+
+            def runner(_payload, progress_callback=None, cancel_checker=None):
+                if progress_callback:
+                    progress_callback({"stage": "needs_verification", "message": "verify"})
+                return {
+                    "running": False, "cancelled": True, "stop_reason": "cancelled",
+                    "progress": {"stage": "needs_verification", "message": "verify"},
+                    "errors": [],
+                }
+
+            manager = TailDiscoveryJobManager(runner, repo)
+            job = manager.submit({"origin": "BJS"})
+            for _ in range(40):
+                current = manager.get(job["job_id"])
+                if current["status"] in {"cancelled", "finished", "failed", "paused"}:
+                    break
+                time.sleep(0.02)
+            self.assertEqual("cancelled", current["status"])
+            self.assertEqual("cancelled", current["progress"]["stage"])
+
+    def test_terminal_jobs_are_pruned_while_active_jobs_are_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo = PriceRepository(Path(tmp_dir) / "jobs.db")
+            repo.initialize()
+            manager = TailDiscoveryJobManager(lambda _payload: {}, repo)
+            for index in range(65):
+                job = {
+                    "job_id": f"done-{index}", "status": "finished",
+                    "created_at": "2026-11-01T00:00:00Z",
+                    "updated_at": f"2026-11-01T00:{index // 60:02d}:{index % 60:02d}Z",
+                    "payload": {}, "progress": {}, "result": None, "error": None,
+                }
+                manager._jobs[f"done-{index}"] = job
+                repo.upsert_tail_discovery_job(job)
+            manager._jobs["active-1"] = {
+                "job_id": "active-1", "status": "running", "updated_at": "2026-11-01T00:00:00Z",
+                "progress": {}, "cancel_requested": False,
+            }
+            manager._update("done-64", status="finished")
+            self.assertEqual(51, len(manager._jobs))
+            self.assertIn("active-1", manager._jobs)
+            self.assertNotIn("done-0", manager._jobs)
+            self.assertEqual("finished", manager.get("done-0")["status"])
+
+            manager.cancel_active()
+            self.assertTrue(manager._jobs["active-1"]["cancel_requested"])
+
+
+class LogTailReadTests(unittest.TestCase):
+    def test_read_recent_log_reads_only_tail_and_sanitizes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            log_path = Path(tmp_dir) / "big.log"
+            lines = [f"line-{idx:05d}-" + ("x" * 300) for idx in range(5000)]
+            lines.append("final line token=SUPER_SECRET_VALUE")
+            log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            result = _read_recent_log(log_path)
+            self.assertEqual(120, len(result))
+            self.assertIn("line-04999", result[-2])
+            self.assertIn("final line", result[-1])
+            self.assertNotIn("SUPER_SECRET_VALUE", result[-1])
+            self.assertNotIn("line-00000", "\n".join(result))
+
+
+class CtripDomesticRoundTripTests(unittest.TestCase):
+    @staticmethod
+    def _domestic_payload(*, combined: bool, top_level_price=None):
+        segments = [
+            {
+                "segmentNo": 1,
+                "flightList": [{
+                    "sequenceNo": 1, "marketAirlineCode": "CA", "flightNo": "CA1234",
+                    "departureCityCode": "BJS", "departureAirportCode": "PEK",
+                    "arrivalCityCode": "SHA", "arrivalAirportCode": "SHA",
+                    "departureDateTime": "2027-01-10 08:00:00", "arrivalDateTime": "2027-01-10 10:00:00",
+                }],
+            }
+        ]
+        units = [{
+            "segmentNo": 1, "adultPrice": 500, "adultTax": 50,
+            "flightSeatList": [{"segmentNo": 1, "sequenceNo": 1, "cabinClass": "Y"}],
+        }]
+        if combined:
+            segments.append({
+                "segmentNo": 2,
+                "flightList": [{
+                    "sequenceNo": 1, "marketAirlineCode": "CA", "flightNo": "CA5678",
+                    "departureCityCode": "SHA", "departureAirportCode": "SHA",
+                    "arrivalCityCode": "BJS", "arrivalAirportCode": "PEK",
+                    "departureDateTime": "2027-01-15 18:00:00", "arrivalDateTime": "2027-01-15 20:00:00",
+                }],
+            })
+            units.append({
+                "segmentNo": 2, "adultPrice": 600, "adultTax": 50,
+                "flightSeatList": [{"segmentNo": 2, "sequenceNo": 1, "cabinClass": "Y"}],
+            })
+        price = {"priceUnitList": units}
+        if top_level_price is not None:
+            price["adultPrice"] = top_level_price
+        return {
+            "url": "https://flights.ctrip.com/soa2/flight/search",
+            "status": 200,
+            "payload": {"data": {"flightItineraryList": [{"flightSegments": segments, "priceList": [price]}]}},
+        }
+
+    def test_total_price_sums_price_unit_list_when_top_level_missing_or_first_leg_only(self) -> None:
+        payload = self._domestic_payload(combined=True)
+        price = payload["payload"]["data"]["flightItineraryList"][0]["priceList"][0]
+        self.assertEqual(1200, ctrip_itinerary.total_price(price))
+        price["adultPrice"] = 500
+        self.assertEqual(1200, ctrip_itinerary.total_price(price))
+        price["adultPrice"] = 1100
+        price["adultTax"] = 100
+        self.assertEqual(1200, ctrip_itinerary.total_price(price))
+
+    def test_resolve_round_trip_selects_outbound_then_validates_combined_quote(self) -> None:
+        route = RouteQuery("BJS", "SHA", "2027-01-10", return_date="2027-01-15", cabin="economy")
+        outbound_only = [self._domestic_payload(combined=False)]
+        combined = [self._domestic_payload(combined=True, top_level_price=500)]
+        batches: list[str] = []
+
+        class FakePage:
+            async def wait_for_timeout(self, _ms):
+                return None
+
+        class FakeRuntime:
+            offer_details_type = lambda self, **kw: SimpleNamespace(**kw)
+
+            async def extract_offer(self, _provider, _route, _page, store):
+                match = ctrip_network_parser.extract_single_route_match_from_network(store, route)
+                if match is None:
+                    raise RuntimeError("Ctrip quote unverified: no exact itinerary matches")
+                return SimpleNamespace(price=match["total_price"], matched_quote=match)
+
+            async def dismiss_ctrip_login_overlays(self, *_a):
+                return None
+
+            async def wait_for_results(self, *_a):
+                return None
+
+            async def warm_ctrip_result_data(self, _page, store):
+                store.clear()
+                store.extend(deepcopy(combined))
+
+        def fake_begin_batch(store):
+            batches.append("new_batch")
+            store.clear()
+
+        provider = SimpleNamespace(timeout_ms=5000)
+        with patch("providers.ctrip.begin_response_batch", side_effect=fake_begin_batch), \
+             patch("providers.ctrip.ctrip_page.select_outbound_flight", new_callable=AsyncMock, return_value=True) as select_mock:
+            offer = asyncio.run(ctrip.resolve_round_trip_offer(
+                FakeRuntime(), provider, route, FakePage(), list(outbound_only)
+            ))
+        self.assertEqual(["new_batch"], batches)
+        self.assertEqual(1, select_mock.call_count)
+        self.assertEqual(1200, offer.price)
+        self.assertEqual("leg_1_selected", offer.matched_quote["round_trip_flow"])
+        self.assertEqual(2, len(offer.matched_quote["details"]))
+
+    def test_resolve_round_trip_fails_clearly_when_no_combined_quote_arrives(self) -> None:
+        route = RouteQuery("BJS", "SHA", "2027-01-10", return_date="2027-01-15", cabin="economy")
+        outbound_only = [self._domestic_payload(combined=False)]
+
+        class FakePage:
+            async def wait_for_timeout(self, _ms):
+                return None
+
+        class FakeRuntime:
+            async def extract_offer(self, *_a):
+                raise RuntimeError("Ctrip quote unverified: no exact itinerary matches")
+
+            async def dismiss_ctrip_login_overlays(self, *_a):
+                return None
+
+            async def wait_for_results(self, *_a):
+                return None
+
+            async def warm_ctrip_result_data(self, *_a):
+                return None
+
+        provider = SimpleNamespace(timeout_ms=5000)
+        with patch("providers.ctrip.begin_response_batch", side_effect=lambda store: store.clear()), \
+             patch("providers.ctrip.ctrip_page.select_outbound_flight", new_callable=AsyncMock, return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "combined round-trip fare"):
+                asyncio.run(ctrip.resolve_round_trip_offer(
+                    FakeRuntime(), provider, route, FakePage(), list(outbound_only)
+                ))
+
+
+if __name__ == "__main__":
+    unittest.main()

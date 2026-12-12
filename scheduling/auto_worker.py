@@ -1,11 +1,20 @@
 from contextlib import nullcontext
+from copy import deepcopy
 import logging
+import os
 import threading
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from core.config_manager import RouteQuery
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None
+
+from core.config_manager import ConfigConflictError, RouteQuery
+from core.private_files import ensure_private_directory, make_file_private
 
 
 class AutoQueryWorker:
@@ -17,10 +26,49 @@ class AutoQueryWorker:
         self._thread: threading.Thread | None = None
         self._cycle_lock = threading.Lock()
         self._last_query_started_at: datetime | None = None
+        self._lease_fd: int | None = None
 
-    def start(self) -> None:
-        if self._thread and self._thread.is_alive():
+    def _acquire_scheduler_lease(self) -> bool:
+        runtime_dir = getattr(getattr(self.service, "config", None), "runtime_dir", None)
+        if runtime_dir is None or fcntl is None:
+            return True
+        path = Path(runtime_dir) / "scheduler.lock"
+        ensure_private_directory(path.parent)
+        descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            make_file_private(path)
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(descriptor)
+            return False
+        try:
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, f"{os.getpid()}\n".encode("ascii"))
+        except OSError:
+            pass
+        self._lease_fd = descriptor
+        return True
+
+    def _release_scheduler_lease(self) -> None:
+        descriptor, self._lease_fd = self._lease_fd, None
+        if descriptor is None:
             return
+        try:
+            if fcntl is not None:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(descriptor)
+
+    def acquire_scheduler_lease(self) -> bool:
+        return self._acquire_scheduler_lease()
+
+    def start(self) -> bool:
+        if self._thread and self._thread.is_alive():
+            return True
+        if not self._acquire_scheduler_lease():
+            logging.info("another live scheduler holds runtime/scheduler.lock; skipping duplicate auto-query loop")
+            return False
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._loop,
@@ -29,12 +77,20 @@ class AutoQueryWorker:
         )
         self._thread.start()
         logging.info("auto query worker started")
+        return True
 
     def stop(self) -> None:
         self._stop.set()
+        try:
+            cancel = getattr(self.service, "cancel_active_query", None)
+            if callable(cancel):
+                cancel()
+        except Exception:
+            pass
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=3)
+            self._thread.join(timeout=10)
         self._thread = None
+        self._release_scheduler_lease()
 
     def process(self) -> dict[str, Any]:
         if not self._cycle_lock.acquire(blocking=False):
@@ -77,7 +133,12 @@ class AutoQueryWorker:
                 self._last_query_started_at = previous_started_at
                 logging.info("auto query deferred because another query is active route=%s", route.route_key)
                 return result
-            self.update_route_next_run(route.route_key, started_at=now)
+            try:
+                self.update_route_next_run(route.route_key, started_at=now)
+            except ConfigConflictError:
+                self._last_query_started_at = previous_started_at
+                logging.warning("auto query schedule update conflicted; retrying next tick route=%s", route.route_key)
+                return result
             try:
                 self.service.report()
             except Exception:
@@ -97,35 +158,65 @@ class AutoQueryWorker:
             return []
         lock = getattr(getattr(self.service, "config_manager", None), "lock", None)
         with lock if lock is not None else nullcontext():
-            self.service.refresh_config()
-            fresh_routes = list(self.service.config.routes)
-            disabled_keys: list[str] = []
-            for route in fresh_routes:
-                if getattr(route, "auto_query_enabled", False) and _route_is_expired(route, today=today):
-                    route.auto_query_enabled = False
-                    route.auto_query_next_run_at = None
-                    disabled_keys.append(route.route_key)
-            if disabled_keys:
-                self.rebalance(fresh_routes)
-                self.service.config_manager.save_routes(fresh_routes)
+            for attempt in range(4):
                 self.service.refresh_config()
-            return disabled_keys
+                fresh_routes = deepcopy(self.service.config.routes)
+                disabled_keys: list[str] = []
+                for route in fresh_routes:
+                    if getattr(route, "auto_query_enabled", False) and _route_is_expired(route, today=today):
+                        route.auto_query_enabled = False
+                        route.auto_query_next_run_at = None
+                        disabled_keys.append(route.route_key)
+                if not disabled_keys:
+                    return []
+                self.rebalance(fresh_routes)
+                try:
+                    self.service.config_manager.save_routes(fresh_routes)
+                except ConfigConflictError:
+                    if attempt == 3:
+                        raise
+                    continue
+                self.service.refresh_config()
+                self._sync_saved_schedule_to_cache(fresh_routes)
+                return disabled_keys
+            return []
+
+    def _sync_saved_schedule_to_cache(self, saved_routes: list[RouteQuery]) -> None:
+        current_routes = getattr(getattr(self.service, "config", None), "routes", None)
+        if not isinstance(current_routes, list):
+            return
+        saved_by_key = {getattr(item, "route_key", None): item for item in saved_routes}
+        for existing in current_routes:
+            updated = saved_by_key.get(getattr(existing, "route_key", None))
+            if updated is None or updated is existing:
+                continue
+            existing.auto_query_enabled = updated.auto_query_enabled
+            existing.auto_query_next_run_at = updated.auto_query_next_run_at
+            existing.auto_query_interval_hours = updated.auto_query_interval_hours
 
     def update_route_next_run(self, route_key: str, started_at: datetime) -> None:
         lock = getattr(self.service.config_manager, "lock", None)
         with lock if lock is not None else nullcontext():
-            self.service.refresh_config()
-            routes = list(self.service.config.routes)
-            route = next((item for item in routes if item.route_key == route_key), None)
-            if route is None or not route.auto_query_enabled:
-                return
+            for attempt in range(4):
+                self.service.refresh_config()
+                routes = deepcopy(self.service.config.routes)
+                route = next((item for item in routes if item.route_key == route_key), None)
+                if route is None or not route.auto_query_enabled:
+                    return
 
-            previous_due = parse_iso_datetime(route.auto_query_next_run_at) if route.auto_query_next_run_at else started_at
-            interval = timedelta(hours=max(route.auto_query_interval_hours, self.interval_hours))
-            route.auto_query_next_run_at = format_iso_datetime(max(started_at + interval, previous_due + interval))
-            self.rebalance(routes)
-            self.service.config_manager.save_routes(routes)
-            self.service.refresh_config()
+                previous_due = parse_iso_datetime(route.auto_query_next_run_at) if route.auto_query_next_run_at else started_at
+                interval = timedelta(hours=max(route.auto_query_interval_hours, self.interval_hours))
+                route.auto_query_next_run_at = format_iso_datetime(max(started_at + interval, previous_due + interval))
+                self.rebalance(routes)
+                try:
+                    self.service.config_manager.save_routes(routes)
+                except ConfigConflictError:
+                    if attempt == 3:
+                        raise
+                    continue
+                self.service.refresh_config()
+                self._sync_saved_schedule_to_cache(routes)
+                return
 
     def rebalance(self, routes: list[RouteQuery]) -> None:
         rebalance_auto_query_schedule(

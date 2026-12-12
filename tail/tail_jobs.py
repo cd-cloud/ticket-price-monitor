@@ -53,6 +53,10 @@ def _normalize_terminal_queue_payload(value: Any) -> Any:
 class TailDiscoveryJobManager:
     """Small in-process job manager for long-running tail discovery runs."""
 
+    ACTIVE_STATUSES = {"queued", "running", "needs_verification", "cancelling"}
+    TERMINAL_STATUSES = {"finished", "failed", "cancelled", "interrupted", "paused", "partial"}
+    MAX_RETAINED_TERMINAL_JOBS = 50
+
     def __init__(
         self,
         runner: Callable[
@@ -224,6 +228,37 @@ class TailDiscoveryJobManager:
             job.update(changes)
             job["updated_at"] = now_iso()
             self._persist(job)
+            if job.get("status") in self.TERMINAL_STATUSES:
+                self._prune_terminal_jobs()
+
+    def _prune_terminal_jobs(self) -> None:
+        terminal = [
+            (index, item)
+            for index, item in enumerate(self._jobs.values())
+            if item.get("status") in self.TERMINAL_STATUSES
+        ]
+        if len(terminal) <= self.MAX_RETAINED_TERMINAL_JOBS:
+            return
+        terminal.sort(key=lambda pair: (str(pair[1].get("updated_at") or ""), pair[0]), reverse=True)
+        for _, stale in terminal[self.MAX_RETAINED_TERMINAL_JOBS:]:
+            self._jobs.pop(str(stale.get("job_id")), None)
+
+    def cancel_active(self) -> None:
+        with self._lock:
+            for job in self._jobs.values():
+                if job.get("status") not in self.ACTIVE_STATUSES:
+                    continue
+                job["cancel_requested"] = True
+                job["status"] = "cancelling"
+                progress = dict(job.get("progress") or {})
+                progress["stage"] = "cancelling"
+                progress["message"] = "服务正在关闭，已请求停止后台查询。"
+                job["progress"] = progress
+                job["updated_at"] = now_iso()
+                try:
+                    self._persist(job)
+                except Exception:
+                    LOGGER.warning("failed to persist shutdown cancellation", exc_info=True)
 
     def _persist(self, job: dict[str, Any]) -> None:
         try:
@@ -303,7 +338,9 @@ class TailDiscoveryJobManager:
                 final_status = "paused"
                 progress = {**progress, "stage": "paused",
                             "message": f"任务已停止：{result['stop_reason']}；可继续未完成项。"}
-            if progress.get("stage") == "needs_verification" or result.get("needs_verification"):
+            if final_status != "cancelled" and (
+                progress.get("stage") == "needs_verification" or result.get("needs_verification")
+            ):
                 final_status = "needs_verification"
             if final_status == "cancelled":
                 progress = dict(progress)

@@ -11,32 +11,93 @@ from providers.ctrip_support import ctrip_city_code, CTRIP_CITY_CODE_MAP
 
 
 def total_price(price: dict[str, Any]) -> float | None:
-    try:
-        adult_price = float(price.get("adultPrice", 0) or 0)
-        adult_tax = float(price.get("adultTax", 0) or 0)
-    except Exception:
+    breakdown = price_breakdown(price)
+    adult_price = breakdown["adult_price"]
+    adult_tax = breakdown["adult_tax"]
+    if adult_price is None:
         return None
-    total = adult_price + adult_tax
+    total = adult_price + (adult_tax or 0.0)
     if 200 <= total <= 100000:
         return total
     return None
 
 
+def _unit_fare(unit: dict[str, Any]) -> tuple[float | None, float | None, bool]:
+    raw_price = unit.get("adultPrice") if unit.get("adultPrice") not in (None, "") else unit.get("price")
+    raw_tax = unit.get("adultTax") if unit.get("adultTax") not in (None, "") else unit.get("tax")
+    if raw_price in (None, ""):
+        seats = [seat for seat in (unit.get("flightSeatList") or []) if isinstance(seat, dict)]
+        seat_prices = [
+            coerce_price(seat.get("adultPrice") if seat.get("adultPrice") not in (None, "") else seat.get("price"))
+            for seat in seats
+        ]
+        priced = [value for value in seat_prices if value is not None]
+        if priced and len(priced) == len(seats):
+            raw_price = sum(priced)
+    price_value = coerce_price(raw_price)
+    tax_value = coerce_price(raw_tax)
+    has_tax = raw_tax not in (None, "") and tax_value is not None
+    return price_value, tax_value, has_tax
+
+
+def _price_unit_summary(price: dict[str, Any]) -> dict[str, Any] | None:
+    units = [unit for unit in (price.get("priceUnitList") or []) if isinstance(unit, dict)]
+    if not units:
+        return None
+    fares = [_unit_fare(unit) for unit in units]
+    if any(fare is None or fare <= 0 for fare, _, _ in fares):
+        return None
+    segments = set()
+    for unit in units:
+        seats = [seat for seat in (unit.get("flightSeatList") or []) if isinstance(seat, dict)]
+        unit_segment = int(unit.get("segmentNo", 0) or 0)
+        if unit_segment:
+            segments.add(unit_segment)
+        for seat in seats:
+            seat_segment = int(seat.get("segmentNo", 0) or 0)
+            if seat_segment:
+                segments.add(seat_segment)
+    return {
+        "adult_price": sum(float(fare) for fare, _, _ in fares),
+        "adult_tax": sum(float(tax or 0.0) for _, tax, _ in fares) if any(has_tax for _, _, has_tax in fares) else None,
+        "has_explicit_tax": any(has_tax for _, _, has_tax in fares),
+        "unit_count": len(units),
+        "segment_count": len(segments),
+        "first_unit_price": float(fares[0][0]),
+    }
+
+
 def price_breakdown(price: dict[str, Any]) -> dict[str, Any]:
     raw_adult = price.get("adultPrice")
     raw_tax = price.get("adultTax")
-    try:
-        adult_price = float(raw_adult) if raw_adult not in (None, "") else None
-    except (TypeError, ValueError):
-        adult_price = None
-    try:
-        adult_tax = float(raw_tax) if raw_tax not in (None, "") else None
-    except (TypeError, ValueError):
-        adult_tax = None
+    adult_price = coerce_price(raw_adult)
+    adult_tax = coerce_price(raw_tax)
+    has_explicit_tax = raw_tax not in (None, "") and adult_tax is not None
+    price_source = "top_level"
+
+    unit_summary = _price_unit_summary(price)
+    if unit_summary is not None:
+        missing_top_level = adult_price is None or adult_price <= 0
+        only_first_leg_priced = (
+            adult_price is not None
+            and unit_summary["unit_count"] >= 2
+            and unit_summary["segment_count"] >= 2
+            and abs(adult_price - unit_summary["first_unit_price"]) < 0.01
+            and unit_summary["adult_price"] > adult_price
+        )
+        if missing_top_level or only_first_leg_priced:
+            return {
+                "adult_price": unit_summary["adult_price"],
+                "adult_tax": unit_summary["adult_tax"],
+                "has_explicit_tax": unit_summary["has_explicit_tax"],
+                "price_source": "price_unit_sum",
+            }
+
     return {
         "adult_price": adult_price,
         "adult_tax": adult_tax,
-        "has_explicit_tax": raw_tax not in (None, "") and adult_tax is not None,
+        "has_explicit_tax": has_explicit_tax,
+        "price_source": price_source,
     }
 
 

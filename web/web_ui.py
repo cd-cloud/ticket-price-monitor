@@ -184,7 +184,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     async def index(request: Request) -> HTMLResponse:
         if ui_token and not _valid_ui_token(_request_ui_token(request), ui_token):
             return HTMLResponse(LOGIN_HTML)
-        payload = service.dashboard_payload()
+        payload = await asyncio.to_thread(service.dashboard_payload)
         return templates.TemplateResponse(
             request,
             "index.html",
@@ -200,7 +200,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/api/dashboard")
     async def dashboard() -> dict:
-        return service.dashboard_payload()
+        return await asyncio.to_thread(service.dashboard_payload)
 
     @app.get("/api/health")
     async def health() -> dict:
@@ -305,11 +305,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/api/browser-session/diagnostics")
     async def browser_session_diagnostics() -> dict:
-        return service.browser_session_diagnostics()
+        return await asyncio.to_thread(service.browser_session_diagnostics)
 
     @app.get("/api/browser-profiles")
     async def browser_profiles() -> dict:
-        return service.browser_profiles()
+        return await asyncio.to_thread(service.browser_profiles)
 
     @app.post("/api/browser-profiles/{provider}/open")
     async def open_browser_profile(provider: str, payload: ProfilePayload) -> dict:
@@ -373,7 +373,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
             def run_and_report() -> None:
                 try:
-                    result = service.run_once_blocking(provider)
+                    result = service.run_once_blocking(provider, _lock_held=True)
                     if not (isinstance(result, dict) and result.get("running")):
                         service.report()
                 except Exception:
@@ -405,7 +405,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
             def run_and_report() -> None:
                 try:
-                    result = service.run_route_once_blocking(route_key, provider)
+                    result = service.run_route_once_blocking(route_key, provider, _lock_held=True)
                     if not (isinstance(result, dict) and result.get("running")):
                         service.report()
                 except Exception:
@@ -437,7 +437,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
             def run_and_report() -> None:
                 try:
-                    result = service.run_route_group_once_blocking(group_id, provider)
+                    result = service.run_route_group_once_blocking(group_id, provider, _lock_held=True)
                     if not (isinstance(result, dict) and result.get("running")):
                         service.report()
                 except Exception:
@@ -469,7 +469,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/api/tail-discovery/candidates")
     async def tail_discovery_candidates() -> dict:
-        return service.tail_discovery_candidates()
+        return await asyncio.to_thread(service.tail_discovery_candidates)
 
     @app.get("/api/tail-discovery/schedules")
     async def tail_discovery_schedules() -> dict:
@@ -510,7 +510,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
                                      offset: int = Query(0, ge=0),
                                      job_id: str | None = None) -> dict:
         try:
-            rows = service.tail_discovery_results(limit=limit + 1, job_id=job_id, offset=offset)
+            rows = await asyncio.to_thread(
+                lambda: service.tail_discovery_results(limit=limit + 1, job_id=job_id, offset=offset)
+            )
         except KeyError:
             raise HTTPException(status_code=404, detail="Tail discovery job not found")
         return {"results": rows[:limit], "has_more": len(rows) > limit,
@@ -551,35 +553,39 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/api/tail-discovery/jobs/latest")
     async def latest_tail_discovery_job() -> dict:
-        job = service.latest_tail_discovery_job()
+        job = await asyncio.to_thread(service.latest_tail_discovery_job)
         return {"job": job}
 
     @app.get("/api/tail-discovery/jobs")
     async def tail_discovery_jobs(limit: int = 20) -> dict:
-        return {"jobs": service.tail_discovery_jobs(limit=limit)}
+        return {"jobs": await asyncio.to_thread(service.tail_discovery_jobs, limit=limit)}
 
     @app.get("/api/tail-discovery/jobs/{job_id}")
     async def tail_discovery_job(job_id: str) -> dict:
         try:
-            return service.tail_discovery_job(job_id)
+            return await asyncio.to_thread(service.tail_discovery_job, job_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Tail discovery job not found")
 
     @app.get("/api/tail-discovery/attempts")
     async def tail_discovery_attempts(job_id: str | None = None, limit: int = 100) -> dict:
-        return {"attempts": service.tail_discovery_attempts(job_id=job_id, limit=limit)}
+        return {
+            "attempts": await asyncio.to_thread(
+                lambda: service.tail_discovery_attempts(job_id=job_id, limit=limit)
+            )
+        }
 
     @app.post("/api/tail-discovery/jobs/{job_id}/cancel")
     async def cancel_tail_discovery_job(job_id: str) -> dict:
         try:
-            return service.cancel_tail_discovery_job(job_id)
+            return await asyncio.to_thread(service.cancel_tail_discovery_job, job_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Tail discovery job not found")
 
     @app.post("/api/tail-discovery/jobs/{job_id}/continue")
     async def continue_tail_discovery_job(job_id: str) -> dict:
         try:
-            return service.continue_tail_discovery_job(job_id)
+            return await asyncio.to_thread(service.continue_tail_discovery_job, job_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Tail discovery job not found")
         except ValueError as exc:
@@ -588,7 +594,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.post("/api/tail-discovery/jobs/{job_id}/retry-failed")
     async def retry_failed_tail_discovery_job(job_id: str) -> dict:
         try:
-            return service.retry_failed_tail_discovery_job(job_id)
+            return await asyncio.to_thread(service.retry_failed_tail_discovery_job, job_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Tail discovery job not found")
         except ValueError as exc:
@@ -680,19 +686,27 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/api/log")
     async def recent_log() -> dict:
-        lines: list[str] = []
         path = service.config.log_file
-        if path.exists():
-            make_file_private(path)
-            file_lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()[-120:]
-            if file_lines:
-                lines.extend([
-                    f"[{path.name}] {sanitize_sensitive_text(line)}"
-                    for line in file_lines
-                ])
-        return {"lines": lines[-120:]}
+        return {"lines": await asyncio.to_thread(_read_recent_log, path)}
 
     return app
+
+
+def _read_recent_log(path: Path, *, max_bytes: int = 262144, max_lines: int = 120) -> list[str]:
+    if not path.exists():
+        return []
+    make_file_private(path)
+    with path.open("rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        fh.seek(max(0, size - max_bytes), os.SEEK_SET)
+        chunk = fh.read(max_bytes)
+    if size > max_bytes:
+        newline = chunk.find(b"\n")
+        if newline >= 0:
+            chunk = chunk[newline + 1:]
+    file_lines = chunk.decode("utf-8", errors="ignore").splitlines()[-max_lines:]
+    return [f"[{path.name}] {sanitize_sensitive_text(line)}" for line in file_lines]
 
 
 def _route_group_providers(routes: list[dict]) -> list[str]:

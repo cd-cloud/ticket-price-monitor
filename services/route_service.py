@@ -71,12 +71,42 @@ class RouteService:
         refresh_config: Callable[[], None],
         rebalance_auto_query: Callable[[list[RouteQuery]], None],
         auto_query_interval_hours: int,
+        rebind_snapshots: Callable[[list[str | None], str], Any] | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.get_config = get_config
         self.refresh_config = refresh_config
         self.rebalance_auto_query = rebalance_auto_query
         self.auto_query_interval_hours = auto_query_interval_hours
+        self.rebind_snapshots = rebind_snapshots
+
+    def _rebind_route_history(self, previous_route: RouteQuery | None, previous_key: str, new_route: RouteQuery) -> None:
+        if not callable(self.rebind_snapshots):
+            return
+        prior_keys = [previous_key]
+        if previous_route is not None:
+            prior_keys.extend([previous_route.route_key, previous_route.legacy_route_key])
+        self.rebind_snapshots(prior_keys, new_route.route_key)
+
+    @staticmethod
+    def _match_group_route(route: RouteQuery, candidates: list[RouteQuery], used: set[int]) -> RouteQuery | None:
+        if route.is_multi_city:
+            chain = tuple((seg.origin.upper(), seg.destination.upper()) for seg in (route.segments or []))
+            for index, candidate in enumerate(candidates):
+                if index in used or not candidate.is_multi_city:
+                    continue
+                other = tuple((seg.origin.upper(), seg.destination.upper()) for seg in (candidate.segments or []))
+                if chain == other:
+                    used.add(index)
+                    return candidate
+            return None
+        for index, candidate in enumerate(candidates):
+            if index in used or candidate.is_multi_city:
+                continue
+            if candidate.origin.upper() == route.origin.upper() and candidate.destination.upper() == route.destination.upper():
+                used.add(index)
+                return candidate
+        return None
 
     def list_routes(self) -> list[dict[str, Any]]:
         config = self.get_config()
@@ -146,6 +176,8 @@ class RouteService:
                 routes.append(route)
 
             self._save_and_refresh(routes)
+            if existing_route is not None or previous_key:
+                self._rebind_route_history(existing_route, previous_key, route)
             saved_route = next((item for item in self.list_routes() if item["route_key"] == route.route_key), route.to_dict())
             return {"saved": True, "route": saved_route}
 
@@ -208,6 +240,15 @@ class RouteService:
             ]
             routes.extend(routes_to_add)
             self._save_and_refresh(routes)
+            if callable(self.rebind_snapshots) and existing_group_routes:
+                used: set[int] = set()
+                for old_route in existing_group_routes:
+                    matched = self._match_group_route(old_route, routes_to_add, used)
+                    if matched is not None and matched.route_key != old_route.route_key:
+                        self.rebind_snapshots(
+                            [old_route.route_key, old_route.legacy_route_key],
+                            matched.route_key,
+                        )
             saved_keys = {route.route_key for route in routes_to_add}
             saved_routes = [route for route in self.list_routes() if route["route_key"] in saved_keys]
             return {

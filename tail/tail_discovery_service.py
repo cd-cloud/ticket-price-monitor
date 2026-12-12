@@ -250,11 +250,13 @@ class TailDiscoveryService:
             provider_error = attempt.get("error")
             termination = attempt.get("stop_reason") or (
                 attempt.get("phase") if attempt.get("phase") in
-                {"rate_limited", "verification_timeout", "cancelled_before_query", "provider_call_budget"} else "")
+                {"rate_limited", "verification_timeout", "cancelled", "cancelled_before_query", "provider_call_budget"} else "")
             # Preserve control-plane failures independently of business filtering.
             if termination:
                 attempt["stop_reason"] = termination
-                if termination in {"rate_limited", "verification_timeout", "provider_call_budget"}:
+                if termination == "cancelled":
+                    stop_reason = stop_reason or "cancelled"
+                elif termination in {"rate_limited", "verification_timeout", "provider_call_budget"}:
                     stop_reason = termination
                     if termination == "rate_limited":
                         self.repository.set_tail_cooldown(

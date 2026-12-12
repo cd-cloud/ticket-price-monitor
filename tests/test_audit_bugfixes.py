@@ -536,7 +536,7 @@ class AuditBugfixRegressionTests(unittest.TestCase):
 
             calls: list[tuple[str, str | None]] = []
 
-            def fake_group_run(group_id: str, provider_filter: str | None = None):
+            def fake_group_run(group_id: str, provider_filter: str | None = None, **_kwargs):
                 calls.append((group_id, provider_filter))
                 return {"running": False, "saved": 2, "errors": []}
 

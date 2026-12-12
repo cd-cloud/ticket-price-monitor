@@ -66,14 +66,11 @@ class CdpChromeBackend(BrowserBackend):
             except Exception as error:
                 LOGGER.debug("cdp browser close skipped: %s", error)
         for proc in list(self._processes.values()):
-            try:
-                proc.terminate()
-            except Exception:
-                pass
+            await asyncio.to_thread(self._reap_process, proc)
         if self._playwright is not None:
             try:
-                await self._playwright.stop()
-            except Exception as error:
+                await asyncio.wait_for(self._playwright.stop(), timeout=8)
+            except BaseException as error:
                 LOGGER.debug("playwright stop skipped: %s", error)
         self._playwright = None
         self._chrome_path = None
@@ -110,11 +107,21 @@ class CdpChromeBackend(BrowserBackend):
             args.insert(1, "--headless=new")
         proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         endpoint = f"http://127.0.0.1:{port}"
-        await self._wait_for_cdp(endpoint)
-        browser = await self._playwright.chromium.connect_over_cdp(endpoint)
-        context = browser.contexts[0] if browser.contexts else await browser.new_context()
-        if extra_http_headers:
-            await context.set_extra_http_headers(extra_http_headers)
+        browser = None
+        try:
+            await self._wait_for_cdp(endpoint, proc=proc)
+            browser = await self._playwright.chromium.connect_over_cdp(endpoint)
+            context = browser.contexts[0] if browser.contexts else await browser.new_context()
+            if extra_http_headers:
+                await context.set_extra_http_headers(extra_http_headers)
+        except BaseException:
+            if browser is not None:
+                try:
+                    await asyncio.wait_for(browser.close(), timeout=5)
+                except BaseException:
+                    pass
+            await asyncio.to_thread(self._reap_process, proc)
+            raise
         self._contexts[id(context)] = context
         self._browsers[id(context)] = browser
         self._processes[id(context)] = proc
@@ -132,26 +139,44 @@ class CdpChromeBackend(BrowserBackend):
         proc = self._processes.pop(context_id, None)
         try:
             if browser is not None:
-                await browser.close()
+                await asyncio.wait_for(browser.close(), timeout=8)
             else:
-                await context.close()
-        except Exception as error:
+                await asyncio.wait_for(context.close(), timeout=8)
+        except BaseException as error:
             LOGGER.debug("cdp close skipped: %s", error)
         finally:
             self._contexts.pop(context_id, None)
             if proc is not None:
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
+                await asyncio.to_thread(self._reap_process, proc)
 
-    async def _wait_for_cdp(self, endpoint: str) -> None:
+    @staticmethod
+    def _reap_process(proc: subprocess.Popen) -> None:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            else:
+                proc.wait(timeout=1)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _probe_cdp(endpoint: str) -> bool:
+        with urllib.request.urlopen(f"{endpoint}/json/version", timeout=0.25) as response:
+            return response.status == 200
+
+    async def _wait_for_cdp(self, endpoint: str, *, proc: subprocess.Popen | None = None) -> None:
         last_error: Exception | None = None
         for _ in range(80):
+            if proc is not None and proc.poll() is not None:
+                raise RuntimeError(f"Chrome CDP process exited early with code {proc.returncode}")
             try:
-                with urllib.request.urlopen(f"{endpoint}/json/version", timeout=0.25) as response:
-                    if response.status == 200:
-                        return
+                if await asyncio.to_thread(self._probe_cdp, endpoint):
+                    return
             except Exception as exc:
                 last_error = exc
             await asyncio.sleep(0.25)

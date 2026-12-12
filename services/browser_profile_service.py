@@ -14,6 +14,7 @@ class BrowserProfileService:
     def __init__(self, *, config: AppConfig, repository: PriceRepository) -> None:
         self.config = config
         self.repository = repository
+        self.airchina_session_active = None
 
     def refresh_config(self, config: AppConfig) -> None:
         self.config = config
@@ -35,6 +36,12 @@ class BrowserProfileService:
         for provider in self.config.providers.values():
             if not self._profile_available(provider):
                 continue
+            if provider.name == "airchina" and callable(self.airchina_session_active):
+                try:
+                    if self.airchina_session_active():
+                        continue
+                except Exception:
+                    pass
             backend_order = manager.backend_names_for_provider(provider)
             if "chrome" not in backend_order:
                 continue

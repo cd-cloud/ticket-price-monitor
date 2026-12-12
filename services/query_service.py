@@ -49,6 +49,10 @@ class ProviderSnapshotResult:
         self.raw_payload = raw_payload
 
 
+class _RunCancelled(Exception):
+    """Raised when the user cancels an in-flight provider query."""
+
+
 class QueryService:
     """Runs configured price queries and persists successful snapshots."""
 
@@ -78,6 +82,7 @@ class QueryService:
         self.provider_query_timeout_seconds = provider_query_timeout_seconds
         self.last_run_summary: dict[str, Any] = self.summary_store.get()
         self._cancel_event = threading.Event()
+        self.before_airchina_fresh_query = None
 
     def request_cancel(self) -> bool:
         if not self.run_lock.locked():
@@ -85,12 +90,42 @@ class QueryService:
         self._cancel_event.set()
         return True
 
+    async def _wait_for_cancel_signal(self) -> None:
+        while not self._cancel_event.is_set():
+            await asyncio.sleep(0.1)
+
+    async def _await_with_cancel(self, coro, *, timeout_seconds: float):
+        task = asyncio.create_task(coro)
+        cancel_waiter = asyncio.create_task(self._wait_for_cancel_signal())
+        try:
+            if self._cancel_event.is_set():
+                task.cancel()
+            done, _ = await asyncio.wait(
+                {task, cancel_waiter},
+                timeout=timeout_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if task in done:
+                return task.result()
+            task.cancel()
+            try:
+                await asyncio.wait_for(task, timeout=12)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
+            if self._cancel_event.is_set():
+                raise _RunCancelled()
+            raise asyncio.TimeoutError()
+        finally:
+            cancel_waiter.cancel()
+
     async def run_once(
         self,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
-        if not self.run_lock.acquire(blocking=False):
+        if not _lock_held and not self.run_lock.acquire(blocking=False):
             return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
 
         try:
@@ -108,7 +143,8 @@ class QueryService:
             self._finish_with_setup_error(exc)
             raise
         finally:
-            self.run_lock.release()
+            if not _lock_held:
+                self.run_lock.release()
 
     async def inspect_airchina_experiment(
         self, route, *, flight_no, progress, manual_handler, cancel_event,
@@ -282,8 +318,10 @@ class QueryService:
         route_key: str,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
-        if not self.run_lock.acquire(blocking=False):
+        if not _lock_held and not self.run_lock.acquire(blocking=False):
             return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
 
         try:
@@ -304,15 +342,18 @@ class QueryService:
             self._finish_with_setup_error(exc)
             raise
         finally:
-            self.run_lock.release()
+            if not _lock_held:
+                self.run_lock.release()
 
     async def run_route_group_once(
         self,
         group_id: str,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
-        if not self.run_lock.acquire(blocking=False):
+        if not _lock_held and not self.run_lock.acquire(blocking=False):
             return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
 
         try:
@@ -333,26 +374,36 @@ class QueryService:
             self._finish_with_setup_error(exc)
             raise
         finally:
-            self.run_lock.release()
+            if not _lock_held:
+                self.run_lock.release()
 
     def run_once_blocking(
         self,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
-        return asyncio.run(self.run_once(provider_filter=provider_filter, backend_override=backend_override))
+        return asyncio.run(self.run_once(
+            provider_filter=provider_filter,
+            backend_override=backend_override,
+            _lock_held=_lock_held,
+        ))
 
     def run_route_once_blocking(
         self,
         route_key: str,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
         return asyncio.run(
             self.run_route_once(
                 route_key=route_key,
                 provider_filter=provider_filter,
                 backend_override=backend_override,
+                _lock_held=_lock_held,
             )
         )
 
@@ -361,12 +412,15 @@ class QueryService:
         group_id: str,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
         return asyncio.run(
             self.run_route_group_once(
                 group_id=group_id,
                 provider_filter=provider_filter,
                 backend_override=backend_override,
+                _lock_held=_lock_held,
             )
         )
 
@@ -467,9 +521,9 @@ class QueryService:
                                 provider_cfg,
                                 backend_override=backend_override,
                             )
-                            result = await asyncio.wait_for(
+                            result = await self._await_with_cancel(
                                 automation.query_provider(provider_name, route),
-                                timeout=timeout_seconds,
+                                timeout_seconds=timeout_seconds,
                             )
                             self._insert_snapshot(route, result)
                             saved += 1
@@ -497,6 +551,8 @@ class QueryService:
                                 route.route_key,
                                 result.price,
                             )
+                        except _RunCancelled:
+                            break
                         except asyncio.TimeoutError:
                             message = (
                                 f"provider={provider_name} route={route.route_key} failed: "
@@ -639,6 +695,8 @@ class QueryService:
                     120.0,
                     min(240.0, self._provider_query_timeout_seconds(config, provider_cfg, backend_override="chrome")),
                 )
+                if callable(self.before_airchina_fresh_query):
+                    await asyncio.to_thread(self.before_airchina_fresh_query)
                 report = await self.inspect_airchina_experiment(
                     route,
                     flight_no=None,
@@ -790,9 +848,9 @@ class QueryService:
             )
             try:
                 timeout_seconds = self._provider_query_timeout_seconds(config, provider_cfg)
-                result = await asyncio.wait_for(
+                result = await self._await_with_cancel(
                     provider_module.query(runtime, provider_cfg, route, None, []),
-                    timeout=timeout_seconds,
+                    timeout_seconds=timeout_seconds,
                 )
                 raw_payload = dict(result.extra_payload)
                 raw_payload.setdefault("final_url", result.final_url)
@@ -834,6 +892,8 @@ class QueryService:
                     route.route_key,
                     result.price,
                 )
+            except _RunCancelled:
+                break
             except asyncio.TimeoutError:
                 message = (
                     f"provider={provider_name} route={route.route_key} failed: "

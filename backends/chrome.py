@@ -73,8 +73,8 @@ class SystemChromeBackend(BrowserBackend):
     async def stop(self) -> None:
         for context in list(self._contexts.values()):
             try:
-                await context.close()
-            except Exception as error:
+                await asyncio.wait_for(context.close(), timeout=8)
+            except BaseException as error:
                 LOGGER.debug("persistent context close skipped: %s", error)
         for lock in self._profile_locks.values():
             if lock.locked():
@@ -82,8 +82,8 @@ class SystemChromeBackend(BrowserBackend):
         self._contexts.clear()
         if self._playwright is not None:
             try:
-                await self._playwright.stop()
-            except Exception as error:
+                await asyncio.wait_for(self._playwright.stop(), timeout=8)
+            except BaseException as error:
                 LOGGER.debug("playwright stop skipped: %s", error)
         self._playwright = None
         self._chrome_path = None
@@ -175,8 +175,8 @@ class SystemChromeBackend(BrowserBackend):
         if context is None:
             return
         try:
-            await context.close()
-        except Exception as error:
+            await asyncio.wait_for(context.close(), timeout=8)
+        except BaseException as error:
             LOGGER.debug("context close skipped: %s", error)
         finally:
             context_id = id(context)

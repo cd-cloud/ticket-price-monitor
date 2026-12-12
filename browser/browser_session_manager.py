@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import json
+import os
+import re
 import shutil
+import socket
+import subprocess
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
@@ -191,8 +196,8 @@ class BrowserSessionManager:
                 else self._backend_manager.active_backend
             )
             if backend:
-                await backend.close_context(context)
-        except Exception as error:
+                await asyncio.wait_for(backend.close_context(context), timeout=8)
+        except BaseException as error:
             LOGGER.debug("context close skipped: %s", error)
         finally:
             self._context_session_metadata.pop(id(context), None)
@@ -448,13 +453,13 @@ class BrowserSessionManager:
         targets.extend(default_dir / name for name in CHROME_PROFILE_SITE_DATA_FILES)
 
         for target in targets:
-            if not target.exists():
+            if not target.exists() and not target.is_symlink():
                 continue
             try:
-                if target.is_dir():
-                    shutil.rmtree(target)
-                else:
+                if target.is_symlink() or not target.is_dir():
                     target.unlink()
+                else:
+                    shutil.rmtree(target)
                 removed.append(str(target))
             except Exception as exc:
                 skipped.append(f"{target}: {exc}")
@@ -562,11 +567,57 @@ class BrowserSessionManager:
         atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
 
     @staticmethod
-    def chrome_profile_is_locked(profile_dir: Path) -> bool:
-        return any(
+    def _singleton_lock_has_live_owner(profile_dir: Path) -> bool | None:
+        lock_path = profile_dir / "SingletonLock"
+        if not lock_path.is_symlink():
+            return None
+        try:
+            target = os.readlink(lock_path)
+        except OSError:
+            return None
+        match = re.fullmatch(r"(.+)-(\d+)", target)
+        if not match or os.name != "posix":
+            return None
+        host, pid_text = match.groups()
+        if host != socket.gethostname():
+            return True
+        pid = int(pid_text)
+        if pid <= 0:
+            return None
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return None
+        try:
+            proc = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "comm="],
+                capture_output=True,
+                text=True,
+                timeout=1,
+                check=False,
+            )
+        except Exception:
+            return True
+        command = (proc.stdout or "").strip().lower()
+        if proc.returncode != 0:
+            return False
+        if not command:
+            return True
+        return "chrome" in command or "chromium" in command
+
+    @classmethod
+    def chrome_profile_is_locked(cls, profile_dir: Path) -> bool:
+        present = any(
             (profile_dir / name).exists() or (profile_dir / name).is_symlink()
             for name in CHROME_PROFILE_LOCK_FILES
         )
+        if not present:
+            return False
+        return cls._singleton_lock_has_live_owner(profile_dir) is not False
 
     @classmethod
     def _chrome_profile_is_healthy(

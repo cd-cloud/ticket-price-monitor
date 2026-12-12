@@ -332,4 +332,56 @@ def _cheapest_multi_city_match(response_store: list[dict]) -> tuple[int, int, di
 
 
 def _total_from_price_fields(price: dict) -> float:
-    return float(price.get("adultPrice", 0) or 0) + float(price.get("adultTax", 0) or 0)
+    return ctrip_itinerary.total_price(price) or 0.0
+
+
+def _extract_single_leg_matches(
+    response_store: list[dict],
+    route: RouteQuery,
+    *,
+    leg: int,
+) -> list[dict[str, object]]:
+    leg_route = RouteQuery(
+        origin=route.origin if leg == 1 else route.destination,
+        destination=route.destination if leg == 1 else route.origin,
+        departure_date=route.departure_date if leg == 1 else (route.return_date or ""),
+        route_type="one_way",
+        cabin=route.cabin,
+        transfer_policy=route.transfer_policy,
+        passengers=route.passengers,
+        preferred_airlines=route.preferred_airlines,
+    )
+    matches: list[dict[str, object]] = []
+    for item in response_store:
+        if not is_ctrip_https_url(item.get("url")) or item.get("status", 200) != 200:
+            continue
+        payload = item.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        for data_node in ctrip_itinerary.walk_data_nodes(payload):
+            for itinerary in data_node.get("flightItineraryList") or []:
+                if not isinstance(itinerary, dict):
+                    continue
+                for price in itinerary.get("priceList") or []:
+                    if not isinstance(price, dict):
+                        continue
+                    total = ctrip_itinerary.total_price(price)
+                    if total is None:
+                        continue
+                    details = ctrip_itinerary.build_itinerary_details(itinerary, price)
+                    if not details or any(int(item_leg.get("segment_index", 1) or 1) != leg for item_leg in details):
+                        continue
+                    if (
+                        details_match_single_route(details, leg_route)
+                        and ctrip_itinerary.details_match_preferences(details, leg_route)
+                    ):
+                        matches.append({"total_price": total, "details": deepcopy(details)})
+    return sorted(matches, key=lambda match: float(match["total_price"]))
+
+
+def extract_outbound_leg_matches(response_store: list[dict], route: RouteQuery) -> list[dict[str, object]]:
+    return _extract_single_leg_matches(response_store, route, leg=1)
+
+
+def extract_return_leg_matches(response_store: list[dict], route: RouteQuery) -> list[dict[str, object]]:
+    return _extract_single_leg_matches(response_store, route, leg=2)

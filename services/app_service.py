@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from logging.handlers import RotatingFileHandler
 import threading
 from pathlib import Path
 from typing import Any
@@ -66,7 +67,7 @@ def configure_logging(log_file: Path) -> None:
             handler.close()
         else:
             _install_sanitizing_filter(handler)
-    file_handler = logging.FileHandler(log_file, encoding="utf-8")
+    file_handler = RotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=2, encoding="utf-8")
     make_file_private(log_file)
     file_handler.setFormatter(formatter)
     _install_sanitizing_filter(file_handler)
@@ -107,6 +108,20 @@ class FlightPriceApplication:
         self.experimental_queries = ExperimentalQueryService(
             query_service=self.query_service, repository=self.repository, run_lock=self._run_lock,
         )
+
+        def _release_idle_airchina_session() -> None:
+            self.experimental_queries._session_runner.close_idle()
+            self.experimental_queries.experimental_sessions.mark_closed()
+
+        def _airchina_session_active() -> bool:
+            try:
+                state = str(self.experimental_queries._session_runner.snapshot().get("state") or "")
+                return state in {"opening", "in_use", "retained", "ready"}
+            except Exception:
+                return False
+
+        self.query_service.before_airchina_fresh_query = _release_idle_airchina_session
+        self.browser_profile_service.airchina_session_active = _airchina_session_active
         self.auto_query_worker = AutoQueryWorker(
             self,
             interval_hours=self.AUTO_QUERY_INTERVAL_HOURS,
@@ -118,6 +133,7 @@ class FlightPriceApplication:
             refresh_config=self.refresh_config,
             rebalance_auto_query=self.auto_query_worker.rebalance,
             auto_query_interval_hours=self.AUTO_QUERY_INTERVAL_HOURS,
+            rebind_snapshots=self.repository.rebind_route_snapshots,
         )
         self.tail_discovery_manager = TailDiscoveryManager(
             config=self.config,
@@ -223,10 +239,13 @@ class FlightPriceApplication:
         self,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
         return self.query_service.run_once_blocking(
             provider_filter=provider_filter,
             backend_override=backend_override,
+            _lock_held=_lock_held,
         )
 
     def run_route_once_blocking(
@@ -234,11 +253,14 @@ class FlightPriceApplication:
         route_key: str,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
         return self.query_service.run_route_once_blocking(
             route_key=route_key,
             provider_filter=provider_filter,
             backend_override=backend_override,
+            _lock_held=_lock_held,
         )
 
     def run_route_group_once_blocking(
@@ -246,11 +268,14 @@ class FlightPriceApplication:
         group_id: str,
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        _lock_held: bool = False,
     ) -> dict[str, Any]:
         return self.query_service.run_route_group_once_blocking(
             group_id=group_id,
             provider_filter=provider_filter,
             backend_override=backend_override,
+            _lock_held=_lock_held,
         )
 
     async def run_tail_discovery(
@@ -338,17 +363,36 @@ class FlightPriceApplication:
         return self.tail_schedule_service.delete_schedule(schedule_id)
 
     def schedule(self, provider_filter: str | None = None, interval_minutes: int | None = None) -> None:
-        scheduler = TaskScheduler(
-            timezone=self.config.timezone,
-            interval_minutes=interval_minutes or self.config.scheduler_interval_minutes,
-        )
+        if not provider_filter:
+            if not self.start_auto_query_worker():
+                logging.info("scheduler already running in another process; exiting")
+                return
+            try:
+                while self.auto_query_worker._thread and self.auto_query_worker._thread.is_alive():
+                    self.auto_query_worker._thread.join(timeout=1)
+            except KeyboardInterrupt:
+                logging.info("scheduler interrupted")
+            finally:
+                self.stop_auto_query_worker()
+            return
 
-        def job() -> None:
-            asyncio.run(self.run_once(provider_filter=provider_filter))
+        if not self.auto_query_worker.acquire_scheduler_lease():
+            logging.info("scheduler already running in another process; exiting")
+            return
+        try:
+            scheduler = TaskScheduler(
+                timezone=self.config.timezone,
+                interval_minutes=interval_minutes or self.config.scheduler_interval_minutes,
+            )
 
-        scheduler.add_price_job(job, interval_minutes=interval_minutes)
-        job()
-        scheduler.run_forever()
+            def job() -> None:
+                asyncio.run(self.run_once(provider_filter=provider_filter))
+
+            scheduler.add_price_job(job, interval_minutes=interval_minutes)
+            job()
+            scheduler.run_forever()
+        finally:
+            self.auto_query_worker._release_scheduler_lease()
 
     def report(self, route_key: str | None = None, provider: str | None = None) -> dict[str, str]:
         return self.report_service.report(route_key=route_key, provider=provider)
@@ -436,10 +480,13 @@ class FlightPriceApplication:
             "points": points,
         }
 
-    def start_auto_query_worker(self) -> None:
-        self.auto_query_worker.start()
+    def start_auto_query_worker(self) -> bool:
+        return self.auto_query_worker.start()
 
     def stop_auto_query_worker(self) -> None:
+        job_manager = getattr(getattr(self, "tail_discovery_manager", None), "job_manager", None)
+        if job_manager is not None and hasattr(job_manager, "cancel_active"):
+            job_manager.cancel_active()
         self.auto_query_worker.stop()
 
     def process_auto_queries(self) -> dict[str, Any]:
@@ -483,14 +530,19 @@ class FlightPriceApplication:
 
     def try_claim_background_query(self) -> bool:
         with self._background_dispatch_lock:
-            if self.is_query_busy():
+            if self.is_query_busy() or not self._run_lock.acquire(blocking=False):
                 return False
             self._background_query_active = True
+            self._background_lock_claimed = True
             return True
 
     def release_background_query(self) -> None:
         with self._background_dispatch_lock:
+            claimed = getattr(self, "_background_lock_claimed", False)
+            self._background_lock_claimed = False
             self._background_query_active = False
+            if claimed and self._run_lock.locked():
+                self._run_lock.release()
 
     def _profile_maintenance(self, provider_name: str, operation) -> dict[str, Any]:
         if provider_name == "airchina":

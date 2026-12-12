@@ -6,6 +6,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from playwright.async_api import Page
 
 from core.config_manager import ProviderConfig, RouteQuery
+from providers import ctrip_network_parser
 from providers import ctrip_page
 from providers import ctrip_result
 from providers.response_capture import begin_response_batch, sanitize_url
@@ -185,7 +186,7 @@ async def query_native_round_trip_offer(
     await runtime.dismiss_ctrip_login_overlays(page, provider.timeout_ms)
     await runtime.warm_ctrip_result_data(page, response_store)
     try:
-        offer = await runtime.extract_offer(provider, route, page, response_store)
+        offer = await resolve_round_trip_offer(runtime, provider, route, page, response_store)
     except Exception:
         if await ctrip_page.has_login_overlay(page):
             raise RuntimeError(login_required_message(route, page))
@@ -193,6 +194,54 @@ async def query_native_round_trip_offer(
             raise RuntimeError(no_flights_message(route, page))
         raise
     return offer, page.url, await page.title()
+
+
+async def resolve_round_trip_offer(runtime, provider: ProviderConfig, route: RouteQuery, page: Page, response_store: list[dict]):
+    try:
+        return await runtime.extract_offer(provider, route, page, response_store)
+    except Exception as exc:
+        if looks_like_rate_limit(exc):
+            raise
+        initial_error = exc
+
+    if route_prefers_international_entry(route):
+        raise initial_error
+
+    for leg in (1, 2):
+        leg_matches = (
+            ctrip_network_parser.extract_outbound_leg_matches(response_store, route)
+            if leg == 1
+            else ctrip_network_parser.extract_return_leg_matches(response_store, route)
+        )
+        if not leg_matches:
+            break
+        begin_response_batch(response_store)
+        clicked = await ctrip_page.select_outbound_flight(page, leg_matches[0]["details"], provider.timeout_ms)
+        if not clicked:
+            break
+        LOGGER.info(
+            "Ctrip domestic round-trip selected leg=%s; loading combined fares route=%s",
+            leg,
+            route.route_key,
+        )
+        await page.wait_for_timeout(1500)
+        await runtime.dismiss_ctrip_login_overlays(page, provider.timeout_ms)
+        await runtime.wait_for_results(provider, page)
+        await runtime.warm_ctrip_result_data(page, response_store)
+        try:
+            offer = await runtime.extract_offer(provider, route, page, response_store)
+        except Exception as exc:
+            if looks_like_rate_limit(exc):
+                raise
+            continue
+        if getattr(offer, "matched_quote", None) is not None:
+            offer.matched_quote["round_trip_flow"] = f"leg_{leg}_selected"
+        return offer
+
+    raise RuntimeError(
+        "Ctrip domestic round-trip requires selecting outbound (and return) flights to obtain a verified "
+        f"combined round-trip fare; no verified combined quote was received for route={route.route_key}."
+    ) from initial_error
 
 
 async def open_direct_results_page(page: Page, route: RouteQuery, timeout_ms: int) -> bool:
@@ -231,7 +280,11 @@ async def load_direct_route_offer(
             if await ctrip_page.has_login_overlay(page):
                 return None
             return None, page.url, await page.title()
-        offer = await runtime.extract_offer(provider, route, page, response_store)
+        offer = (
+            await resolve_round_trip_offer(runtime, provider, route, page, response_store)
+            if route.return_date
+            else await runtime.extract_offer(provider, route, page, response_store)
+        )
         return offer, page.url, await page.title()
     except Exception as exc:
         if looks_like_rate_limit(exc):

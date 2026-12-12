@@ -28,9 +28,13 @@ def selected_quote(route, offer):
 def _ctrip_quote_terms(route: RouteQuery, match: dict[str, Any]) -> dict[str, Any]:
     breakdown = match.get("price_breakdown") or {}
     has_explicit_tax = bool(breakdown.get("has_explicit_tax"))
-    # Ctrip priceList stores adultPrice (+ adultTax when present) per adult.
-    # For single-passenger queries we have an explicit per-person fare basis;
-    # tax_included is True when adultTax was explicitly present and summed.
+    from_units = breakdown.get("price_source") == "price_unit_sum"
+    if from_units:
+        source_field = "priceUnitList(adultPrice+adultTax)" if has_explicit_tax else "priceUnitList(adultPrice)"
+    else:
+        source_field = "adultPrice+adultTax" if has_explicit_tax else "adultPrice"
+    # Ctrip priceList stores adultPrice (+ adultTax when present) per adult,
+    # either at the top level or summed across per-segment priceUnitList entries.
     return quote_terms(
         "ctrip",
         route.passengers,
@@ -38,7 +42,7 @@ def _ctrip_quote_terms(route: RouteQuery, match: dict[str, Any]) -> dict[str, An
         price_basis="per_person",
         tax_included=True if has_explicit_tax else None,
         priced_passengers=1 if route.passengers == 1 else None,
-        source_price_field="adultPrice+adultTax" if has_explicit_tax else "adultPrice",
+        source_price_field=source_field,
     )
 
 

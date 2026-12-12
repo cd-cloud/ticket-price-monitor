@@ -266,6 +266,10 @@ class PriceRepository:
                 make_file_private(path)
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.DatabaseError:
+            pass
+        try:
             yield conn
             conn.commit()
         except BaseException:
@@ -497,6 +501,25 @@ class PriceRepository:
             rows = conn.execute(sql, params).fetchall()
 
         return [_sanitize_stored_row(dict(row)) for row in rows]
+
+    def rebind_route_snapshots(self, previous_keys: list[str | None], new_route_key: str) -> int:
+        target = str(new_route_key or "").strip()
+        if not target:
+            return 0
+        keys = list(dict.fromkeys(
+            str(key).strip()
+            for key in previous_keys
+            if key and str(key).strip() and str(key).strip() != target
+        ))
+        if not keys:
+            return 0
+        placeholders = ", ".join("?" for _ in keys)
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                f"UPDATE price_snapshots SET route_key = ? WHERE route_key IN ({placeholders})",
+                [target, *keys],
+            )
+            return int(cursor.rowcount or 0)
 
     def fetch_route_price_history(
         self,

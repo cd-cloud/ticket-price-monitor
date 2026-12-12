@@ -298,6 +298,75 @@ async def activate_round_trip(page: Page, timeout_ms: int) -> None:
     raise RuntimeError("Could not activate Ctrip round-trip tab.")
 
 
+def _flight_number_tokens(details: list[dict]) -> set[str]:
+    tokens: set[str] = set()
+    for leg in details:
+        flight_no = re.sub(r"\s+", "", str(leg.get("flight_no") or "")).upper()
+        airline = re.sub(r"\s+", "", str(leg.get("airline") or "")).upper()
+        if flight_no:
+            tokens.add(flight_no)
+        if airline and flight_no and not flight_no.startswith(airline):
+            tokens.add(f"{airline}{flight_no}")
+    return tokens
+
+
+async def _click_outbound_row(row, timeout_ms: int) -> bool:
+    for selector in [
+        ".box-operate button",
+        ".box-operate .btn-book",
+        "button:has-text('订票')",
+        "button:has-text('选购')",
+        "button:has-text('选择')",
+        ".box-operate",
+        "[class*='price-box']",
+    ]:
+        try:
+            target = row.locator(selector).first
+            if await target.is_visible(timeout=500):
+                await target.click(timeout=max(1500, timeout_ms // 8))
+                return True
+        except Exception:
+            continue
+    try:
+        await row.click(timeout=max(1500, timeout_ms // 8))
+        return True
+    except Exception:
+        return False
+
+
+async def select_outbound_flight(page: Page, details: list[dict], timeout_ms: int) -> bool:
+    tokens = _flight_number_tokens(details)
+    row_selectors = [
+        ".list-content-item-transit",
+        ".search-result-item",
+        ".box-row",
+        "div[class*='flight-item']",
+        "div[class*='flight-box']",
+    ]
+    fallback_row = None
+    for selector in row_selectors:
+        rows = page.locator(selector)
+        try:
+            count = min(await rows.count(), 25)
+        except Exception:
+            continue
+        for index in range(count):
+            row = rows.nth(index)
+            try:
+                if not await row.is_visible(timeout=300):
+                    continue
+                text = re.sub(r"\s+", "", (await row.inner_text(timeout=800)).upper())
+            except Exception:
+                continue
+            if tokens and any(token in text for token in tokens):
+                return await _click_outbound_row(row, timeout_ms)
+            if fallback_row is None and ("直飞" in text or "中转" in text or "¥" in text):
+                fallback_row = row
+    if fallback_row is not None:
+        return await _click_outbound_row(fallback_row, timeout_ms)
+    return False
+
+
 async def dismiss_login_overlays(page: Page, timeout_ms: int) -> None:
     try:
         await page.keyboard.press("Escape")
