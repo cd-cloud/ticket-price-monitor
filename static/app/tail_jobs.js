@@ -1,4 +1,12 @@
-function replaceTailMarkup(container, html) {
+import { airportCodeDisplayText } from "../airport_ui.js";
+import { fetchApi } from "./api.js";
+import { tailState } from "./store.js";
+import { ACTIVE_TAIL_JOB_STATUSES, AIRPORT_SUGGESTIONS, cabinLabel, formatCurrencyAmount, escapeHtml, notifyComplete } from "./common.js";
+import { formatQueryTime, providerLabel } from "./dashboard.js";
+import { tailConditionLabel, updateTailRunAction, updateTailResultContext, fetchTailSchedules, clearTailResultFilters, tailPlaceLabel, fetchTailCandidates } from "./tail_form.js";
+import { tailQuoteFresh, renderTailRouteTimeOverview, resetTailResultDisclosure, syncTailWorkspaceChrome, renderTailResults, tailResultConfidenceScore } from "./tail_results.js";
+import { updateWorkspaceTabs } from "./workspace.js";
+export function replaceTailMarkup(container, html) {
   if (container.innerHTML === html) return;
   const details = container.querySelectorAll?.("details[data-disclosure]") || [];
   for (const el of details) tailState.results.disclosureState.set(el.dataset.disclosure, el.open);
@@ -21,7 +29,7 @@ function replaceTailMarkup(container, html) {
 }
 
 
-async function tailGetJson(url) {
+export async function tailGetJson(url) {
   const response = await fetchApi(url, {timeoutMs: 15000});
   const data = await response.json();
   if (!response.ok) {
@@ -32,7 +40,7 @@ async function tailGetJson(url) {
   return data;
 }
 
-async function tailPostJob(url, options = {}) {
+export async function tailPostJob(url, options = {}) {
   // Disable competing actions before dispatch, not after the response arrives.
   tailState.connection.submitting = true;
   updateTailBusyControls();
@@ -60,12 +68,12 @@ async function tailPostJob(url, options = {}) {
 }
 
 
-function tailBusy() {
+export function tailBusy() {
   return Boolean(tailState.job.activeId) || tailState.connection.unknown || tailState.connection.submitting;
 }
 
 
-function updateTailBusyControls() {
+export function updateTailBusyControls() {
   const busy = tailBusy();
   document.getElementById("tailRunBtn").disabled = busy;
   document.getElementById("tailQueryFields").disabled = busy;
@@ -78,7 +86,7 @@ function updateTailBusyControls() {
 }
 
 
-function renderTailJobPicker() {
+export function renderTailJobPicker() {
   const select = document.getElementById("tailJobPicker");
   const jobs = tailState.job.selected && !tailState.job.items.some(job => job.job_id === tailState.job.selected.job_id)
     ? [tailState.job.selected, ...tailState.job.items] : tailState.job.items;
@@ -93,7 +101,7 @@ function renderTailJobPicker() {
 }
 
 
-async function selectTailJob(jobId) {
+export async function selectTailJob(jobId) {
   tailState.job.selectedId = jobId;
   if (tailState.job.activeId && tailState.job.selected?.job_id === tailState.job.activeId) renderTailJobProgress(tailState.job.selected);
   tailState.results.request++; // Invalidate stale result requests immediately.
@@ -118,7 +126,7 @@ async function selectTailJob(jobId) {
 }
 
 
-function setTailResultView(view) {
+export function setTailResultView(view) {
   tailState.results.view = view === "history" ? "history" : "current";
   if (typeof showTailError === "function") showTailError("");
   document.getElementById("tailConnectionStatus")?.toggleAttribute("hidden", !tailState.connection.unknown);
@@ -165,7 +173,7 @@ function setTailResultView(view) {
 }
 
 
-function updateTailPagination() {
+export function updateTailPagination() {
   document.getElementById("tailLoadMoreBtn").hidden = !tailState.results.hasMore;
   document.getElementById("tailPageNote").textContent = tailState.results.hasMore
     ? `已加载 ${tailState.results.items.length} 条，尚有更多。筛选和排序仅作用于已加载报价。`
@@ -173,7 +181,7 @@ function updateTailPagination() {
 }
 
 
-async function initializeTailWorkspace() {
+export async function initializeTailWorkspace() {
   // Fail closed during boot: a page reload must not allow a second job before
   // the server has confirmed whether one is still running.
   tailState.connection.unknown = true;
@@ -193,7 +201,7 @@ async function initializeTailWorkspace() {
   }
 }
 
-function pollTailDiscoveryJob(jobId, immediate = false) {
+export function pollTailDiscoveryJob(jobId, immediate = false) {
   if (!jobId || tailState.job.activeId !== jobId) return;
   if (tailState.job.activeTimer) clearTimeout(tailState.job.activeTimer);
   tailState.job.activeTimer = setTimeout(async () => {
@@ -236,13 +244,13 @@ function pollTailDiscoveryJob(jobId, immediate = false) {
   }, immediate ? 0 : Math.min(30000, 3500 * 2 ** Math.min(tailState.job.pollFailures, 3)));
 }
 
-function tailActiveContext(job) {
+export function tailActiveContext(job) {
   if (![...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(job.status)) return "";
   const elsewhere = tailState.results.view === "history" || tailState.job.selectedId !== job.job_id;
   return `<p class="tail-active-context">后台执行：${escapeHtml(tailConditionLabel(job.payload))}${elsewhere ? "；下方结果另有所属。" : ""}</p>`;
 }
 
-function renderTailJobProgress(job) {
+export function renderTailJobProgress(job) {
   const container = document.getElementById("tailJobSummary");
   if (!container) return;
   if (!job) { container.hidden = true; return; }
@@ -309,7 +317,7 @@ function renderTailJobProgress(job) {
   updateTailResultContext();
 }
 
-function renderTailPriorities(policy, inline = false) {
+export function renderTailPriorities(policy, inline = false) {
   if (policy.ranking !== "contextual_history_v1") return "";
   const pending = policy.next_candidates || [];
   const rows = (pending.length ? pending : (policy.priority_trace || []).slice(-10)).slice(0, 10);
@@ -326,7 +334,7 @@ function renderTailPriorities(policy, inline = false) {
     <summary>历史优先级与调用预算（规则估计，非可售保证）</summary>${content}</details>`;
 }
 
-function renderTailBatchProgress(job, container) {
+export function renderTailBatchProgress(job, container) {
   const progress = job.progress || job.result?.progress || {};
   const children = job.result?.children || progress.children || [];
   const active = [...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(job.status);
@@ -387,7 +395,7 @@ function renderTailBatchProgress(job, container) {
       <p class="muted">使用原任务条件，预算按平台分别计算；不会使用上方尚未提交的新条件。</p></details>` : ""}`);
 }
 
-function renderTailJobCandidate(item) {
+export function renderTailJobCandidate(item) {
   const destination = String(item.destination || "").toUpperCase();
   const status = String(item.status || "pending");
   const label = tailAttemptStatusLabel(status);
@@ -402,7 +410,7 @@ function renderTailJobCandidate(item) {
   `;
 }
 
-function tailJobStatusLabel(status) {
+export function tailJobStatusLabel(status) {
   return {
     queued: "排队中",
     running: "查询中",
@@ -417,7 +425,7 @@ function tailJobStatusLabel(status) {
   }[status] || status || "-";
 }
 
-function tailAttemptStatusLabel(status) {
+export function tailAttemptStatusLabel(status) {
   return {
     matched: "已命中",
     saved: "已保存",
@@ -434,7 +442,7 @@ function tailAttemptStatusLabel(status) {
   }[status] || status || "-";
 }
 
-function tailAttemptPhaseLabel(phase) {
+export function tailAttemptPhaseLabel(phase) {
   return {
     no_transfer_match: "未找到指定中转",
     no_via_transfer: "有航班但不经过中转点",
@@ -457,7 +465,7 @@ function tailAttemptPhaseLabel(phase) {
   }[phase] || phase || "";
 }
 
-function updateTailCancelButton(job) {
+export function updateTailCancelButton(job) {
   const button = document.getElementById("tailCancelBtn");
   if (!button) return;
   const active = Boolean(job?.job_id) && [...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(job.status);
@@ -466,7 +474,7 @@ function updateTailCancelButton(job) {
   button.textContent = job?.status === "cancelling" ? "正在停止…" : "停止查询";
 }
 
-async function fetchTailResults({append = false, background = false} = {}) {
+export async function fetchTailResults({append = false, background = false} = {}) {
   if (!document.getElementById("tailResults")) return;
   const requestId = ++tailState.results.request;
   const view = tailState.results.view, jobId = tailState.job.selectedId;
@@ -512,7 +520,7 @@ async function fetchTailResults({append = false, background = false} = {}) {
   }
 }
 
-async function fetchTailJobs() {
+export async function fetchTailJobs() {
   const data = await tailGetJson("/api/tail-discovery/jobs?limit=20");
   tailState.job.items = data.jobs || [];
   if (!tailState.job.selectedId && tailState.job.items.length) {
@@ -524,13 +532,13 @@ async function fetchTailJobs() {
   updateWorkspaceTabs();
 }
 
-async function fetchTailHistoryJobs() {
+export async function fetchTailHistoryJobs() {
   const data = await tailGetJson("/api/tail-discovery/jobs?limit=100");
   tailState.job.historyItems = data.jobs || [];
   renderTailHistoryJobs();
 }
 
-function tailHistoryEffectiveCandidates(job) {
+export function tailHistoryEffectiveCandidates(job) {
   const sources = [job.result?.effective_candidates, job.progress?.effective_candidates, job.result?.progress?.effective_candidates];
   for (const source of sources) {
     if (Array.isArray(source)) return source.length;
@@ -540,7 +548,7 @@ function tailHistoryEffectiveCandidates(job) {
   return null;
 }
 
-function tailHistoryScopeLabel(job) {
+export function tailHistoryScopeLabel(job) {
   const payload = job.payload || {};
   const scope = payload.search_scope || "candidates";
   if (scope === "open") return "开放目的地发现";
@@ -550,11 +558,11 @@ function tailHistoryScopeLabel(job) {
   return effective ? `实际查询 ${effective} 个城市` : `${fallback} 个尾段城市`;
 }
 
-function tailHistorySavedCount(job) {
+export function tailHistorySavedCount(job) {
   return job.result?.saved ?? job.progress?.saved ?? 0;
 }
 
-function tailHistoryResultState(job) {
+export function tailHistoryResultState(job) {
   const status = String(job.status || "");
   const saved = tailHistorySavedCount(job);
   if (["cancelled", "cancelling"].includes(status)) {
@@ -571,13 +579,13 @@ function tailHistoryResultState(job) {
   return { label: "无报价", tone: "quiet" };
 }
 
-function tailHistoryCityName(code) {
+export function tailHistoryCityName(code) {
   const entries = typeof AIRPORT_SUGGESTIONS === "undefined" ? [] : AIRPORT_SUGGESTIONS;
   const entry = entries.find(item => item.code === String(code || "").toUpperCase());
   return entry ? entry.city : String(code || "");
 }
 
-function tailHistoryDestinationPreview(payload) {
+export function tailHistoryDestinationPreview(payload) {
   const scope = payload.search_scope || "candidates";
   if (scope === "open") return "开放目的地发现";
   const cities = (Array.isArray(payload.candidates) ? payload.candidates : []).map(tailHistoryCityName).filter(Boolean);
@@ -586,7 +594,7 @@ function tailHistoryDestinationPreview(payload) {
   return scope === "hybrid" ? `开放发现 + ${preview}` : preview;
 }
 
-function tailHistoryConditionsSnapshot(payload) {
+export function tailHistoryConditionsSnapshot(payload) {
   const scope = payload.search_scope || "candidates";
   const scopeText = { candidates: "指定城市", open: "开放发现（非全量）", hybrid: "开放发现 + 定向补查" }[scope] || scope;
   const feizhuText = payload.provider === "both"
@@ -605,14 +613,14 @@ function tailHistoryConditionsSnapshot(payload) {
   return `<dl class="tail-history-conditions">${items.map(([term, value]) => `<div><dt>${escapeHtml(term)}</dt><dd>${escapeHtml(String(value))}</dd></div>`).join("")}</dl>`;
 }
 
-function tailHistorySortKey(job, field) {
+export function tailHistorySortKey(job, field) {
   const payload = job.payload || {};
   if (field === "origin") return tailPlaceLabel(payload.origin) || "";
   if (field === "transfer") return tailPlaceLabel(payload.transfer) || "";
   return payload.departure_date || "9999-12-31";
 }
 
-function sortTailHistoryJobs(jobs) {
+export function sortTailHistoryJobs(jobs) {
   const field = tailState.results.historySort || "date";
   const fields = field === "origin" ? ["origin", "transfer", "date"]
     : field === "transfer" ? ["transfer", "origin", "date"]
@@ -627,7 +635,7 @@ function sortTailHistoryJobs(jobs) {
   });
 }
 
-function renderTailHistoryJobs() {
+export function renderTailHistoryJobs() {
   const panel = document.getElementById("tailHistoryPanel");
   if (!panel) return;
   const jobs = tailState.job.historyItems || [];
@@ -643,18 +651,18 @@ function renderTailHistoryJobs() {
     <div class="tail-history-list">${groupTailHistoryJobs(sortTailHistoryJobs(jobs)).map(renderTailHistoryGroup).join("")}</div>`;
 }
 
-function tailHistoryPriceText(value) {
+export function tailHistoryPriceText(value) {
   const minPrice = Number(value);
   return Number.isFinite(minPrice) && minPrice > 0
     ? `最低 ¥${Number.isInteger(minPrice) ? minPrice : minPrice.toFixed(2)}` : "暂无最低价";
 }
 
-function tailHistoryGroupKey(job) {
+export function tailHistoryGroupKey(job) {
   const payload = job.payload || {};
   return [payload.origin || "", payload.transfer || "", payload.departure_date || ""].join("|");
 }
 
-function groupTailHistoryJobs(jobs) {
+export function groupTailHistoryJobs(jobs) {
   const groups = new Map();
   for (const job of jobs) {
     const key = tailHistoryGroupKey(job);
@@ -664,7 +672,7 @@ function groupTailHistoryJobs(jobs) {
   return [...groups.values()];
 }
 
-function tailHistoryGroupState(jobs) {
+export function tailHistoryGroupState(jobs) {
   const totalSaved = jobs.reduce((sum, job) => sum + tailHistorySavedCount(job), 0);
   const hasMinPrice = jobs.some(job => Number(job.min_price) > 0);
   if (totalSaved > 0) return { label: hasMinPrice ? `有报价 · 共保存 ${totalSaved} 条` : `已保存 ${totalSaved} 条`, tone: "good" };
@@ -674,7 +682,7 @@ function tailHistoryGroupState(jobs) {
   return { label: "无报价", tone: "quiet" };
 }
 
-function renderTailHistoryGroup(jobs) {
+export function renderTailHistoryGroup(jobs) {
   if (jobs.length === 1) return renderTailHistoryJob(jobs[0]);
   const payload = jobs[0].payload || {};
   const route = `${tailPlaceLabel(payload.origin)} → ${tailPlaceLabel(payload.transfer)}`;
@@ -695,7 +703,7 @@ function renderTailHistoryGroup(jobs) {
   </details>`;
 }
 
-function renderTailHistoryJob(job) {
+export function renderTailHistoryJob(job) {
   const payload = job.payload || {};
   const progress = job.progress || {};
   const status = String(job.status || "unknown");
@@ -723,7 +731,7 @@ function renderTailHistoryJob(job) {
   </details>`;
 }
 
-async function loadTailHistoryJobResults(details) {
+export async function loadTailHistoryJobResults(details) {
   if (!details || details.dataset.loaded === "true") return;
   const jobId = details.dataset.jobId;
   const target = details.querySelector(".tail-history-job-results");
@@ -745,13 +753,13 @@ async function loadTailHistoryJobResults(details) {
   }
 }
 
-function showTailError(message) {
+export function showTailError(message) {
   const el = document.getElementById("tailActionError");
   if (el) { el.textContent = message; el.hidden = !message; }
   if (message) notifyComplete(message, {kind: "warning", durationMs: 5200});
 }
 
-function startTailJobPolling(job, immediate = true) {
+export function startTailJobPolling(job, immediate = true) {
   tailState.connection.submitting = false;
   tailState.job.activeId = job.job_id || "";
   tailState.job.selectedId = tailState.job.activeId;
@@ -770,7 +778,7 @@ function startTailJobPolling(job, immediate = true) {
   pollTailDiscoveryJob(tailState.job.activeId, immediate);
 }
 
-async function handleTailJobAction(action, jobId) {
+export async function handleTailJobAction(action, jobId) {
   if (!jobId) return;
   const restart = ["resume", "refresh", "explore"].includes(action);
   const data = await tailPostJob(`/api/tail-discovery/jobs/${encodeURIComponent(jobId)}/${restart ? "restart" : action}`, {
@@ -782,7 +790,7 @@ async function handleTailJobAction(action, jobId) {
   fetchTailJobs().catch(() => {});
 }
 
-async function resumeLatestTailJob() {
+export async function resumeLatestTailJob() {
   const data = await tailGetJson("/api/tail-discovery/jobs/latest");
   const job = data.job;
   tailState.connection.unknown = false;
@@ -798,7 +806,7 @@ async function resumeLatestTailJob() {
   }
 }
 
-function updateTailDateFilter(results) {
+export function updateTailDateFilter(results) {
   const select = document.getElementById("tailDateFilter");
   if (!select) return;
   const previous = select.value;
@@ -810,7 +818,7 @@ function updateTailDateFilter(results) {
   select.value = previous;
 }
 
-function compareTailResults(left, right) {
+export function compareTailResults(left, right) {
   if (left.currency !== right.currency) return String(left.currency || "CNY").localeCompare(String(right.currency || "CNY"));
   const sortMode = document.getElementById("tailSortSelect")?.value || "price";
   if (sortMode === "time") {

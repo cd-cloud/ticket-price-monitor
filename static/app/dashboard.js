@@ -1,4 +1,11 @@
-function formatQueryTime(value) {
+import { airportCodeDisplayText, airportShortLabel } from "../airport_ui.js";
+import { responseErrorMessage, fetchApi } from "./api.js";
+import { dashboardState, workspaceState, tailState } from "./store.js";
+import { STATUS_LABELS, ACTIVE_TAIL_JOB_STATUSES, cabinLabel, formatCurrencyAmount, transferPolicyLabel, cleanDisplayText, escapeHtml, notifyComplete, renderSessionHints } from "./common.js";
+import { syncProviderCapabilities } from "./route_form.js";
+import { updateTailFormSummary, updateTailSearchScope } from "./tail_form.js";
+import { updateWorkspaceTabs } from "./workspace.js";
+export function formatQueryTime(value) {
   if (!value) return "-";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
@@ -13,7 +20,7 @@ function formatQueryTime(value) {
   }).format(date).replace(/\//g, "-");
 }
 
-function formatQueryDate(value) {
+export function formatQueryDate(value) {
   if (!value) return "-";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value).slice(0, 10) || value;
@@ -25,7 +32,7 @@ function formatQueryDate(value) {
   }).format(date).replace(/\//g, "-");
 }
 
-function providerLabel(value) {
+export function providerLabel(value) {
   const labels = {
     ctrip: "携程",
     feizhu: "飞猪",
@@ -37,7 +44,7 @@ function providerLabel(value) {
   return labels[key] || value || "-";
 }
 
-function formatTimeUntil(value) {
+export function formatTimeUntil(value) {
   if (!value) return "-";
   const target = new Date(value);
   if (Number.isNaN(target.getTime())) return "-";
@@ -51,7 +58,7 @@ function formatTimeUntil(value) {
   return `${hours} 小时 ${minutes} 分钟后`;
 }
 
-function formatAutoQueryStatus(item) {
+export function formatAutoQueryStatus(item) {
   if (item.is_expired) {
     return '<span class="auto-badge off">已停用（日期已过）</span>';
   }
@@ -67,14 +74,14 @@ function formatAutoQueryStatus(item) {
   `;
 }
 
-function taskMatchesView(task) {
+export function taskMatchesView(task) {
   if (dashboardState.activeTaskView === "auto") return Boolean(task.auto_query_enabled) && !task.is_expired;
   if (dashboardState.activeTaskView === "multi_city") return task.route_type === "multi_city";
   if (dashboardState.activeTaskView === "unqueried") return !task.latest_price && !task.stale_latest_price && !task.is_expired;
   return true;
 }
 
-function taskFlightSummary(task) {
+export function taskFlightSummary(task) {
   if (task.route_type === "multi_city") {
     const segmentCount = task.segment_count || task.multi_city_segments?.length || 0;
     return `${segmentCount || "-"} 段行程`;
@@ -86,20 +93,20 @@ function taskFlightSummary(task) {
   return parts.join(" · ") || "-";
 }
 
-function routeCodeDisplay(origin, destination) {
+export function routeCodeDisplay(origin, destination) {
   return `${airportCodeDisplayText(origin)} → ${airportCodeDisplayText(destination)}`;
 }
 
-function compactAirportLabel(code) {
+export function compactAirportLabel(code) {
   if (typeof airportShortLabel === "function") return airportShortLabel(code);
   return airportCodeDisplayText(code);
 }
 
-function compactRouteCodeDisplay(origin, destination) {
+export function compactRouteCodeDisplay(origin, destination) {
   return `${compactAirportLabel(origin)} → ${compactAirportLabel(destination)}`;
 }
 
-function multiCityChainLabel(segments, labelFn) {
+export function multiCityChainLabel(segments, labelFn) {
   const codes = [];
   for (const segment of segments) {
     const origin = labelFn(segment.origin);
@@ -113,7 +120,7 @@ function multiCityChainLabel(segments, labelFn) {
   return codes.join(" → ");
 }
 
-function taskRouteDisplay(task) {
+export function taskRouteDisplay(task) {
   if (task.route_type === "multi_city") {
     const segments = task.multi_city_segments || task.segments || [];
     if (segments.length) return multiCityChainLabel(segments, compactAirportLabel);
@@ -122,7 +129,7 @@ function taskRouteDisplay(task) {
   return compactRouteCodeDisplay(task.origin, task.destination);
 }
 
-function taskRouteFullDisplay(task) {
+export function taskRouteFullDisplay(task) {
   if (task.route_type === "multi_city") {
     const segments = task.multi_city_segments || task.segments || [];
     if (segments.length) return multiCityChainLabel(segments, airportCodeDisplayText);
@@ -131,7 +138,7 @@ function taskRouteFullDisplay(task) {
   return routeCodeDisplay(task.origin, task.destination);
 }
 
-function detailButton(task) {
+export function detailButton(task) {
   const hasDetails = (task.lowest_flight_details || []).length || task.lowest_flight_no || task.lowest_departure_time || task.latest_price || task.stale_latest_price;
   if (!hasDetails) return '<span class="muted">暂无详情</span>';
   return `
@@ -141,7 +148,7 @@ function detailButton(task) {
   `;
 }
 
-function formatFlightDetails(task) {
+export function formatFlightDetails(task) {
   const details = task.lowest_flight_details || [];
   if (!details.length) return "";
   const rows = details.map((detail, index) => {
@@ -180,7 +187,7 @@ function formatFlightDetails(task) {
   `;
 }
 
-function formatBestFlight(task) {
+export function formatBestFlight(task) {
   if (task.route_type === "multi_city") {
     const segmentCount = task.segment_count || task.multi_city_segments?.length || 0;
     const summary = taskRouteDisplay(task);
@@ -207,13 +214,13 @@ function formatBestFlight(task) {
   `;
 }
 
-function hideTaskDetailDrawer(drawer) {
+export function hideTaskDetailDrawer(drawer) {
   const returnFocus = drawer.returnFocus;
   drawer.hidden = true;
   if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
 }
 
-function ensureTaskDetailDrawer() {
+export function ensureTaskDetailDrawer() {
   if (document.getElementById("taskDetailDrawer")) return;
   const drawer = document.createElement("aside");
   drawer.id = "taskDetailDrawer";
@@ -259,7 +266,7 @@ function ensureTaskDetailDrawer() {
   document.body.appendChild(drawer);
 }
 
-function renderPriceHistorySparkline(points, targetPrice = null) {
+export function renderPriceHistorySparkline(points, targetPrice = null) {
   const valid = (points || []).filter((item) => (
     item && item.price !== null && item.price !== undefined && item.price !== "" && Number.isFinite(Number(item.price))
   ));
@@ -331,9 +338,9 @@ function renderPriceHistorySparkline(points, targetPrice = null) {
   `;
 }
 
-let taskDetailRequestId = 0;
+export let taskDetailRequestId = 0;
 
-function showTaskDetail(routeKey, provider) {
+export function showTaskDetail(routeKey, provider) {
   ensureTaskDetailDrawer();
   const drawer = document.getElementById("taskDetailDrawer");
   const task = (dashboardState.data.tasks || []).find((item) => item.route_key === routeKey && item.provider === provider);
@@ -413,16 +420,16 @@ function showTaskDetail(routeKey, provider) {
     });
 }
 
-function routeLabel(route) {
+export function routeLabel(route) {
   return taskRouteDisplay(route);
 }
 
-function statusBadge(status, error) {
+export function statusBadge(status, error) {
   const [label, className] = STATUS_LABELS[status] || STATUS_LABELS.idle;
   return `<span class="status-badge ${className}">${label}</span>`;
 }
 
-function renderProviderOptions(providers) {
+export function renderProviderOptions(providers) {
   const container = document.getElementById("providerCheckboxes");
   const filter = document.getElementById("providerFilter");
   const selectedFilter = filter.value;
@@ -454,7 +461,7 @@ function renderProviderOptions(providers) {
   filter.value = selectedFilter;
 }
 
-function renderCabinOptions(cabins) {
+export function renderCabinOptions(cabins) {
   const select = document.getElementById("cabinSelect");
   const filter = document.getElementById("cabinFilter");
   const selected = select.value;
@@ -478,7 +485,7 @@ function renderCabinOptions(cabins) {
   filter.value = selectedFilter;
 }
 
-function filteredTasks(tasks) {
+export function filteredTasks(tasks) {
   const providerFilter = document.getElementById("providerFilter").value;
   const cabinFilter = document.getElementById("cabinFilter").value;
   const search = document.getElementById("routeSearchInput").value.trim().toLowerCase();
@@ -491,7 +498,7 @@ function filteredTasks(tasks) {
   });
 }
 
-function taskSearchText(task) {
+export function taskSearchText(task) {
   const segments = task.route_type === "multi_city" ? (task.multi_city_segments || []) : [];
   const segmentText = segments
     .map((segment) => `${segment.origin} ${segment.destination} ${airportCodeDisplayText(segment.origin)} ${airportCodeDisplayText(segment.destination)}`)
@@ -508,7 +515,7 @@ function taskSearchText(task) {
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
-function renderTaskSummary(tasks) {
+export function renderTaskSummary(tasks) {
   const container = document.getElementById("taskSummary");
   if (!container) return;
   const total = tasks.length;
@@ -528,7 +535,7 @@ function renderTaskSummary(tasks) {
   `;
 }
 
-function renderPriceChangePill(task) {
+export function renderPriceChangePill(task) {
   const direction = task.latest_price_delta_direction;
   const delta = Number(task.latest_price_delta_amount || 0);
   if (!direction) return "";
@@ -543,14 +550,14 @@ function renderPriceChangePill(task) {
   return `<span class="price-change-pill ${escapeHtml(direction)}">${label} ${sign}${delta.toFixed(0)}</span>`;
 }
 
-function progressPercent(progress) {
+export function progressPercent(progress) {
   const total = Number(progress?.total_targets || 0);
   const completed = Number(progress?.completed_targets || 0);
   if (!total) return 0;
   return Math.max(0, Math.min(100, Math.round((completed / total) * 100)));
 }
 
-function renderRunProgressSummary(progress = {}) {
+export function renderRunProgressSummary(progress = {}) {
   const container = document.getElementById("runProgressSummary");
   if (!container) return;
   const cancelBtn = document.getElementById("cancelRunBtn");
@@ -612,7 +619,7 @@ function renderRunProgressSummary(progress = {}) {
   `;
 }
 
-function renderResultChangeSummary(feedback = {}) {
+export function renderResultChangeSummary(feedback = {}) {
   const container = document.getElementById("resultChangeSummary");
   if (!container) return;
   const changes = feedback.changes || {};
@@ -665,7 +672,7 @@ function renderResultChangeSummary(feedback = {}) {
   `;
 }
 
-function ensureTaskViewTabs() {
+export function ensureTaskViewTabs() {
   if (document.getElementById("taskViewTabs")) return;
   const filters = document.querySelector(".filters");
   if (!filters) return;
@@ -689,7 +696,7 @@ function ensureTaskViewTabs() {
   });
 }
 
-function renderTaskViewTabs(tasks) {
+export function renderTaskViewTabs(tasks) {
   ensureTaskViewTabs();
   const tabs = document.getElementById("taskViewTabs");
   if (!tabs) return;
@@ -708,7 +715,7 @@ function renderTaskViewTabs(tasks) {
   });
 }
 
-function collapseTaskGroups(tasks) {
+export function collapseTaskGroups(tasks) {
   const rows = [];
   const groups = new Map();
   for (const task of tasks) {
@@ -734,7 +741,7 @@ function collapseTaskGroups(tasks) {
   return rows;
 }
 
-function taskComparisonKey(task) {
+export function taskComparisonKey(task) {
   const required = ["currency", "passengers", "cabin", "departure_date", "route_type", "transfer_policy"];
   if (required.some((field) => task[field] === null || task[field] === undefined || task[field] === "")) return null;
   if (!Array.isArray(task.preferred_airlines)) return null;
@@ -753,7 +760,7 @@ function taskComparisonKey(task) {
   ].join("|");
 }
 
-function summarizeTaskGroup(group) {
+export function summarizeTaskGroup(group) {
   const tasks = group.tasks || [];
   const priced = tasks.filter((task) => {
     if (task.latest_price === null || task.latest_price === undefined || task.latest_price === "") return false;
@@ -778,7 +785,7 @@ function summarizeTaskGroup(group) {
   };
 }
 
-function groupProviderNames(routes) {
+export function groupProviderNames(routes) {
   const providers = [];
   for (const route of routes || []) {
     for (const provider of route.providers || []) {
@@ -788,7 +795,7 @@ function groupProviderNames(routes) {
   return providers;
 }
 
-function groupStatusBadge(summary) {
+export function groupStatusBadge(summary) {
   if (summary.errors.length) return statusBadge("error");
   if (summary.priced.length && !summary.comparable) return statusBadge("warning");
   if (summary.best) return statusBadge("ok");
@@ -797,7 +804,7 @@ function groupStatusBadge(summary) {
   return statusBadge("idle");
 }
 
-function renderTaxScopePill(task) {
+export function renderTaxScopePill(task) {
   if (!task) return "";
   if (task.quote_terms?.tax_included === false || (task.provider === "airchina" && task.latest_price)) {
     return '<span class="price-change-pill tax-excluded">不含税起价</span>';
@@ -805,7 +812,7 @@ function renderTaxScopePill(task) {
   return "";
 }
 
-function renderAirChinaGateBanner(policy) {
+export function renderAirChinaGateBanner(policy) {
   const banner = document.getElementById("airchinaGateBanner");
   if (!banner) return;
   if (!policy || !policy.paused) {
@@ -834,7 +841,7 @@ function renderAirChinaGateBanner(policy) {
   `;
 }
 
-function renderTargetPricePill(task) {
+export function renderTargetPricePill(task) {
   if (task.target_price == null) return "";
   const targetText = escapeHtml(formatCurrencyAmount(task.target_currency || "CNY", task.target_price));
   if (task.target_currency_mismatch) {
@@ -846,7 +853,7 @@ function renderTargetPricePill(task) {
   return `<span class="muted target-hint">目标 ${targetText}</span>`;
 }
 
-function toggleTaskGroupExpanded(groupKey) {
+export function toggleTaskGroupExpanded(groupKey) {
   if (!groupKey) return;
   if (!(dashboardState.expandedTaskGroups instanceof Set)) {
     dashboardState.expandedTaskGroups = new Set();
@@ -860,7 +867,7 @@ function toggleTaskGroupExpanded(groupKey) {
   renderTasks(dashboardState.data.tasks || []);
 }
 
-function taskDateText(task) {
+export function taskDateText(task) {
   if (task.route_type === "multi_city") {
     if (task.itinerary_summary) return task.itinerary_summary;
     const segments = task.multi_city_segments || task.segments || [];
@@ -874,12 +881,12 @@ function taskDateText(task) {
     : (task.departure_date || "-");
 }
 
-function taskTripTypeLabel(task) {
+export function taskTripTypeLabel(task) {
   if (task.route_type === "multi_city") return "多程";
   return task.return_date ? "往返" : "单程";
 }
 
-function renderTaskErrorSnippet(task) {
+export function renderTaskErrorSnippet(task) {
   if (!task.last_error) return "";
   const full = String(task.last_error);
   const short = full.length > 72 ? `${full.slice(0, 72)}...` : full;
@@ -889,7 +896,7 @@ function renderTaskErrorSnippet(task) {
   return `<div class="task-error-note" title="${escapeHtml(full)}">${escapeHtml(short)}${actionLink}</div>`;
 }
 
-function renderTaskAutoCell(task) {
+export function renderTaskAutoCell(task) {
   if (task.is_expired) return formatAutoQueryStatus(task);
   return `
     <div class="task-auto-cell">
@@ -901,7 +908,7 @@ function renderTaskAutoCell(task) {
   `;
 }
 
-function renderTaskRow(task) {
+export function renderTaskRow(task) {
   const row = document.createElement("tr");
   row.setAttribute("role", "row");
   if (task.target_price_hit) row.className = "target-hit-row";
@@ -955,7 +962,7 @@ function renderTaskRow(task) {
   return row;
 }
 
-function renderTaskGroupRow(group) {
+export function renderTaskGroupRow(group) {
   const summary = summarizeTaskGroup(group);
   const sampleTask = summary.tasks[0] || {};
   const best = summary.best;
@@ -1017,7 +1024,7 @@ function renderTaskGroupRow(group) {
   return row;
 }
 
-function renderTaskGroupDetailRow(group) {
+export function renderTaskGroupDetailRow(group) {
   const summary = summarizeTaskGroup(group);
   const detailRows = summary.tasks.map((task) => `
     <div class="multi-city-detail-row${task.target_price_hit ? " target-hit-row" : ""}" role="group">
@@ -1050,7 +1057,7 @@ function renderTaskGroupDetailRow(group) {
   return detailRow;
 }
 
-function renderTasks(tasks) {
+export function renderTasks(tasks) {
   const filtered = filteredTasks(tasks);
   const displayRows = collapseTaskGroups(filtered);
   const body = document.getElementById("taskTableBody");
@@ -1103,7 +1110,7 @@ function renderTasks(tasks) {
   }
 }
 
-function groupRoutesForDisplay(routes) {
+export function groupRoutesForDisplay(routes) {
   const groups = new Map();
   for (const route of routes || []) {
     const key = route.group_id || route.route_key;
@@ -1119,7 +1126,7 @@ function groupRoutesForDisplay(routes) {
   return Array.from(groups.values());
 }
 
-function renderRoutes(routes) {
+export function renderRoutes(routes) {
   const container = document.getElementById("routeList");
   const signature = JSON.stringify(routes || []);
   if (signature === dashboardState.routeRenderSignature) return;
@@ -1222,7 +1229,7 @@ function renderRoutes(routes) {
   }
 }
 
-function renderGlobalRunStatus(progress = {}) {
+export function renderGlobalRunStatus(progress = {}) {
   const badge = document.getElementById("globalRunStatus");
   if (!badge) return;
   const tailRunning = typeof tailState !== "undefined"
@@ -1242,7 +1249,7 @@ function renderGlobalRunStatus(progress = {}) {
   }
 }
 
-function renderDashboard(data) {
+export function renderDashboard(data) {
   dashboardState.data = data;
   const optionsSignature = JSON.stringify({
     providers: data.provider_options || [],
@@ -1319,7 +1326,7 @@ function renderDashboard(data) {
   if (reloadBtn && !reloadBtn.dataset.busy) reloadBtn.disabled = false;
 }
 
-async function fetchDashboard() {
+export async function fetchDashboard() {
   const currentProvider = document.getElementById("providerFilter").value;
   const currentCabin = document.getElementById("cabinFilter").value;
   const currentSearch = document.getElementById("routeSearchInput").value;
@@ -1335,9 +1342,9 @@ async function fetchDashboard() {
   renderTasks(dashboardState.data.tasks || []);
 }
 
-let cachedLogLines = [];
+export let cachedLogLines = [];
 
-function renderLogLines() {
+export function renderLogLines() {
   const logBox = document.getElementById("logBox");
   if (!logBox) return;
   const keyword = (document.getElementById("logFilterInput")?.value || "").trim().toLowerCase();
@@ -1363,7 +1370,7 @@ function renderLogLines() {
   logBox.scrollTop = 0;
 }
 
-async function fetchLog() {
+export async function fetchLog() {
   const logBox = document.getElementById("logBox");
   if (!logBox) return;
   try {
@@ -1377,7 +1384,7 @@ async function fetchLog() {
   }
 }
 
-async function runAction(url, successMessage = "操作已完成") {
+export async function runAction(url, successMessage = "操作已完成") {
   const response = await fetchApi(url, { method: "POST" });
   if (!response.ok) {
     throw new Error(await responseErrorMessage(response, "操作失败"));
@@ -1389,7 +1396,7 @@ async function runAction(url, successMessage = "操作已完成") {
   return result;
 }
 
-async function runAsyncQuery(url, successMessage, fallbackMessage = "查询启动失败") {
+export async function runAsyncQuery(url, successMessage, fallbackMessage = "查询启动失败") {
   const response = await fetchApi(url, { method: "POST" });
   if (!response.ok) {
     throw new Error(await responseErrorMessage(response, fallbackMessage));
@@ -1400,12 +1407,12 @@ async function runAsyncQuery(url, successMessage, fallbackMessage = "查询启�
   scheduleDashboardPolling(1200);
 }
 
-function scheduleDashboardPolling(delayMs = 4000) {
+export function scheduleDashboardPolling(delayMs = 4000) {
   window.clearTimeout(dashboardState.pollTimer);
   dashboardState.pollTimer = window.setTimeout(pollDashboardLoop, delayMs);
 }
 
-async function pollDashboardLoop() {
+export async function pollDashboardLoop() {
   if (dashboardState.pollInFlight) return;
   if (typeof document !== "undefined" && document.hidden) {
     scheduleDashboardPolling(10000);

@@ -3,22 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const sourceFiles = [
-  '../static/app/api.js',
-  '../static/app/store.js',
-  '../static/app/common.js',
-  '../static/app/route_form.js',
-  '../static/app/dashboard.js',
-  '../static/app/browser_profiles.js',
-  '../static/app/tail_form.js',
-  '../static/app/tail_jobs.js',
-  '../static/app/tail_results.js',
-  '../static/app/workspace.js',
-  '../static/app.js',
-];
-const source = sourceFiles
-  .map(file => fs.readFileSync(path.join(__dirname, file), 'utf8'))
-  .join('\n');
+const { createEsmContext, staticDir } = require('./esm_ui_harness.cjs');
+
+const source = [
+  'app/api.js', 'app/store.js', 'app/common.js', 'app/route_form.js', 'app/dashboard.js',
+  'app/browser_profiles.js', 'app/tail_form.js', 'app/tail_jobs.js', 'app/tail_results.js',
+  'app/workspace.js',
+].map(file => fs.readFileSync(path.join(staticDir, file), 'utf8')).join('\n');
 
 const tailStateFields = {
   tailSafeBatchSize: ['form', 'safeBatchSize'],
@@ -48,7 +39,7 @@ const tailStateFields = {
 };
 
 function assignTailState(ctx, values) {
-  const state = vm.runInContext('tailState', ctx);
+  const state = ctx.tailState;
   for (const [key, value] of Object.entries(values)) {
     const target = tailStateFields[key];
     if (target) state[target[0]][target[1]] = value;
@@ -56,7 +47,7 @@ function assignTailState(ctx, values) {
   }
 }
 
-function ui() {
+async function ui() {
   const elements = {
     tailLatestOnlyInput: {checked:true}, tailSortSelect:{value:'price'}, tailTrustInput:{value:'all'},
     tailDateFilter:{value:''}, tailMaxPriceInput:{value:''}, tailResults:{innerHTML:''},
@@ -67,40 +58,59 @@ function ui() {
     tailScheduleSummary:{textContent:''},tailScheduleList:{innerHTML:''},
     tailHistoryPanel:{innerHTML:'',hidden:false},
     candidates:{hidden:false},
+    tailRunBtn:{disabled:false,classList:{toggle(){}},textContent:''},
+    tailQueryFields:{disabled:false},
+    tailSummary:{textContent:'',innerHTML:''},
+    tailResultCount:{textContent:''},
+    tailOriginInput:{value:''},
+    tailTransferInput:{value:''},
+    tailDateInput:{value:''},
+    tailCabinSelect:{value:'economy'},
+    tailPassengersInput:{value:'1'},
+    tailFilterScopeInput:{value:'first_leg'},
+    tailLoadMoreBtn:{hidden:false,disabled:false},
+    tailPageNote:{textContent:''},
   };
-  const ctx = vm.createContext({URL, URLSearchParams, Date, AbortController,
-    window:{innerHeight:900}, localStorage:{getItem:()=>null},
-    document:{getElementById:id=>elements[id],querySelector:()=>elements.candidates,querySelectorAll:()=>[]},
-    escapeHtml: x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
-    airportCodeDisplayText:x=>x||'', providerLabel:x=>x, cabinLabel:x=>x||'', formatQueryDate:x=>x,formatQueryTime:x=>x,
-    tailResultConfidence:()=>({level:'medium',label:'需复核'}), tailResultConfidenceScore:()=>50,
-    cleanVisibleText:()=>{},updateWorkspaceTabs:()=>{},renderTailSummary:()=>{},
-    updateTailBusyControls:()=>{},
+  const documentStub = {
+    getElementById: id => elements[id],
+    querySelector: () => elements.candidates,
+    querySelectorAll: () => [],
+    createElement: () => ({innerHTML: '', textContent: '', className: '', setAttribute() {}, appendChild() {}}),
+    addEventListener() {},
+  };
+  const windowStub = {innerHeight: 900, scrollBy() {}, addEventListener() {}};
+  const localStorageStub = {getItem: () => null, setItem() {}};
+  const fetchStub = async () => ({ok: true, status: 200, json: async () => ({}), text: async () => '{}'});
+  const harness = await createEsmContext({
+    window: windowStub,
+    localStorage: localStorageStub,
+    document: documentStub,
+    fetch: fetchStub,
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/app/store.js'), 'utf8'), ctx);
-  ctx.tailState = vm.runInContext('tailState', ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/app/api.js'), 'utf8'), ctx);
-  const commonSrc = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
-  const fmtStart = commonSrc.indexOf('function formatCurrencyAmount(');
-  vm.runInContext(commonSrc.slice(fmtStart, commonSrc.indexOf('\nfunction ', fmtStart + 1)), ctx);
-  assignTailState(ctx, {tailResultView:'history', tailResultsLoaded:true, tailSelectedJobId:'job'});
-  for (const name of ['compareTailResults','tailQuoteFresh','tailQuoteVerified','prepareTailResults',
-    'groupTailResultsByRoute','safeTailReviewUrl','tailQuoteTermsLabel','renderTailBaselines','renderTailFlightGroups',
-    'tailFlightGroupKey','groupTailFlightResults','buildTailRouteTimeSummaries','tailOverviewPriceLabel','renderTailRouteTimeOverview','renderTailRouteTimeItem','renderTailStaleResults','resetTailResultDisclosure',
-    'tailFullRouteLabel','tailItineraryKey','renderTailItineraryGroups',
-    'renderTailResultCard','renderTailRouteGroup','syncTailWorkspaceChrome','renderTailResults','updateTailSearchScope','renderTailPriorities',
-    'tailAttemptPhaseLabel','tailPlaceLabel','replaceTailMarkup','tailConditionLabel',
-    'tailQueryDiffers','updateTailRunAction','updateTailResultContext','updateTailResultTools','tailActiveContext','loadSelectedTailJobConditions','tailDefaultBudgets',
-    'renderTailSchedules','tailJobStatusLabel','tailHistoryScopeLabel','tailHistorySavedCount','tailHistoryEffectiveCandidates','tailHistoryResultState','tailHistoryCityName','tailHistoryDestinationPreview','tailHistoryConditionsSnapshot','tailHistorySortKey','sortTailHistoryJobs','tailHistoryPriceText','tailHistoryGroupKey','groupTailHistoryJobs','tailHistoryGroupState','renderTailHistoryGroup','renderTailHistoryJobs','renderTailHistoryJob',
-    'tailComparableBaseline','tailDecisionDifference']) {
-    const start = source.indexOf(`function ${name}(`);
-    assert.ok(start>=0,name);
-    const rest=source.slice(start+1);
-    const end=rest.search(/\n(?:async )?function /);
-    vm.runInContext(source.slice(start, end<0?undefined:start+1+end),ctx);
-  }
-  return {ctx,elements};
+  const {ctx} = harness;
+  ctx.tailState = harness.namespace.tailState;
+  harness.namespace.AIRPORT_SUGGESTIONS.length = 0;
+  globalThis.setTimeout = (...args) => ctx.setTimeout(...args);
+  globalThis.clearTimeout = (...args) => ctx.clearTimeout(...args);
+  globalThis.fetch = (...args) => ctx.fetch(...args);
+  // Keep concise formatting test doubles where assertions expect raw codes/labels.
+  ctx.airportCodeDisplayText = x => x || '';
+  ctx.airportShortLabel = x => x || '';
+  ctx.airportFullDisplayText = x => x || '';
+  ctx.airportInputDisplayText = x => x || '';
+  ctx.providerLabel = x => x;
+  ctx.cabinLabel = x => x || '';
+  ctx.formatQueryDate = x => x;
+  ctx.formatQueryTime = x => x;
+  ctx.tailResultConfidence = () => ({level: 'medium', label: '需复核'});
+  ctx.tailResultConfidenceScore = () => 50;
+  ctx.cleanVisibleText = () => {};
+  ctx.updateWorkspaceTabs = () => {};
+  ctx.updateTailBusyControls = () => {};
+  assignTailState(ctx, {tailResultView: 'history', tailResultsLoaded: true, tailSelectedJobId: 'job'});
+  return {ctx, elements};
 }
+
 function quote(extra={}) {
   return {id:1,itinerary_key:'one',first_leg_key:'CA1001',origin:'BJS',transfer:'SHA',destination:'CAN',
     provider:'feizhu',currency:'CNY',cabin:'economy',passengers:1,price:700,departure_date:'2027-06-20',
@@ -108,12 +118,12 @@ function quote(extra={}) {
     validation:{status:'valid'},flight_details:[{origin:'BJS',destination:'SHA',flight_no:'CA1001',departure_time:'09:00',arrival_time:'11:00'}],
     ...extra};
 }
-test('latest identity is chosen before price filtering; stale cheap quote cannot reappear',()=>{
-  const {ctx,elements}=ui(); elements.tailMaxPriceInput.value='800';
+test('latest identity is chosen before price filtering; stale cheap quote cannot reappear',async()=>{
+  const {ctx,elements}=await ui(); elements.tailMaxPriceInput.value='800';
   assert.equal(ctx.prepareTailResults([quote({price:600}),quote({id:2,price:900,observed_at:'2026-10-27T01:00:00Z'})]).length,0);
 });
-test('open destination controls hide candidates and reset on unsupported platform',()=>{
-  const {ctx,elements}=ui();
+test('open destination controls hide candidates and reset on unsupported platform',async()=>{
+  const {ctx,elements}=await ui();
   ctx.updateTailSearchScope();
   assert.equal(elements.tailOpenScopeNotice.hidden,false);
   assert.equal(elements.candidates.hidden,true);
@@ -129,24 +139,24 @@ test('open destination controls hide candidates and reset on unsupported platfor
   ctx.updateTailSearchScope();
   assert.equal(elements.tailSearchScopeInput.value,'candidates');
 });
-test('two flights to the same tail city both remain visible',()=>{
-  const {ctx}=ui(); assert.equal(ctx.prepareTailResults([quote(),quote({itinerary_key:'two',first_leg_key:'CA1003'})]).length,2);
+test('two flights to the same tail city both remain visible',async()=>{
+  const {ctx}=await ui(); assert.equal(ctx.prepareTailResults([quote(),quote({itinerary_key:'two',first_leg_key:'CA1003'})]).length,2);
 });
-test('fresh verified and earlier retrieval partitions are separate',()=>{
-  const {ctx,elements}=ui(); elements.tailTrustInput.value='verified';
+test('fresh verified and earlier retrieval partitions are separate',async()=>{
+  const {ctx,elements}=await ui(); elements.tailTrustInput.value='verified';
   assert.equal(ctx.prepareTailResults([quote(),quote({itinerary_key:'old',observed_at:'2020-01-01T00:00:00Z',expires_at:'2020-01-01T00:00:00Z'})]).length,1);
   elements.tailTrustInput.value='all';
   ctx.renderTailResults([quote(),quote({itinerary_key:'old',observed_at:'2020-01-01T00:00:00Z',expires_at:'2020-01-01T00:00:00Z'})]);
   assert.match(elements.tailResults.innerHTML,/航段已核对/); assert.match(elements.tailResults.innerHTML,/检索 2020-01-01T00:00:00Z/);
 });
-test('same first flight groups tail alternatives without mixing currencies',()=>{
-  const {ctx}=ui(); let html=ctx.renderTailFlightGroups([quote(),quote({destination:'SZX',itinerary_key:'two'})]);
+test('same first flight groups tail alternatives without mixing currencies',async()=>{
+  const {ctx}=await ui(); let html=ctx.renderTailFlightGroups([quote(),quote({destination:'SZX',itinerary_key:'two'})]);
   assert.equal((html.match(/<h4>/g)||[]).length,1);
   html=ctx.renderTailFlightGroups([quote(),quote({currency:'USD',itinerary_key:'two'})]);
   assert.equal((html.match(/<h4>/g)||[]).length,2);
 });
-test('results default to collapsed route-time overview groups',()=>{
-  const {ctx,elements}=ui();
+test('results default to collapsed route-time overview groups',async()=>{
+  const {ctx,elements}=await ui();
   const rows=['CAN','SZX','KMG','XMN','TAO'].map((destination,index)=>quote({
     id:index+1,destination,first_leg_key:`CA${1000+index}`,itinerary_key:`route-${index}`,
   }));
@@ -158,8 +168,8 @@ test('results default to collapsed route-time overview groups',()=>{
   assert.doesNotMatch(html,/class="tail-overview-item"[^>]* open/);
   assert.doesNotMatch(html,/tail-all-results/);
 });
-test('one first-leg overview keeps all itineraries inside its collapsed details',()=>{
-  const {ctx,elements}=ui();
+test('one first-leg overview keeps all itineraries inside its collapsed details',async()=>{
+  const {ctx,elements}=await ui();
   const rows=['CAN','SZX','KMG','XMN'].map((destination,index)=>quote({
     id:index+1,destination,itinerary_key:`same-leg-${index}`,
   }));
@@ -171,8 +181,8 @@ test('one first-leg overview keeps all itineraries inside its collapsed details'
   assert.equal((html.match(/class="tail-flight-group"/g)||[]).length,1);
   assert.equal((html.match(/class="tail-itinerary-option/g)||[]).length,4);
 });
-test('overview lists provider low prices separately instead of merging platforms',()=>{
-  const {ctx,elements}=ui();
+test('overview lists provider low prices separately instead of merging platforms',async()=>{
+  const {ctx,elements}=await ui();
   ctx.renderTailResults([quote({id:1,provider:'ctrip',price:800,itinerary_key:'ctrip-route'}),
     quote({id:2,provider:'feizhu',price:700,itinerary_key:'feizhu-route'})]);
   const html=elements.tailResults.innerHTML;
@@ -180,8 +190,8 @@ test('overview lists provider low prices separately instead of merging platforms
   assert.match(html,/feizhu<\/small><strong>¥700/);
   assert.doesNotMatch(html,/全网|合并最低价/);
 });
-test('all earlier-retrieved results use an earlier-retrieval overview with dates',()=>{
-  const {ctx,elements}=ui();
+test('all earlier-retrieved results use an earlier-retrieval overview with dates',async()=>{
+  const {ctx,elements}=await ui();
   const rows=['CAN','SZX','KMG','XMN'].map((destination,index)=>quote({
     id:index+1,destination,first_leg_key:`OLD${index}`,itinerary_key:`old-${index}`,
     observed_at:'2020-01-01T00:00:00Z',expires_at:'2020-01-01T00:00:00Z',
@@ -193,8 +203,8 @@ test('all earlier-retrieved results use an earlier-retrieval overview with dates
   assert.match(html,/检索 2020-01-01T00:00:00Z/);
   assert.doesNotMatch(html,/tail-all-results/);
 });
-test('explicit earlier-retrieval filter opens overview details',()=>{
-  const {ctx,elements}=ui();
+test('explicit earlier-retrieval filter opens overview details',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailTrustInput.value='stale';
   ctx.renderTailResults([quote({id:1,observed_at:'2020-01-01T00:00:00Z',expires_at:'2020-01-01T00:00:00Z'})]);
   const html=elements.tailResults.innerHTML;
@@ -202,15 +212,15 @@ test('explicit earlier-retrieval filter opens overview details',()=>{
   assert.match(html,/class="tail-overview-item" data-disclosure="[^"]+" open/);
   assert.match(html,/data-provider="feizhu"/);
 });
-test('new-query disclosure reset clears result expansion state',()=>{
-  const {ctx}=ui();
+test('new-query disclosure reset clears result expansion state',async()=>{
+  const {ctx}=await ui();
   ctx.tailState.results.disclosureState.set('tail-more-results',true);
   ctx.tailState.results.disclosureState.set('stale-results',true);
   ctx.resetTailResultDisclosure();
   assert.equal(ctx.tailState.results.disclosureState.size,0);
 });
-test('selected task conditions can be loaded back into the query form without hidden budgets',()=>{
-  const {ctx,elements}=ui();
+test('selected task conditions can be loaded back into the query form without hidden budgets',async()=>{
+  const {ctx,elements}=await ui();
   const ids=['tailOriginInput','tailTransferInput','tailDateInput','tailProviderSelect','tailFeizhuScopeInput',
     'tailCabinSelect','tailQueryMaxPriceInput','tailDepartureTimeStartInput','tailDepartureTimeEndInput',
     'tailAirlineInput','tailFilterScopeInput','tailPassengersInput','tailSearchScopeInput',
@@ -240,8 +250,8 @@ test('selected task conditions can be loaded back into the query form without hi
   assert.equal(elements.tailQueryEditor.open,true);
 });
 
-test('loading tasks restores candidate_profile, open recommendations and empty hybrid seeds',()=>{
-  const {ctx,elements}=ui();
+test('loading tasks restores candidate_profile, open recommendations and empty hybrid seeds',async()=>{
+  const {ctx,elements}=await ui();
   const ids=['tailOriginInput','tailTransferInput','tailDateInput','tailProviderSelect','tailFeizhuScopeInput',
     'tailCabinSelect','tailQueryMaxPriceInput','tailDepartureTimeStartInput','tailDepartureTimeEndInput',
     'tailAirlineInput','tailFilterScopeInput','tailPassengersInput','tailSearchScopeInput',
@@ -273,8 +283,8 @@ test('loading tasks restores candidate_profile, open recommendations and empty h
   assert.deepEqual(Array.from(ctx.selectedTailCandidates()),[]);
   assert.equal(ctx.tailQueryDiffers(hybridPayload,{...hybridPayload,candidates:[]}),false);
 });
-test('tail schedules render next run, last status and management actions safely',()=>{
-  const {ctx,elements}=ui();
+test('tail schedules render next run, last status and management actions safely',async()=>{
+  const {ctx,elements}=await ui();
   loadFunctions(ctx,['tailFormFieldIds']);
   ctx.renderTailSchedules([{schedule_id:'<bad>',enabled:true,interval_days:2,run_time:'09:00',
     next_run_at:'2027-01-01T01:00:00Z',last_error:'<script>bad</script>',
@@ -291,8 +301,8 @@ test('tail schedules render next run, last status and management actions safely'
   assert.ok(ctx.tailFormFieldIds().includes('tailScheduleIntervalInput'));
   assert.ok(ctx.tailFormFieldIds().includes('tailScheduleTimeInput'));
 });
-test('history jobs render route, date, status, progress and escaped details',()=>{
-  const {ctx,elements}=ui();
+test('history jobs render route, date, status, progress and escaped details',async()=>{
+  const {ctx,elements}=await ui();
   assignTailState(ctx,{tailHistoryJobs:[{job_id:'job-1',status:'finished',updated_at:'2027-01-02T01:00:00Z',min_price:580,
     payload:{origin:'BJS',transfer:'CTU',departure_date:'2027-01-03',provider:'both',search_scope:'candidates',candidates:['CAN','SHA']},
     progress:{saved:11,attempted:6,total:6,message:'<script>bad</script>'},result:null}]});
@@ -314,8 +324,8 @@ test('history jobs render route, date, status, progress and escaped details',()=
   assert.match(html,/&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(html,/<script>bad/);
 });
-test('history jobs surface result state, preview and effective candidate count',()=>{
-  const {ctx,elements}=ui();
+test('history jobs surface result state, preview and effective candidate count',async()=>{
+  const {ctx,elements}=await ui();
   assignTailState(ctx,{tailHistoryJobs:[
     {job_id:'job-eff',status:'paused',updated_at:'2027-01-02T01:00:00Z',
       payload:{origin:'BJS',transfer:'CTU',departure_date:'2027-01-03',provider:'ctrip',search_scope:'candidates',
@@ -342,8 +352,8 @@ test('history jobs surface result state, preview and effective candidate count',
   assert.match(html,/开放目的地发现/);
   assert.match(html,/无报价/);
 });
-test('history jobs sort by departure date by default and support origin/transfer sort',()=>{
-  const {ctx,elements}=ui();
+test('history jobs sort by departure date by default and support origin/transfer sort',async()=>{
+  const {ctx,elements}=await ui();
   const job=(id,origin,transfer,date)=>({job_id:id,status:'finished',
     payload:{origin,transfer,departure_date:date,provider:'ctrip',search_scope:'candidates',candidates:[]},
     progress:{},result:null});
@@ -363,8 +373,8 @@ test('history jobs sort by departure date by default and support origin/transfer
   ctx.tailState.results.historySort='transfer';ctx.renderTailHistoryJobs();
   assert.deepEqual(order(),['j3','j4','j1','j2']);
 });
-test('history jobs sharing route and date merge into one expandable group',()=>{
-  const {ctx,elements}=ui();
+test('history jobs sharing route and date merge into one expandable group',async()=>{
+  const {ctx,elements}=await ui();
   const job=(id,date,status,saved,minPrice,updated)=>({job_id:id,status,updated_at:updated,min_price:minPrice,
     payload:{origin:'CTU',transfer:'JHG',departure_date:date,provider:'ctrip',search_scope:'candidates',candidates:['CAN']},
     progress:{saved,attempted:6,total:6},result:null});
@@ -386,31 +396,31 @@ test('history jobs sharing route and date merge into one expandable group',()=>{
   const solo=html.slice(html.indexOf('data-job-id="solo"'));
   assert.doesNotMatch(solo,/次查询/);
 });
-test('unknown terms never show guaranteed savings and include recheck action',()=>{
-  const {ctx}=ui(); const html=ctx.renderTailResultCard(quote(),1);
+test('unknown terms never show guaranteed savings and include recheck action',async()=>{
+  const {ctx}=await ui(); const html=ctx.renderTailResultCard(quote(),1);
   assert.match(html,/口径未确认，不计算节省金额/); assert.match(html,/data-tail-action="recheck"/);
   assert.match(html,/行李：未核实/); assert.match(html,/人数库存未核实/);
 });
-test('review links reject executable schemes and escape source text',()=>{
-  const {ctx}=ui(); const html=ctx.renderTailResultCard(quote({review_url:'javascript:alert(1)',destination:'<img src=x>'}),1);
+test('review links reject executable schemes and escape source text',async()=>{
+  const {ctx}=await ui(); const html=ctx.renderTailResultCard(quote({review_url:'javascript:alert(1)',destination:'<img src=x>'}),1);
   assert.doesNotMatch(html,/href="javascript:/); assert.doesNotMatch(html,/<img src=x>/);
   assert.equal(ctx.safeTailReviewUrl('https://example.test/x'),'https://example.test/x');
 });
-test('CLI trial notice survives public metadata and is escaped, price scope stays unknown',()=>{
-  const {ctx}=ui();
+test('CLI trial notice survives public metadata and is escaped, price scope stays unknown',async()=>{
+  const {ctx}=await ui();
   const html=ctx.renderTailResultCard(quote({search_metadata:{system_message:'体验模式 <script>alert(1)</script>'}}),1);
   assert.match(html,/体验模式/);
   assert.doesNotMatch(html,/<script>/);
   assert.match(html,/整段总价未核实/);
   assert.match(html,/未返回不代表无航线/);
 });
-test('documented adultPrice source is displayed without asserting a total fare',()=>{
-  const {ctx}=ui();
+test('documented adultPrice source is displayed without asserting a total fare',async()=>{
+  const {ctx}=await ui();
   const html=ctx.renderTailResultCard(quote({quote_terms:{source_price_field:'adultPrice'}}),1);
   assert.match(html,/平台 adultPrice · 整段总价未核实/);
 });
-test('inconclusive and legacy not_found rechecks do not assert delisting',()=>{
-  const {ctx}=ui();
+test('inconclusive and legacy not_found rechecks do not assert delisting',async()=>{
+  const {ctx}=await ui();
   for (const status of ['inconclusive','not_found']) {
     const html=ctx.renderTailResultCard(quote({recheck_outcome:{status}}),1);
     assert.match(html,/无法确认原行程/);
@@ -419,13 +429,13 @@ test('inconclusive and legacy not_found rechecks do not assert delisting',()=>{
     assert.doesNotMatch(html,/旧价已失效/);
   }
 });
-test('result cards distinguish first-leg and entire-itinerary filter scopes',()=>{
-  const {ctx}=ui();
+test('result cards distinguish first-leg and entire-itinerary filter scopes',async()=>{
+  const {ctx}=await ui();
   assert.match(ctx.renderTailResultCard(quote({filter_scope:'first_leg'}),1),/舱位／航司仅约束我要乘坐的航段/);
   assert.match(ctx.renderTailResultCard(quote({filter_scope:'all_legs'}),1),/舱位／航司约束完整购票行程/);
 });
-test('hybrid controls retain seed cities and show hybrid notice',()=>{
-  const {ctx,elements}=ui();
+test('hybrid controls retain seed cities and show hybrid notice',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailSearchScopeInput.value='hybrid';
   ctx.updateTailSearchScope();
   assert.equal(elements.candidates.hidden,false);
@@ -437,8 +447,8 @@ test('hybrid controls retain seed cities and show hybrid notice',()=>{
   assert.equal(elements.tailSearchScopeInput.value,'candidates');
   assert.equal(elements.tailSearchScopeInput.disabled,true);
 });
-test('priority explanations escape source data and do not promise bookability',()=>{
-  const {ctx}=ui();
+test('priority explanations escape source data and do not promise bookability',async()=>{
+  const {ctx}=await ui();
   const policy={ranking:'contextual_history_v1',
     provider_calls:{used:3,limit:20},next_candidates:[{destination:'CAN',reasons:['<img src=x onerror=x>','近期有效联程证据']}]};
   const html=ctx.renderTailPriorities(policy);
@@ -449,21 +459,21 @@ test('priority explanations escape source data and do not promise bookability',(
   assert.doesNotMatch(ctx.renderTailPriorities(policy,true),/<details/);
   assert.equal(ctx.renderTailPriorities({}),'');
 });
-test('inconclusive search stays retryable and UI no longer offers absence cache bypass',()=>{
-  const {ctx}=ui();
+test('inconclusive search stays retryable and UI no longer offers absence cache bypass',async()=>{
+  const {ctx}=await ui();
   assert.match(ctx.tailAttemptPhaseLabel('search_inconclusive'),/覆盖未确认，可重试/);
   assert.doesNotMatch(ctx.tailAttemptPhaseLabel('search_inconclusive'),/确认无航班/);
   assert.doesNotMatch(source,/忽略 6 小时无结果缓存/);
 });
-test('unknown date evidence is distinguished from a conflicting date',()=>{
-  const {ctx}=ui();
+test('unknown date evidence is distinguished from a conflicting date',async()=>{
+  const {ctx}=await ui();
   assert.match(ctx.tailAttemptPhaseLabel('date_unconfirmed'),/证据不足，可重试/);
   assert.match(ctx.tailAttemptPhaseLabel('date_mismatch'),/不一致/);
   assert.doesNotMatch(ctx.tailAttemptPhaseLabel('date_unconfirmed'),/无航班/);
 });
 
-test('query comparison normalizes code lists and numbers and detects visible edits',()=>{
-  const {ctx}=ui();
+test('query comparison normalizes code lists and numbers and detects visible edits',async()=>{
+  const {ctx}=await ui();
   ctx.normalizeCode=value=>String(value).trim().toUpperCase();
   const saved={origin:'BJS',transfer:'SHA',provider:'feizhu',departure_date:'2027-06-20',
     preferred_airlines:['CA','ZH'],candidates:['CAN','SZX'],max_price:null,max_minutes:10,passengers:1};
@@ -479,8 +489,8 @@ test('query comparison normalizes code lists and numbers and detects visible edi
     'missing legacy settings must not be guessed');
 });
 
-test('query comparison ignores open-scope candidates and non-editable budgets',()=>{
-  const {ctx}=ui();ctx.normalizeCode=x=>x;
+test('query comparison ignores open-scope candidates and non-editable budgets',async()=>{
+  const {ctx}=await ui();ctx.normalizeCode=x=>x;
   assert.equal(ctx.tailQueryDiffers({provider:'ctrip',max_provider_calls:0},
     {provider:'ctrip',max_provider_calls:20}),false);
   const saved={provider:'feizhu',search_scope:'open',candidates:['CAN'],max_candidates:10,
@@ -490,18 +500,20 @@ test('query comparison ignores open-scope candidates and non-editable budgets',(
   assert.equal(ctx.tailQueryDiffers(saved,{...saved,search_scope:'hybrid'}),true);
 });
 
-test('result identity stays tied to selected task while draft changes, history has separate context',()=>{
-  const {ctx,elements}=ui();
+test('result identity stays tied to selected task while draft changes, history has separate context',async()=>{
+  const {ctx,elements}=await ui();
   for (const id of ['tailResultIdentity','tailDraftNotice','tailTaskConditions']) elements[id]={};
   const payload={origin:'BJS',transfer:'SHA',departure_date:'2027-06-20',provider:'ctrip'};
-  let draft={...payload};
+  for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value:''};
+  elements.tailOriginInput.value='BJS';elements.tailTransferInput.value='SHA';
+  elements.tailDateInput.value='2027-06-20';elements.tailProviderSelect.value='ctrip';
+  elements.tailCabinSelect.value='economy';elements.tailPassengersInput.value='1';
   assignTailState(ctx,{tailResultView:'current',tailSelectedJobId:'a',
-    tailSelectedJob:{job_id:'a',payload},tailFormTouched:true,normalizeCode:x=>x,
-    buildTailQueryPayload:()=>draft});
+    tailSelectedJob:{job_id:'a',payload},tailFormTouched:true});
   ctx.updateTailResultContext();
   assert.equal(elements.tailDraftNotice.hidden,true);
   const identity=elements.tailResultIdentity.textContent;
-  draft.departure_date='2027-06-21';
+  elements.tailDateInput.value='2027-06-21';
   ctx.updateTailResultContext();
   assert.equal(elements.tailResultIdentity.textContent,identity);
   assert.match(elements.tailDraftNotice.textContent,/条件已修改.*所选任务/);
@@ -516,8 +528,8 @@ test('result identity stays tied to selected task while draft changes, history h
   assert.equal(elements.tailTaskConditions.textContent,'');
 });
 
-test('filter summary remains visible when controls close; clear restores latest-only',()=>{
-  const {ctx,elements}=ui();
+test('filter summary remains visible when controls close; clear restores latest-only',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailResultFilterSummary={};elements.tailViewResultsBtn={hidden:true};
   elements.tailDateFilter.value='2027-06-20';elements.tailMaxPriceInput.value='800';
   elements.tailLatestOnlyInput.checked=false;ctx.tailState.results.items=[quote()];
@@ -539,8 +551,8 @@ function comparableQuote(extra={}) {
   },...extra});
 }
 
-test('decision difference prefers same-flight comparison and distinctly labels market fallback',()=>{
-  const {ctx}=ui(); const item=comparableQuote();
+test('decision difference prefers same-flight comparison and distinctly labels market fallback',async()=>{
+  const {ctx}=await ui(); const item=comparableQuote();
   assert.match(ctx.tailDecisionDifference(item),/比同首段单买便宜 ¥400/);
   delete item.baselines.same_flight;
   assert.match(ctx.tailDecisionDifference(item),/比直飞最低价便宜 ¥300/);
@@ -549,8 +561,8 @@ test('decision difference prefers same-flight comparison and distinctly labels m
     'comparable difference must be visible without opening details');
 });
 
-test('stale, unverified, unknown, inconsistent and legacy savings never become current decision claims',()=>{
-  const {ctx}=ui();
+test('stale, unverified, unknown, inconsistent and legacy savings never become current decision claims',async()=>{
+  const {ctx}=await ui();
   for (const item of [
     comparableQuote({quote_terms:{}}),
     comparableQuote({validation:{status:'needs_review'}}),
@@ -568,16 +580,16 @@ test('stale, unverified, unknown, inconsistent and legacy savings never become c
   }
 });
 
-test('negative and zero differences are not presented as savings',()=>{
-  const {ctx}=ui();const item=comparableQuote();delete item.baselines.market;
+test('negative and zero differences are not presented as savings',async()=>{
+  const {ctx}=await ui();const item=comparableQuote();delete item.baselines.market;
   item.baselines.same_flight.price=650;item.baselines.same_flight.savings_amount=-50;
   assert.match(ctx.tailDecisionDifference(item),/比同首段单买贵 ¥50/);
   item.baselines.same_flight.price=700;item.baselines.same_flight.savings_amount=0;
   assert.match(ctx.tailDecisionDifference(item),/与同首段单买相同/);
 });
 
-test('cards distinguish desired first leg, actual full route and visible unresolved risks',()=>{
-  const {ctx}=ui();
+test('cards distinguish desired first leg, actual full route and visible unresolved risks',async()=>{
+  const {ctx}=await ui();
   const item=quote({flight_details:[
     {origin:'BJS',destination:'SHA',departure_airport:'PEK',arrival_airport:'SHA',flight_no:'CA1001'},
     {origin:'SHA',destination:'CAN',departure_airport:'SHA',arrival_airport:'CAN'},
@@ -593,8 +605,8 @@ test('cards distinguish desired first leg, actual full route and visible unresol
   assert.match(ctx.renderTailResultCard(quote(),1),/候选购票行程 · 待核实/);
 });
 
-test('full itinerary preserves an airport change rather than silently skipping its departure airport',()=>{
-  const {ctx}=ui();
+test('full itinerary preserves an airport change rather than silently skipping its departure airport',async()=>{
+  const {ctx}=await ui();
   const html=ctx.renderTailResultCard(quote({flight_details:[
     {departure_airport:'PEK',arrival_airport:'SHA'},
     {departure_airport:'PVG',arrival_airport:'CAN'},
@@ -603,8 +615,8 @@ test('full itinerary preserves an airport change rather than silently skipping i
   assert.match(html,/涉及换机场/);
 });
 
-test('dual provider controls retain Ctrip candidates and separate Fliggy scope',()=>{
-  const {ctx,elements}=ui();
+test('dual provider controls retain Ctrip candidates and separate Fliggy scope',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailProviderSelect.value='both';
   elements.tailFeizhuScopeInput={value:'open',closest:()=>elements.tailFeizhuScopeField};
   elements.tailFeizhuScopeField={hidden:true};
@@ -622,12 +634,13 @@ test('dual provider controls retain Ctrip candidates and separate Fliggy scope',
   assert.equal(elements.tailFeizhuScopeField.hidden,true);
 });
 
-test('dual submission builds one payload with fixed default budgets',()=>{
-  const {ctx,elements}=ui();
+test('dual submission builds one payload with fixed default budgets',async()=>{
+  const {ctx,elements}=await ui();
   loadFunctions(ctx,['tailFormFieldIds','buildTailQueryPayload']);
   for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value:''};
-  assignTailState(ctx,{normalizeCode:x=>x,selectedTailCandidates:()=>['CAN'],
-    tailCandidateProfileOverride:''});
+  const canBox={value:'CAN',checked:true};
+  ctx.document.querySelectorAll=sel=>sel.includes(':checked')?[canBox]:[canBox];
+  assignTailState(ctx,{tailCandidateProfileOverride:''});
   elements.tailProviderSelect.value='both';elements.tailFeizhuScopeInput.value='open';
   elements.tailSearchScopeInput.value='candidates';
   elements.tailOriginInput.value='BJS';elements.tailTransferInput.value='SHA';
@@ -643,21 +656,23 @@ test('dual submission builds one payload with fixed default budgets',()=>{
   assert.equal(draft.max_provider_calls,20);
 });
 
-test('dual draft comparison detects Fliggy scope and ignores non-editable budgets',()=>{
-  const {ctx}=ui();
+test('dual draft comparison detects Fliggy scope and ignores non-editable budgets',async()=>{
+  const {ctx}=await ui();
   const saved={provider:'both',search_scope:'candidates',feizhu_search_scope:'hybrid',max_followup_candidates:5};
   assert.equal(ctx.tailQueryDiffers(saved,{...saved,max_followup_candidates:6}),false);
   assert.equal(ctx.tailQueryDiffers(saved,{...saved,feizhu_search_scope:'open'}),true);
 });
 
-test('form summary renders route, filters and dual-provider search scope',()=>{
-  const {ctx,elements}=ui();
+test('form summary renders route, filters and dual-provider search scope',async()=>{
+  const {ctx,elements}=await ui();
   for (const id of ['tailOriginInput','tailTransferInput','tailDateInput','tailCabinSelect',
     'tailAirlineInput','tailFilterScopeInput','tailSearchScopeInput']) elements[id]={value:''};
   elements.tailQuerySummary={textContent:''};elements.tailFilterSummary={textContent:''};elements.tailSearchSummary={textContent:''};
   elements.tailProviderSelect.value='both';
   elements.tailFeizhuScopeInput={value:'open'};elements.tailBothNotice={hidden:true};
-  ctx.selectedTailCandidates=()=>['CAN'];loadFunctions(ctx,['updateTailFormSummary']);
+  elements.tailCabinSelect.value='economy';elements.tailFilterScopeInput.value='first_leg';elements.tailPassengersInput={value:'1'};
+  const canBox={value:'CAN',checked:true};
+  ctx.document.querySelectorAll=sel=>sel.includes(':checked')?[canBox]:[canBox];
   ctx.updateTailFormSummary();
   assert.equal(elements.tailSearchSummary.textContent,'携程 1 城市 · 飞猪开放发现');
   elements.tailProviderSelect.value='feizhu';elements.tailSearchScopeInput.value='open';
@@ -665,8 +680,8 @@ test('form summary renders route, filters and dual-provider search scope',()=>{
   assert.equal(elements.tailSearchSummary.textContent,'开放发现 · 非全量');
 });
 
-test('complete itinerary groups align providers only with matching evidence and terms',()=>{
-  const {ctx}=ui();ctx.tailState.job.selected={job_id:'both',payload:{provider:'both'}};
+test('complete itinerary groups align providers only with matching evidence and terms',async()=>{
+  const {ctx}=await ui();ctx.tailState.job.selected={job_id:'both',payload:{provider:'both'}};
   const legs=[
     {flight_no:'CA1001',departure_airport:'PEK',arrival_airport:'SHA',departure_time:'09:00',arrival_time:'11:00',cabin:'economy'},
     {flight_no:'CA2002',departure_airport:'SHA',arrival_airport:'CAN',departure_time:'13:00',arrival_time:'15:00',cabin:'economy'},
@@ -693,8 +708,8 @@ test('complete itinerary groups align providers only with matching evidence and 
   assert.notEqual(ctx.tailItineraryKey(first),ctx.tailItineraryKey({...first,quote_terms:{}}));
 });
 
-test('provider filter does not deduplicate or price-compare different platforms as one quote',()=>{
-  const {ctx,elements}=ui();
+test('provider filter does not deduplicate or price-compare different platforms as one quote',async()=>{
+  const {ctx,elements}=await ui();
   const rows=[quote({id:1,provider:'ctrip'}),quote({id:2,provider:'feizhu',price:650})];
   assert.equal(ctx.prepareTailResults(rows).length,2);
   const html=ctx.renderTailFlightGroups(rows);
@@ -722,8 +737,8 @@ test('provider filter does not deduplicate or price-compare different platforms 
   assert.equal(elements.tailProviderQuickFilter.hidden,true);
 });
 
-test('batch progress shows sibling success and failure, escapes errors and offers only valid recovery',()=>{
-  const {ctx,elements}=ui();
+test('batch progress shows sibling success and failure, escapes errors and offers only valid recovery',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailJobSummary={innerHTML:''};
   assignTailState(ctx,{tailBusy:()=>false,tailJobStatusLabel:x=>x,renderTailJobCandidate:()=>'',providerLabel:x=>({ctrip:'携程',feizhu:'飞猪'}[x]||x),ACTIVE_TAIL_JOB_STATUSES:['running','queued','needs_verification']});
   loadFunctions(ctx,['renderTailJobProgress','renderTailBatchProgress']);
@@ -733,7 +748,7 @@ test('batch progress shows sibling success and failure, escapes errors and offer
   ]}};
   ctx.renderTailJobProgress(job);
   const html=elements.tailJobSummary.innerHTML;
-  assert.match(html,/携程 · finished/);assert.match(html,/飞猪 · failed/);
+  assert.match(html,/携程 · 已完成/);assert.match(html,/飞猪 · 失败/);
   assert.match(html,/重试飞猪/);
   assert.match(html,/class="primary compact" data-tail-action="retry-failed"/);
   assert.doesNotMatch(html,/data-tail-action="resume"/);
@@ -741,7 +756,7 @@ test('batch progress shows sibling success and failure, escapes errors and offer
   assert.equal((html.match(/class="tail-provider-progress-card"/g)||[]).length,2);
   assert.equal((html.match(/data-disclosure="child-f"/g)||[]).length,1);
   assert.doesNotMatch(html,/class="tail-provider-progress-card"[^>]*open/);
-  assert.match(html,/<summary><strong>飞猪 · failed<\/strong>[\s\S]*?class="tail-warning"/);
+  assert.match(html,/<summary><strong>飞猪 · 失败<\/strong>[\s\S]*?class="tail-warning"/);
   job.status='running';ctx.renderTailJobProgress(job);
   assert.doesNotMatch(elements.tailJobSummary.innerHTML,/data-tail-action="resume"|data-tail-action="retry-failed"/);
   job.payload={...job.payload,origin:'BJS',transfer:'SHA',departure_date:'2027-06-20'};
@@ -754,8 +769,8 @@ test('batch progress shows sibling success and failure, escapes errors and offer
   assert.match(elements.tailJobSummary.innerHTML,/飞猪无需等待/);
 });
 
-test('dual recovery separates failed providers from pending work and escapes provider names',()=>{
-  const {ctx,elements}=ui();elements.tailJobSummary={innerHTML:''};
+test('dual recovery separates failed providers from pending work and escapes provider names',async()=>{
+  const {ctx,elements}=await ui();elements.tailJobSummary={innerHTML:''};
   assignTailState(ctx,{tailBusy:()=>false,tailJobStatusLabel:x=>x,renderTailJobCandidate:()=>'',providerLabel:x=>({ctrip:'携程',feizhu:'飞猪'}[x]||x),ACTIVE_TAIL_JOB_STATUSES:['running','queued','needs_verification']});
   loadFunctions(ctx,['renderTailBatchProgress']);
   const job={job_id:'batch',status:'paused',payload:{provider:'both'},progress:{saved:2,children:[
@@ -781,19 +796,23 @@ test('dual recovery separates failed providers from pending work and escapes pro
   assert.doesNotMatch(elements.tailJobSummary.innerHTML,/data-tail-action="resume"/);
 });
 
-test('new search is secondary to an existing task and clearly distinguishes edited conditions',()=>{
-  const {ctx,elements}=ui();const classes=new Set(),viewClasses=new Set();
+test('new search is secondary to an existing task and clearly distinguishes edited conditions',async()=>{
+  const {ctx,elements}=await ui();const classes=new Set(),viewClasses=new Set();
   elements.tailRunBtn={classList:{toggle:(name,force)=>force?classes.add(name):classes.delete(name)}};
   elements.tailViewResultsBtn={classList:{toggle:(name,force)=>force?viewClasses.add(name):viewClasses.delete(name)}};
-  elements.tailRunHint={};elements.tailOriginInput={};
+  elements.tailRunHint={};
+  for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value:''};
+  elements.tailOriginInput.value='BJS';elements.tailTransferInput.value='SHA';
+  elements.tailDateInput.value='2027-06-20';elements.tailProviderSelect.value='ctrip';
+  elements.tailCabinSelect.value='economy';elements.tailPassengersInput.value='1';
   const payload={origin:'BJS',transfer:'SHA',departure_date:'2027-06-20',provider:'ctrip'};
   assignTailState(ctx,{tailResultView:'current',tailSelectedJobId:'paused',tailSelectedJob:{job_id:'paused',payload},
-    tailBusy:()=>false,normalizeCode:x=>x,buildTailQueryPayload:()=>({...payload}),tailDiscoveryResults:[quote()]});
+    tailBusy:()=>false,tailDiscoveryResults:[quote()]});
   ctx.updateTailRunAction();
   assert.equal(elements.tailRunBtn.textContent,'使用表单条件重新查询');
   assert.equal(classes.has('ghost'),true);assert.equal(classes.has('primary'),false);
   assert.equal(viewClasses.has('primary'),false);
-  ctx.buildTailQueryPayload=()=>({...payload,departure_date:'2027-06-21'});
+  elements.tailDateInput.value='2027-06-21';
   ctx.tailState.form.touched=false;ctx.updateTailRunAction();
   assert.equal(elements.tailRunBtn.textContent,'开始新查询');
   ctx.tailState.form.touched=true;ctx.updateTailRunAction();
@@ -813,8 +832,8 @@ test('new search is secondary to an existing task and clearly distinguishes edit
   assert.equal(elements.tailRunBtn.textContent,'开始查询');assert.equal(classes.has('primary'),true);
 });
 
-test('empty summary distinguishes first use, filters, running, history and saved empty results',()=>{
-  const {ctx,elements}=ui();elements.tailSummary={};
+test('empty summary distinguishes first use, filters, running, history and saved empty results',async()=>{
+  const {ctx,elements}=await ui();elements.tailSummary={};
   assignTailState(ctx,{tailResultView:'current',tailSelectedJobId:'',tailResultsLoaded:true,activeTailJobId:''});
   loadFunctions(ctx,['renderTailSummary']);
   ctx.renderTailSummary([],[]);assert.equal(elements.tailSummary.textContent,'尚未开始查询');
@@ -829,18 +848,10 @@ test('empty summary distinguishes first use, filters, running, history and saved
   assert.match(elements.tailSummary.textContent,/暂未保存/);assert.doesNotMatch(elements.tailSummary.textContent,/暂无命中/);
 });
 
-function loadFunctions(ctx, names) {
-  for (const name of names) {
-    const pattern = new RegExp(`^(?:async )?function ${name}\\(`, 'm');
-    const start = source.search(pattern);
-    assert.ok(start >= 0, name);
-    const next = source.slice(start + 1).search(/\n(?:async )?function /);
-    vm.runInContext(source.slice(start, next < 0 ? undefined : start + 1 + next), ctx);
-  }
-}
+function loadFunctions() {}
 
-test('review and expired filters are distinct and do not upgrade unknown data',()=>{
-  const {ctx,elements}=ui();
+test('review and expired filters are distinct and do not upgrade unknown data',async()=>{
+  const {ctx,elements}=await ui();
   const rows=[quote(),quote({id:2,itinerary_key:'partial',validation:{status:'needs_review'}}),
     quote({id:3,itinerary_key:'old',expires_at:'2020-01-01'})];
   elements.tailTrustInput.value='review';
@@ -849,8 +860,8 @@ test('review and expired filters are distinct and do not upgrade unknown data',(
   assert.deepEqual(Array.from(ctx.prepareTailResults(rows),r=>r.id),[3]);
 });
 
-test('cards show explicit state, taxes and airport-change warnings without raw quality or confidence scores',()=>{
-  const {ctx}=ui();
+test('cards show explicit state, taxes and airport-change warnings without raw quality or confidence scores',async()=>{
+  const {ctx}=await ui();
   const html=ctx.renderTailResultCard(quote({detail_quality:'complete',suitability:{airport_change:true}}),1);
   assert.match(html,/航段已核对/);
   assert.match(html,/税费未确认/);
@@ -859,8 +870,8 @@ test('cards show explicit state, taxes and airport-change warnings without raw q
   assert.match(ctx.renderTailResultCard(quote({observed_at:'2020-01-01T00:00:00Z',expires_at:'2020-01-01'}),1),/检索 2020-01-01/);
 });
 
-test('empty states separate hidden results, first search, running and historical empty',()=>{
-  const {ctx,elements}=ui();
+test('empty states separate hidden results, first search, running and historical empty',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailMaxPriceInput.value='1'; ctx.renderTailResults([quote()]);
   assert.match(elements.tailResults.innerHTML,/被列表筛选隐藏/);
   elements.tailMaxPriceInput.value='';
@@ -872,15 +883,14 @@ test('empty states separate hidden results, first search, running and historical
   assert.match(elements.tailResults.innerHTML,/还没有已保存/);
 });
 
-test('manual candidates survive route/airline edits while newly excluded endpoints are unchecked',()=>{
-  const {ctx}=ui();
+test('manual candidates survive route/airline edits while newly excluded endpoints are unchecked',async()=>{
+  const {ctx}=await ui();
   const boxes=[{value:'CAN',checked:true},{value:'SZX',checked:false},{value:'BJS',checked:true}];
   ctx.tailState.form.candidatesManual=true;
+  const {elements}=arguments[0] || {};
   ctx.document.querySelectorAll=()=>boxes;
-  ctx.tailDefaultCodesForAirlines=()=>['SZX','BJS'];
-  ctx.excludedTailDestinationCodes=()=>new Set(['BJS']);
-  ctx.updateTailCandidateSummary=()=>{};
-  loadFunctions(ctx,['applyTailAirlineDefaults']);
+  ctx.document.getElementById=id=>({tailOriginInput:{value:'BJS'},tailTransferInput:{value:''},tailAirlineInput:{value:''}}[id]);
+  assignTailState(ctx,{tailDefaultProfiles:{DEFAULT:['SZX','BJS']}});
   ctx.applyTailAirlineDefaults();
   assert.equal(boxes[0].checked,true);
   assert.equal(boxes[1].checked,false);
@@ -890,8 +900,8 @@ test('manual candidates survive route/airline edits while newly excluded endpoin
   assert.equal(boxes[0].checked,false);assert.equal(boxes[1].checked,true);
 });
 
-test('platform-specific scope inputs hide labels on unsupported providers',()=>{
-  const {ctx,elements}=ui();
+test('platform-specific scope inputs hide labels on unsupported providers',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailFeizhuScopeInput={value:'open'};
   for (const id of ['tailSearchScopeInput','tailFeizhuScopeInput']) {
     elements[id].label={hidden:false};
@@ -902,8 +912,8 @@ test('platform-specific scope inputs hide labels on unsupported providers',()=>{
   assert.equal(elements.tailFeizhuScopeInput.label.hidden,true);
 });
 
-test('disclosure state including explicitly closed sections survives replacement',()=>{
-  const {ctx}=ui();
+test('disclosure state including explicitly closed sections survives replacement',async()=>{
+  const {ctx}=await ui();
   let children=[{dataset:{disclosure:'quote-1'},open:true},{dataset:{disclosure:'quote-2'},open:false}];
   const container={_html:'old',querySelectorAll:q=>q.startsWith('details')?children:[],
     contains:()=>false,get innerHTML(){return this._html},
@@ -914,12 +924,12 @@ test('disclosure state including explicitly closed sections survives replacement
 });
 
 test('task result requests include explicit job scope and history requests do not',async()=>{
-  const {ctx,elements}=ui();const urls=[];
+  const {ctx,elements}=await ui();const urls=[];
   elements.tailLoadMoreBtn={disabled:false};
   assignTailState(ctx,{tailResultRequest:0,tailResultOffset:0,tailHasMore:false,tailDiscoveryResults:[],
     tailResultView:'current',tailSelectedJobId:'a/b',updateTailPagination:()=>{},updateTailDateFilter:()=>{},
-    renderTailResults:()=>{},showTailError:()=>{},tailGetJson:async url=>{urls.push(url);return {results:[quote()],has_more:false,next_offset:1}}});
-  loadFunctions(ctx,['fetchTailResults']);
+    renderTailResults:()=>{},showTailError:()=>{}});
+  ctx.fetch=async url=>{urls.push(url);return {ok:true,status:200,json:async()=>({results:[quote()],has_more:false,next_offset:1})};};
   await ctx.fetchTailResults();
   assert.match(urls[0],/job_id=a%2Fb/);
   ctx.tailState.results.view='history';await ctx.fetchTailResults();
@@ -927,12 +937,12 @@ test('task result requests include explicit job scope and history requests do no
 });
 
 test('a delayed response from a previous tab cannot overwrite the new context',async()=>{
-  const {ctx,elements}=ui();elements.tailLoadMoreBtn={disabled:false};
+  const {ctx,elements}=await ui();elements.tailLoadMoreBtn={disabled:false};
   let release;
   assignTailState(ctx,{tailResultRequest:0,tailResultOffset:0,tailHasMore:false,tailDiscoveryResults:[],
     tailResultView:'current',tailSelectedJobId:'a',updateTailPagination:()=>{},updateTailDateFilter:()=>{},
-    renderTailResults:()=>{},showTailError:()=>{},tailGetJson:()=>new Promise(resolve=>{release=resolve})});
-  loadFunctions(ctx,['fetchTailResults']);
+    renderTailResults:()=>{},showTailError:()=>{}});
+  ctx.fetch=url=>new Promise(resolve=>{release=body=>resolve({ok:true,status:200,json:async()=>body})});
   const old=ctx.fetchTailResults();
   const releaseOld=release;
   ctx.tailState.results.view='history';
@@ -943,47 +953,51 @@ test('a delayed response from a previous tab cannot overwrite the new context',a
 });
 
 test('failed polling retains active identity, prevents duplicate starts, and backs off',async()=>{
-  const {ctx,elements}=ui();elements.tailConnectionStatus={};
+  const {ctx,elements}=await ui();elements.tailConnectionStatus={};
   const timers=[];let busyUpdates=0;
   assignTailState(ctx,{activeTailJobId:'running',activeTailJobTimer:null,tailPollFailures:0,tailConnectionUnknown:false,
-    tailGetJson:async()=>{throw new Error('offline')},setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length},
+    setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length},
     clearTimeout:()=>{},updateTailBusyControls:()=>{busyUpdates++}});
+  ctx.fetch=async()=>{throw new Error('offline')};
   loadFunctions(ctx,['pollTailDiscoveryJob','tailBusy']);ctx.tailState.connection.submitting=false;
   ctx.pollTailDiscoveryJob('running',true);
   await timers[0].fn();
   assert.equal(ctx.tailState.job.activeId,'running');assert.equal(ctx.tailState.connection.unknown,true);
-  assert.equal(ctx.tailBusy(),true);assert.ok(busyUpdates);
-  assert.equal(timers[1].delay,7000);assert.match(elements.tailConnectionStatus.textContent,/后台状态待确认/);
+  assert.equal(ctx.tailBusy(),true);assert.equal(elements.tailRunBtn.disabled,true);
+  assert.equal(timers.at(-1).delay,7000);assert.match(elements.tailConnectionStatus.textContent,/后台状态待确认/);
 });
 
 test('running polling refreshes saved results before task completion; quote failure does not stop job',async()=>{
-  const {ctx,elements}=ui();elements.tailConnectionStatus={};
+  const {ctx,elements}=await ui();elements.tailConnectionStatus={};
   const timers=[];let resultCalls=0;
   assignTailState(ctx,{activeTailJobId:'running',activeTailJobTimer:null,tailSelectedJobId:'running',tailResultView:'current',
     tailPollFailures:0,tailConnectionUnknown:false,ACTIVE_TAIL_JOB_STATUSES:['queued','running','needs_verification'],
-    tailGetJson:async()=>({job_id:'running',status:'running'}),
     setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length},clearTimeout:()=>{},
     renderTailJobProgress:()=>{},updateTailCancelButton:()=>{},updateTailBusyControls:()=>{},
     fetchTailResults:async()=>{resultCalls++;throw new Error('results offline')},fetchTailJobs:async()=>{}});
+  ctx.fetch=async url=>{
+    if (url.includes('/results')) { resultCalls++; throw new Error('results offline'); }
+    return {ok:true,status:200,json:async()=>url.includes('/jobs/running')?{job_id:'running',status:'running'}:{jobs:[]}};
+  };
   loadFunctions(ctx,['pollTailDiscoveryJob']);
   ctx.pollTailDiscoveryJob('running',true);await timers[0].fn();
   assert.equal(resultCalls,1);assert.equal(ctx.tailState.job.activeId,'running');
-  assert.equal(ctx.tailState.connection.unknown,false);assert.equal(timers.length,2);
+  assert.equal(ctx.tailState.connection.unknown,false);assert.equal(timers.filter(t=>t.delay!==15000).length,2);
 });
 
 test('404 is distinguished from temporary disconnect and releases vanished job',async()=>{
-  const {ctx,elements}=ui();elements.tailConnectionStatus={};let timer;
+  const {ctx,elements}=await ui();elements.tailConnectionStatus={};let timer;
   assignTailState(ctx,{activeTailJobId:'gone',activeTailJobTimer:null,tailPollFailures:0,
-    setTimeout:fn=>{timer=fn},clearTimeout:()=>{},updateTailCancelButton:()=>{},
-    tailGetJson:async()=>{throw Object.assign(new Error('missing'),{status:404})}});
+    setTimeout:fn=>{timer=fn},clearTimeout:()=>{},updateTailCancelButton:()=>{}});
+  ctx.fetch=async()=>({ok:false,status:404,json:async()=>({detail:'missing'})});
   loadFunctions(ctx,['pollTailDiscoveryJob']);
   ctx.pollTailDiscoveryJob('gone',true);await timer();
   assert.equal(ctx.tailState.job.activeId,'');assert.equal(ctx.tailState.connection.unknown,false);
   assert.match(elements.tailConnectionStatus.textContent,/找不到此任务/);
 });
 
-test('completed jobs do not offer meaningless resume and failed jobs get targeted retry',()=>{
-  const {ctx,elements}=ui();elements.tailJobSummary={innerHTML:''};
+test('completed jobs do not offer meaningless resume and failed jobs get targeted retry',async()=>{
+  const {ctx,elements}=await ui();elements.tailJobSummary={innerHTML:''};
   assignTailState(ctx,{tailBusy:()=>false,tailJobStatusLabel:x=>x,renderTailJobCandidate:()=>'',providerLabel:x=>({ctrip:'携程',feizhu:'飞猪'}[x]||x),ACTIVE_TAIL_JOB_STATUSES:['running','queued']});
   loadFunctions(ctx,['renderTailJobProgress']);
   ctx.renderTailJobProgress({job_id:'done',status:'finished',progress:{saved:3}});
@@ -1001,7 +1015,7 @@ test('completed jobs do not offer meaningless resume and failed jobs get targete
 });
 
 test('lost POST response locks competing actions and reconciles rather than resubmitting',async()=>{
-  const {ctx,elements}=ui();elements.tailConnectionStatus={};const timers=[];let posts=0;
+  const {ctx,elements}=await ui();elements.tailConnectionStatus={};const timers=[];let posts=0;
   assignTailState(ctx,{tailSubmitting:false,tailConnectionUnknown:false,
     fetch:async()=>{posts++;throw new Error('connection lost')},
     setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length},clearTimeout:()=>{},
@@ -1015,7 +1029,7 @@ test('lost POST response locks competing actions and reconciles rather than resu
 });
 
 test('authoritative input rejection does not trap the form in an unknown state',async()=>{
-  const {ctx,elements}=ui();elements.tailConnectionStatus={};let scheduled=0;
+  const {ctx,elements}=await ui();elements.tailConnectionStatus={};let scheduled=0;
   assignTailState(ctx,{tailSubmitting:false,tailConnectionUnknown:false,
     fetch:async()=>({ok:false,json:async()=>({detail:'bad input'})}),
     setTimeout:()=>{scheduled++;return 1},clearTimeout:()=>{}});
@@ -1025,29 +1039,35 @@ test('authoritative input rejection does not trap the form in an unknown state',
 });
 
 test('refresh preserves paginated depth and append removes duplicate IDs',async()=>{
-  const {ctx,elements}=ui();elements.tailLoadMoreBtn={disabled:false};
+  const {ctx,elements}=await ui();elements.tailLoadMoreBtn={disabled:false};
   const calls=[];
   assignTailState(ctx,{tailResultRequest:0,tailResultOffset:400,tailHasMore:true,tailDiscoveryResults:[],
     tailResultView:'current',tailSelectedJobId:'a',updateTailPagination:()=>{},updateTailDateFilter:()=>{},
-    renderTailResults:()=>{},showTailError:()=>{},tailGetJson:async url=>{
-      const offset=Number(new URL('http://local'+url).searchParams.get('offset'));calls.push(offset);
-      return {results:[quote({id:offset+1})],has_more:true,next_offset:offset+200};
-    }});
-  loadFunctions(ctx,['fetchTailResults']);
+    renderTailResults:()=>{},showTailError:()=>{}});
+  let pageTwo=false;
+  ctx.fetch=globalThis.fetch=async url=>{
+    const offset=Number(new URL('http://local'+url).searchParams.get('offset'));
+    const body=pageTwo?{results:[quote({id:201}),quote({id:401})],has_more:false,next_offset:402}
+      :(calls.push(offset),{results:[quote({id:offset+1})],has_more:true,next_offset:offset+200});
+    return {ok:true,status:200,json:async()=>body};
+  };
   await ctx.fetchTailResults({background:true});
   assert.deepEqual(calls,[0,200]);assert.equal(ctx.tailState.results.items.length,2);
-  ctx.tailGetJson=async()=>({results:[quote({id:201}),quote({id:401})],has_more:false,next_offset:402});
+  pageTwo=true;
   await ctx.fetchTailResults({append:true});
   assert.deepEqual(Array.from(ctx.tailState.results.items,r=>r.id),[1,201,401]);
 });
 
-test('saved conditions use a fixed allowlist and ignore credential-like fields',()=>{
-  const {ctx,elements}=ui();
+test('saved conditions use a fixed allowlist and ignore credential-like fields',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailOriginInput={value:'BJS'};elements.tailCandidateProfileSelect={value:''};
   let saved;
+  const canBox={value:'CAN',checked:true};
+  ctx.document.querySelectorAll=sel=>sel.includes(':checked')?[canBox]:[canBox];
   assignTailState(ctx,{tailCandidatesManual:true,tailCandidateProfileOverride:'',tailSavedCandidates:null,
-    selectedTailCandidates:()=>['CAN'],localStorage:{setItem:(key,value)=>{saved=JSON.parse(value)},
+    localStorage:{setItem:(key,value)=>{saved=JSON.parse(value)},
       getItem:()=>JSON.stringify({fields:{tailOriginInput:'SHA',api_key:'not-a-credential'},manual:true,candidates:['SZX']})}});
+  globalThis.localStorage=ctx.localStorage;
   loadFunctions(ctx,['tailFormFieldIds','saveTailForm','restoreTailForm']);
   ctx.saveTailForm();assert.equal(saved.fields.tailOriginInput,'BJS');
   assert.equal(saved.fields.api_key,undefined);
@@ -1056,8 +1076,8 @@ test('saved conditions use a fixed allowlist and ignore credential-like fields',
   assert.deepEqual(Array.from(ctx.tailState.form.savedCandidates),['SZX']);
 });
 
-test('refresh does not silently clear a date filter absent from the latest batch',()=>{
-  const {ctx,elements}=ui();
+test('refresh does not silently clear a date filter absent from the latest batch',async()=>{
+  const {ctx,elements}=await ui();
   elements.tailDateFilter.value='2027-06-21';
   loadFunctions(ctx,['updateTailDateFilter']);
   ctx.updateTailDateFilter([quote()]);
@@ -1065,8 +1085,8 @@ test('refresh does not silently clear a date filter absent from the latest batch
   assert.match(elements.tailDateFilter.innerHTML,/2027-06-21/);
 });
 
-test('tail errors preserve the page message and show a non-navigating warning toast',()=>{
-  const {ctx,elements}=ui();elements.tailActionError={hidden:true};
+test('tail errors preserve the page message and show a non-navigating warning toast',async()=>{
+  const {ctx,elements}=await ui();elements.tailActionError={hidden:true};
   const notices=[];
   assignTailState(ctx,{notifyComplete:(message,options)=>notices.push({message,options})});
   loadFunctions(ctx,['showTailError']);

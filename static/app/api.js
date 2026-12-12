@@ -1,4 +1,4 @@
-async function responseErrorMessage(response, fallback) {
+export async function responseErrorMessage(response, fallback) {
   const text = await response.text();
   if (!text) return fallback;
   try {
@@ -9,7 +9,7 @@ async function responseErrorMessage(response, fallback) {
   }
 }
 
-async function fetchApi(url, options = {}) {
+export async function fetchApi(url, options = {}) {
   const { timeoutMs, ...fetchOptions } = options;
   if (!timeoutMs) return fetch(url, fetchOptions);
   const controller = new AbortController();

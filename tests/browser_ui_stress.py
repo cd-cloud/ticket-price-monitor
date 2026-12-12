@@ -188,7 +188,8 @@ async def run(output: Path):
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 200")
             metrics["initial_load_seconds"] = round(asyncio.get_running_loop().time() - started, 3)
             metrics["initial_dom_nodes"] = await page.evaluate("document.querySelectorAll('*').length")
-            metrics["dashboard_render_ms"] = await page.evaluate("""data => {
+            metrics["dashboard_render_ms"] = await page.evaluate("""async data => {
+                const {renderDashboard} = await import('/static/app/dashboard.js');
                 const start = performance.now();
                 renderDashboard(data);
                 return Math.round((performance.now() - start) * 10) / 10;
@@ -209,7 +210,7 @@ async def run(output: Path):
             assert await page.locator(".card-actions button").first.evaluate("el => getComputedStyle(el).whiteSpace === 'nowrap'")
             assert await page.locator(".card-actions button").first.evaluate("el => el.getBoundingClientRect().height < 60")
 
-            await page.evaluate("setWorkspaceTab('tasks', {persist:false})")
+            await page.evaluate("import('/static/app/workspace.js').then(m => m.setWorkspaceTab('tasks', {persist:false}))")
             assert await page.locator("#taskTableBody tr").count() >= 80
             await page.locator("#routeSearchInput").fill("NO-SUCH-ROUTE")
             assert "暂无任务" in await page.locator("#taskTableBody").inner_text()
@@ -238,7 +239,7 @@ async def run(output: Path):
             assert await page.locator("#taskDetailDrawer").is_hidden()
             assert await trigger.evaluate("el => el === document.activeElement")
 
-            await page.evaluate("setWorkspaceTab('tail', {persist:false})")
+            await page.evaluate("import('/static/app/workspace.js').then(m => m.setWorkspaceTab('tail', {persist:false}))")
             await page.locator("#tailLoadMoreBtn").click()
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 240")
             assert await page.locator("#tailLoadMoreBtn").is_hidden()
@@ -252,18 +253,18 @@ async def run(output: Path):
             slow_quotes["enabled"] = True
             for view in ["history", "current"] * 5:
                 await page.locator(f"[data-tail-view='{view}']").click()
-            await page.wait_for_function("tailState.results.view === 'current' && tailState.results.items.length === 200")
+            await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.results.view === 'current' && m.tailState.results.items.length === 200)")
             slow_quotes["enabled"] = False
             metrics["slow_response_view_switch"] = True
             await page.locator(".tail-overview-item > summary").first.click()
             visible_details = page.locator(".tail-overview-item[open] .tail-details").first
             await visible_details.locator("summary").first.click()
             assert await visible_details.evaluate("el => el.open")
-            await page.evaluate("fetchTailResults({background:true})")
+            await page.evaluate("import('/static/app/tail_jobs.js').then(m => m.fetchTailResults({background:true}))")
             assert await page.locator(".tail-overview-item[open] .tail-details").first.evaluate("el => el.open")
 
             for index in range(20):
-                await page.evaluate("setWorkspaceTab('tasks', {persist:false}); setWorkspaceTab('tail', {persist:false})")
+                await page.evaluate("import('/static/app/workspace.js').then(m => { m.setWorkspaceTab('tasks', {persist:false}); m.setWorkspaceTab('tail', {persist:false}); })")
             assert await page.locator("body").get_attribute("data-workspace") == "tail"
             assert not posts, posts
 
@@ -284,7 +285,7 @@ async def run(output: Path):
             await page.locator("#tailDateInput").fill("2027-06-20")
             await page.locator("#tailProviderSelect").select_option("ctrip")
             await page.locator("#tailRunBtn").evaluate("el => { el.click(); el.click(); }")
-            await page.wait_for_function("tailState.job.activeId === 'stress-submit'")
+            await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.job.activeId === 'stress-submit')")
             assert len(posts) == 1, posts
 
             metrics["final_dom_nodes"] = await page.evaluate("document.querySelectorAll('*').length")

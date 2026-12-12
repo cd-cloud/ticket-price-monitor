@@ -1,4 +1,4 @@
-const dashboardState = {
+export const dashboardState = {
   data: {
     tasks: [],
     routes: [],
@@ -16,15 +16,15 @@ const dashboardState = {
   sessionHintSignature: "",
 };
 
-const workspaceState = {
+export const workspaceState = {
   activeTab: localStorage.getItem("activeWorkspaceTab") || "routes",
 };
 
-const browserProfileState = {
+export const browserProfileState = {
   data: { providers: [] },
 };
 
-const tailState = {
+export const tailState = {
   form: {
     safeBatchSize: 3,
     defaultProfiles: {},
@@ -33,7 +33,7 @@ const tailState = {
     savedCandidates: null,
     candidatesLoaded: false,
     touched: false,
-    candidateNames: window.tailCandidateNames || {},
+    candidateNames: {},
   },
   job: {
     activeId: "",
@@ -60,4 +60,3 @@ const tailState = {
   },
 };
 
-window.tailCandidateNames = tailState.form.candidateNames;

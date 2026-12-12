@@ -1,6 +1,9 @@
-const AIRPORT_SUGGESTIONS = window.AIRPORT_SUGGESTIONS || [];
+import { AIRPORT_SUGGESTIONS } from "../airport_data.js";
+import { resolveAirportCode } from "../airport_ui.js";
+import { dashboardState } from "./store.js";
+export { AIRPORT_SUGGESTIONS };
 
-const CABIN_LABELS = {
+export const CABIN_LABELS = {
   economy_plus: "经济舱（含超经）",
   business_first: "商务舱（含头等）",
   economy: "经济舱",
@@ -9,7 +12,7 @@ const CABIN_LABELS = {
   first: "头等舱",
 };
 
-const STATUS_LABELS = {
+export const STATUS_LABELS = {
   ok: ["已查询", "ok"],
   scheduled: ["已排程", "scheduled"],
   error: ["查询失败", "error"],
@@ -18,13 +21,13 @@ const STATUS_LABELS = {
   idle: ["未查询", "idle"],
 };
 
-const ACTIVE_TAIL_JOB_STATUSES = ["queued", "running", "needs_verification"];
+export const ACTIVE_TAIL_JOB_STATUSES = ["queued", "running", "needs_verification"];
 
-function cabinLabel(value) {
+export function cabinLabel(value) {
   return CABIN_LABELS[value] || value || "-";
 }
 
-function formatCurrencyAmount(currency, amount) {
+export function formatCurrencyAmount(currency, amount) {
   if (amount === null || amount === undefined || amount === "" || Number.isNaN(Number(amount))) return "-";
   const code = String(currency || "CNY").toUpperCase();
   const symbol = code === "CNY" ? "¥" : code === "USD" ? "$" : `${code} `;
@@ -33,22 +36,22 @@ function formatCurrencyAmount(currency, amount) {
   return `${symbol}${formatted}`;
 }
 
-const TRANSFER_POLICY_LABELS = {
+export const TRANSFER_POLICY_LABELS = {
   any: "可转机",
   direct: "仅直飞",
   direct_only: "仅直飞",
   transfer_only: "仅中转",
 };
 
-function transferPolicyLabel(value) {
+export function transferPolicyLabel(value) {
   return TRANSFER_POLICY_LABELS[value] || value || "-";
 }
 
-function cleanDisplayText(value) {
+export function cleanDisplayText(value) {
   return String(value ?? "");
 }
 
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return cleanDisplayText(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -57,9 +60,9 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-let toastTimer = null;
+export let toastTimer = null;
 
-function notifyComplete(message, options = {}) {
+export function notifyComplete(message, options = {}) {
   let toast = document.getElementById("completionToast");
   if (!toast) {
     toast = document.createElement("div");
@@ -80,7 +83,7 @@ function notifyComplete(message, options = {}) {
   }, options.durationMs || 2200);
 }
 
-function renderSessionHints(hints = []) {
+export function renderSessionHints(hints = []) {
   const loginHints = hints.filter((hint) => hint?.needs_login && hint.message && hint.reason !== "profile not created yet");
   const signature = JSON.stringify(loginHints.map((hint) => [hint.provider, hint.reason, hint.message]));
   if (!loginHints.length || signature === dashboardState.sessionHintSignature) return;
@@ -88,9 +91,9 @@ function renderSessionHints(hints = []) {
   notifyComplete(loginHints[0].message, { kind: "warning", durationMs: 3600 });
 }
 
-let activeConfirmCleanup = null;
+export let activeConfirmCleanup = null;
 
-function confirmAction(message, options = {}) {
+export function confirmAction(message, options = {}) {
   if (typeof document === "undefined" || !document.body) {
     return Promise.resolve(typeof window !== "undefined" && typeof window.confirm === "function"
       ? window.confirm(message)
@@ -176,19 +179,19 @@ function confirmAction(message, options = {}) {
   });
 }
 
-function cleanVisibleText(_root = document.body) {
+export function cleanVisibleText(_root = document.body) {
   // Retained as a no-op compatibility helper; display text is normalized at render time.
 }
 
-function normalizeAirlines(text) {
+export function normalizeAirlines(text) {
   return text.split(",").map((item) => item.trim().toUpperCase()).filter(Boolean);
 }
 
-function normalizeCode(value) {
+export function normalizeCode(value) {
   return resolveAirportCode(value);
 }
 
-function parseCityList(value) {
+export function parseCityList(value) {
   return String(value || "")
     .split(/[\/,，、;\s]+/)
     .map((item) => normalizeCode(item))

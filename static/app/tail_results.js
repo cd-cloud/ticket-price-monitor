@@ -1,18 +1,25 @@
-function tailQuoteFresh(item) {
+import { airportCodeDisplayText } from "../airport_ui.js";
+import { tailState } from "./store.js";
+import { cabinLabel, formatCurrencyAmount, escapeHtml } from "./common.js";
+import { formatQueryTime, providerLabel } from "./dashboard.js";
+import { updateTailResultTools, tailPlaceLabel } from "./tail_form.js";
+import { replaceTailMarkup, updateTailBusyControls, compareTailResults } from "./tail_jobs.js";
+import { updateWorkspaceTabs } from "./workspace.js";
+export function tailQuoteFresh(item) {
   return Boolean(item.expires_at) && Date.parse(item.expires_at) > Date.now();
 }
 
-function tailQuoteVerified(item) {
+export function tailQuoteVerified(item) {
   return tailQuoteFresh(item) && item.validation?.status === "valid";
 }
 
-function tailFlightGroupKey(item, state = "") {
+export function tailFlightGroupKey(item, state = "") {
   const leg = (item.flight_details || [])[0] || {};
   return [state, item.departure_date, item.first_leg_key || item.itinerary_key || item.id,
     item.currency, item.passengers || 1, item.quote_terms?.price_basis || "unknown"].join("|");
 }
 
-function groupTailFlightResults(items, state = "") {
+export function groupTailFlightResults(items, state = "") {
   const groups = new Map();
   for (const item of items || []) {
     const key = tailFlightGroupKey(item, state);
@@ -25,7 +32,7 @@ function groupTailFlightResults(items, state = "") {
   }));
 }
 
-function buildTailRouteTimeSummaries(items, state = "") {
+export function buildTailRouteTimeSummaries(items, state = "") {
   return groupTailFlightResults(items, state).map(group => {
     const sorted = [...group.items].sort(compareTailResults);
     const best = sorted[0] || {};
@@ -47,12 +54,12 @@ function buildTailRouteTimeSummaries(items, state = "") {
   });
 }
 
-function tailOverviewPriceLabel(entry) {
+export function tailOverviewPriceLabel(entry) {
   if (!entry.providerPrices.length) return '<span><small>参考低价</small><strong>暂无</strong></span>';
   return entry.providerPrices.map(item => `<span><small>${escapeHtml(providerLabel(item.provider))}</small><strong>${escapeHtml(formatCurrencyAmount(item.currency, item.price))}</strong></span>`).join("");
 }
 
-function renderTailRouteTimeOverview(items, state = "", options = {}) {
+export function renderTailRouteTimeOverview(items, state = "", options = {}) {
   const summaries = buildTailRouteTimeSummaries(items, state);
   if (!summaries.length) return "";
   const title = options.title || (state === "stale" ? "较早检索" : "路线价格总览");
@@ -64,7 +71,7 @@ function renderTailRouteTimeOverview(items, state = "", options = {}) {
     ${summaries.map(entry => renderTailRouteTimeItem(entry, state, options)).join("")}</section>`;
 }
 
-function renderTailRouteTimeItem(entry, state = "", options = {}) {
+export function renderTailRouteTimeItem(entry, state = "", options = {}) {
   const group = entry.group;
   const leg = group.leg;
   const first = group.items[0] || {};
@@ -91,7 +98,7 @@ function renderTailRouteTimeItem(entry, state = "", options = {}) {
   </details>`;
 }
 
-function renderTailStaleResults(items) {
+export function renderTailStaleResults(items) {
   if (!items.length) return "";
   const content = groupTailResultsByRoute(items).map(group => renderTailRouteGroup({...group, state: "stale"})).join("");
   const open = document.getElementById("tailTrustInput")?.value === "stale" ? " open" : "";
@@ -99,11 +106,11 @@ function renderTailStaleResults(items) {
     <summary data-focus-key="stale-results">较早检索 <span>${items.length}</span><small>点击展开</small></summary>${content}</details>`;
 }
 
-function resetTailResultDisclosure() {
+export function resetTailResultDisclosure() {
   tailState.results.disclosureState.clear();
 }
 
-function prepareTailResults(results) {
+export function prepareTailResults(results) {
   let prepared = [...(results || [])];
   if (document.getElementById("tailLatestOnlyInput")?.checked) {
     const latest = new Map();
@@ -128,7 +135,7 @@ function prepareTailResults(results) {
     .sort(compareTailResults);
 }
 
-function syncTailWorkspaceChrome() {
+export function syncTailWorkspaceChrome() {
   const isHistory = tailState.results.view === "history";
   const pristineEmpty = !isHistory && !tailState.job.selectedId && !tailState.results.items.length;
   const setHidden = (id, hidden) => {
@@ -143,7 +150,7 @@ function syncTailWorkspaceChrome() {
   setHidden("tailRefreshBtn", pristineEmpty);
 }
 
-function renderTailResults(results) {
+export function renderTailResults(results) {
   const container = document.getElementById("tailResults");
   if (!container) return;
   const panel = document.getElementById("tailDiscoveryPanel");
@@ -204,7 +211,7 @@ function renderTailResults(results) {
   updateWorkspaceTabs();
 }
 
-function groupTailResultsByRoute(results) {
+export function groupTailResultsByRoute(results) {
   const routeGroups = new Map();
   for (const item of results || []) {
     const routeKey = [item.origin || "", item.transfer || ""].join("|");
@@ -235,19 +242,19 @@ function groupTailResultsByRoute(results) {
   });
 }
 
-function safeTailReviewUrl(value) {
+export function safeTailReviewUrl(value) {
   try { const url = new URL(value); return ["https:", "http:"].includes(url.protocol) ? url.href : ""; }
   catch { return ""; }
 }
 
-function tailQuoteTermsLabel(terms) {
+export function tailQuoteTermsLabel(terms) {
   terms = terms || {};
   const basis = {per_person: "每人", party_total: "全体乘客总价"}[terms.price_basis] || "每人/总价未确认";
   const tax = terms.tax_included === true ? "含税" : terms.tax_included === false ? "不含税" : "税费未确认";
   return `${basis} · ${tax} · 请求 ${terms.requested_passengers || 1} 人 · ${terms.inventory_verified ? "人数库存已校验" : "人数库存未核实"}`;
 }
 
-function tailComparableBaseline(item, key) {
+export function tailComparableBaseline(item, key) {
   const baseline = item.baselines?.[key], terms = item.quote_terms || {}, other = baseline?.quote_terms || {};
   if (!tailQuoteVerified(item) || baseline?.status !== "comparable" || baseline.reasons?.length
       || baseline.savings_amount == null || !Number.isFinite(Number(baseline.savings_amount))
@@ -266,7 +273,7 @@ function tailComparableBaseline(item, key) {
   return baseline;
 }
 
-function tailDecisionDifference(item) {
+export function tailDecisionDifference(item) {
   if (!tailQuoteFresh(item)) return "价格比较待复核";
   for (const [key, label] of [["same_flight", "同首段单买"], ["market", "直飞最低价"]]) {
     const baseline = tailComparableBaseline(item, key);
@@ -278,7 +285,7 @@ function tailDecisionDifference(item) {
   return "无法判断能省多少";
 }
 
-function renderTailBaselines(item) {
+export function renderTailBaselines(item) {
   return [["market", "符合条件的直飞最低价"], ["same_flight", "同首段航班单买价"]].map(([key, label]) => {
     const value = item.baselines?.[key];
     if (!value || value.price === null) return `<small>${label}：暂无可比基准</small>`;
@@ -288,7 +295,7 @@ function renderTailBaselines(item) {
   }).join("");
 }
 
-function tailFullRouteLabel(item) {
+export function tailFullRouteLabel(item) {
   const details = item.flight_details || [];
   const stops = [];
   for (const leg of details) {
@@ -301,7 +308,7 @@ function tailFullRouteLabel(item) {
     : `${tailPlaceLabel(item.origin)} → ${tailPlaceLabel(item.transfer)} → ${tailPlaceLabel(item.destination)}`;
 }
 
-function tailItineraryKey(item) {
+export function tailItineraryKey(item) {
   const legs = item.flight_details || [];
   const confirmed = legs.length > 1 && legs.every(leg => leg.flight_no
     && (leg.departure_airport || leg.origin) && (leg.arrival_airport || leg.destination));
@@ -315,7 +322,7 @@ function tailItineraryKey(item) {
   return [identity, item.currency, item.passengers || 1, item.quote_terms?.price_basis || "unknown"].join("|");
 }
 
-function renderTailItineraryGroups(items) {
+export function renderTailItineraryGroups(items) {
   const groups = new Map();
   for (const item of items) {
     const key = tailItineraryKey(item);
@@ -345,7 +352,7 @@ function renderTailItineraryGroups(items) {
   });
 }
 
-function renderTailFlightGroups(items, state = "", display = {}) {
+export function renderTailFlightGroups(items, state = "", display = {}) {
   const visibleLimit = Number.isFinite(display.visibleOptions)
     ? Math.max(0, Math.floor(display.visibleOptions)) : Infinity;
   return groupTailFlightResults(items, state).map(group => {
@@ -368,7 +375,7 @@ function renderTailFlightGroups(items, state = "", display = {}) {
   }).join("");
 }
 
-function renderTailResultCard(item, index, showRoute = true) {
+export function renderTailResultCard(item, index, showRoute = true) {
   const key = escapeHtml(String(item.id || item.itinerary_key || `${item.destination}-${index}`));
   const reviewUrl = safeTailReviewUrl(item.review_url || item.search_url || "");
   const valid = (item.validation?.status || item.raw_payload?.validation?.status) === "valid";
@@ -424,7 +431,7 @@ function renderTailResultCard(item, index, showRoute = true) {
   </article>`;
 }
 
-function tailResultConfidence(item) {
+export function tailResultConfidence(item) {
   const validationStatus = item.validation?.status || item.raw_payload?.validation?.status || "";
   if (validationStatus === "invalid") return { level: "low", label: "硬校验失败" };
   if (validationStatus === "needs_review") return { level: "low", label: "需复核" };
@@ -434,7 +441,7 @@ function tailResultConfidence(item) {
   return { level: "low", label: "需复核" };
 }
 
-function tailResultConfidenceScore(item) {
+export function tailResultConfidenceScore(item) {
   let score = 35;
   const details = item.flight_details || [];
   const source = item.detail_source || item.raw_payload?.detail_source || "";
@@ -452,7 +459,7 @@ function tailResultConfidenceScore(item) {
   return Math.max(0, Math.min(score, 100));
 }
 
-function renderTailRouteGroup(group) {
+export function renderTailRouteGroup(group) {
   return `<section class="tail-route-group">
     <div class="tail-route-group-head"><strong>${escapeHtml(tailPlaceLabel(group.origin))} → ${escapeHtml(tailPlaceLabel(group.transfer))}</strong>
     <span>${group.results.length} 条组合报价</span></div>
@@ -461,7 +468,7 @@ function renderTailRouteGroup(group) {
   </section>`;
 }
 
-function renderTailSummary(visibleResults, allResults) {
+export function renderTailSummary(visibleResults, allResults) {
   const summary = document.getElementById("tailSummary");
   if (!summary) return;
   const dateFilter = document.getElementById("tailDateFilter")?.value || "";

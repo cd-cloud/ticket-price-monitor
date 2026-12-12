@@ -1,4 +1,14 @@
-function handleUiError(error, fallback = "操作失败") {
+import { enhanceAirportInputs } from "./airport_ui.js";
+import { responseErrorMessage, fetchApi } from "./app/api.js";
+import { dashboardState, workspaceState, tailState } from "./app/store.js";
+import { notifyComplete, confirmAction } from "./app/common.js";
+import { renderRouteExpansionPreview, addSegmentRow, renderSegmentRows, renumberSegments, syncRouteFormRequirements, syncRouteFormVisibility, formatDateInputValue, syncRoundTripDateBounds, syncProviderCapabilities, syncRouteResetButton, syncRouteTypeMode, syncAirportInputDisplays, resetRouteForm, fillRouteForm, fillRouteGroupForm, submitRouteForm, deleteRoute, deleteRouteGroup, runRouteGroup, toggleAutoQuery, toggleGroupAutoQuery, runSingleRoute } from "./app/route_form.js";
+import { showTaskDetail, toggleTaskGroupExpanded, renderTasks, fetchDashboard, renderLogLines, fetchLog, runAction, runAsyncQuery, scheduleDashboardPolling } from "./app/dashboard.js";
+import { fetchBrowserProfiles } from "./app/browser_profiles.js";
+import { tailBusy, initializeTailWorkspace, showTailError } from "./app/tail_jobs.js";
+import { renderTailResults } from "./app/tail_results.js";
+import { organizeDashboardLayout, setWorkspaceTab } from "./app/workspace.js";
+export function handleUiError(error, fallback = "操作失败") {
   console.error(error);
   notifyComplete(error?.message || fallback, { kind: "warning", durationMs: 5200 });
 }
@@ -403,3 +413,5 @@ setInterval(() => {
     renderTailResults(tailState.results.items);
   }
 }, 60000);
+
+import "./airchina_experiment.js";

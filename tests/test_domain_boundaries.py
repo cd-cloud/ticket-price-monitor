@@ -47,3 +47,25 @@ def test_ordinary_provider_handlers_do_not_depend_on_tail_or_services() -> None:
         imported = _imported_roots(path)
         violations = imported & {"tail", "services", "experiments", "web"}
         assert not violations, f"providers/{name} imports {sorted(violations)}"
+
+
+def test_provider_package_aliases_resolve_to_identical_modules() -> None:
+    import importlib
+
+    for legacy, canonical in (
+        ("providers.ctrip_page", "providers.ctrip.page"),
+        ("providers.ctrip_network_parser", "providers.ctrip.network_parser"),
+        ("providers.airchina_parser", "providers.airchina.parser"),
+        ("providers.feizhu_tail_runner", "providers.feizhu.tail_runner"),
+    ):
+        assert importlib.import_module(legacy) is importlib.import_module(canonical)
+
+
+def test_frontend_uses_native_es_modules_without_window_state_mirrors() -> None:
+    html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+    assert '<script type="module" src="/static/app.js?v={{ static_version }}"></script>' in html
+    assert '<script src="/static/app/' not in html
+    for path in (ROOT / "static").rglob("*.js"):
+        text = path.read_text(encoding="utf-8")
+        assert "window.tailCandidateNames" not in text, path.name
+        assert "window.AIRPORT_SUGGESTIONS =" not in text, path.name

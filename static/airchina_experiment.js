@@ -1,3 +1,5 @@
+import { fetchApi } from "./app/api.js";
+import { confirmAction } from "./app/common.js";
 /* Independent reference-only workspace. No integration with quote ranking. */
 (() => {
   const panel = document.getElementById("airchinaExperimentPanel");

@@ -1,21 +1,23 @@
-const AIRPORT_UI_SUGGESTIONS = window.AIRPORT_SUGGESTIONS || [];
+import { AIRPORT_SUGGESTIONS } from "./airport_data.js";
+import { tailState } from "./app/store.js";
+export const AIRPORT_UI_SUGGESTIONS = AIRPORT_SUGGESTIONS;
 
-function isCityWideAirport(item) {
+export function isCityWideAirport(item) {
   return Boolean(item && typeof item.airport === "string" && item.airport.endsWith("城市"));
 }
 
-function shortAirportName(item) {
+export function shortAirportName(item) {
   return String(item.airport || "").replace(/(?:国际)?机场$/, "").trim();
 }
 
-function airportDisplayText(item) {
+export function airportDisplayText(item) {
   if (isCityWideAirport(item)) return `${item.city} · 全部机场 (${item.code})`;
   const name = shortAirportName(item);
   const suffix = name && name !== item.city && !name.startsWith(item.city) ? ` ${name}` : "";
   return `${item.city}${suffix} (${item.code})`;
 }
 
-function airportFullDisplayText(item) {
+export function airportFullDisplayText(item) {
   if (isCityWideAirport(item)) return `${item.city}全部机场 (${item.code})`;
   const airport = item.airport && item.airport !== item.city && !item.airport.startsWith(item.city)
     ? ` ${item.airport}`
@@ -23,45 +25,45 @@ function airportFullDisplayText(item) {
   return `${item.city}${airport} (${item.code})`;
 }
 
-function airportInputDisplayText(item) {
+export function airportInputDisplayText(item) {
   if (isCityWideAirport(item)) return `${item.city}全部 (${item.code})`;
   const name = shortAirportName(item);
   const suffix = name && name !== item.city && !name.startsWith(item.city) ? ` ${name}` : "";
   return `${item.city}${suffix} (${item.code})`;
 }
 
-function airportCodeDisplayText(code) {
+export function airportCodeDisplayText(code) {
   const normalized = String(code || "").trim().toUpperCase();
   if (!normalized) return "-";
   const entry = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === normalized);
   if (entry) return airportFullDisplayText(entry);
-  const fallbackName = (window.tailCandidateNames || {})[normalized];
+  const fallbackName = (tailState.form.candidateNames || {})[normalized];
   if (fallbackName) return `${fallbackName} (${normalized})`;
   return normalized;
 }
 
-function airportShortLabel(code) {
+export function airportShortLabel(code) {
   const normalized = String(code || "").trim().toUpperCase();
   if (!normalized) return "-";
   const entry = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === normalized);
   if (entry) return isCityWideAirport(entry) ? `${entry.city}全部 ${entry.code}` : `${entry.city} ${entry.code}`;
-  const fallbackName = (window.tailCandidateNames || {})[normalized];
+  const fallbackName = (tailState.form.candidateNames || {})[normalized];
   return fallbackName ? `${fallbackName} ${normalized}` : normalized;
 }
 
-function airportSearchTokens(item) {
+export function airportSearchTokens(item) {
   return [item.code, item.city, item.airport, item.pinyin, ...(item.aliases || [])]
     .filter(Boolean)
     .map((token) => String(token).toLowerCase());
 }
 
-const AIRPORT_PREFERRED_CODE_BY_CITY = {
+export const AIRPORT_PREFERRED_CODE_BY_CITY = {
   "北京": "PEK", "上海": "SHA", "首尔": "ICN", "东京": "HND",
   "大阪": "KIX", "台北": "TPE", "香港": "HKG", "伦敦": "LHR",
   "巴黎": "CDG", "纽约": "JFK", "成都": "CTU", "西安": "XIY",
 };
 
-function matchAirportSuggestions(keyword) {
+export function matchAirportSuggestions(keyword) {
   const normalized = keyword.trim().toLowerCase();
   if (!normalized) return [];
   return AIRPORT_UI_SUGGESTIONS
@@ -80,7 +82,7 @@ function matchAirportSuggestions(keyword) {
     .map(({ item }) => item);
 }
 
-function resolveAirportEntry(value) {
+export function resolveAirportEntry(value) {
   const normalized = value.trim();
   if (!normalized) return null;
   const upper = normalized.toUpperCase();
@@ -99,7 +101,7 @@ function resolveAirportEntry(value) {
   ) || null;
 }
 
-function resolveAirportCode(value) {
+export function resolveAirportCode(value) {
   const normalized = value.trim();
   if (!normalized) return "";
   const entry = resolveAirportEntry(normalized);
@@ -109,10 +111,10 @@ function resolveAirportCode(value) {
   return /^[A-Za-z]{3}$/.test(normalized) ? normalized.toUpperCase() : normalized.toUpperCase();
 }
 
-const activeAirportFields = new Set();
-let airportGlobalPointerBound = false;
+export const activeAirportFields = new Set();
+export let airportGlobalPointerBound = false;
 
-function bindGlobalAirportOutsideClick() {
+export function bindGlobalAirportOutsideClick() {
   if (airportGlobalPointerBound || typeof document === "undefined") return;
   airportGlobalPointerBound = true;
   document.addEventListener("pointerdown", (event) => {
@@ -127,7 +129,7 @@ function bindGlobalAirportOutsideClick() {
   });
 }
 
-function ensureAirportField(input) {
+export function ensureAirportField(input) {
   if (!input || input.dataset.airportEnhanced === "true") return;
   input.dataset.airportEnhanced = "true";
   input.dataset.suggestionSuppressed = "false";
@@ -262,6 +264,6 @@ function ensureAirportField(input) {
   renderMeta();
 }
 
-function enhanceAirportInputs(scope = document) {
+export function enhanceAirportInputs(scope = document) {
   scope.querySelectorAll("input[data-airport-input]").forEach((input) => ensureAirportField(input));
 }

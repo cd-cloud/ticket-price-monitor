@@ -1,71 +1,70 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const {createEsmContext} = require('./esm_ui_harness.cjs');
 
-const apiSource = fs.readFileSync(path.join(__dirname, '../static/app/api.js'), 'utf8');
-const storeSource = fs.readFileSync(path.join(__dirname, '../static/app/store.js'), 'utf8');
-
-function storeContext(savedTab = null) {
-  return vm.createContext({
+async function storeContext(savedTab = null) {
+  const h = await createEsmContext({
     localStorage: {getItem: key => key === 'activeWorkspaceTab' ? savedTab : null},
-    window: {tailCandidateNames: {}},
-  });
+    window: {},
+  }, ['app/store.js']);
+  return h.ctx;
 }
 
-test('store provides independent initial dashboard and browser profile state', () => {
-  const ctx = storeContext();
-  vm.runInContext(storeSource, ctx);
+test('store provides independent initial dashboard and browser profile state', async () => {
+  const ctx = await storeContext();
   assert.equal(vm.runInContext('dashboardState.activeTaskView', ctx), 'all');
   assert.equal(vm.runInContext('dashboardState.data.tasks.length', ctx), 0);
   assert.equal(vm.runInContext('browserProfileState.data.providers.length', ctx), 0);
   assert.equal(vm.runInContext('dashboardState.pollInFlight', ctx), false);
 });
 
-test('workspace state restores the saved tab and falls back to routes', () => {
-  const restored = storeContext('tail');
-  vm.runInContext(storeSource, restored);
+test('workspace state restores the saved tab and falls back to routes', async () => {
+  const restored = await storeContext('tail');
   assert.equal(vm.runInContext('workspaceState.activeTab', restored), 'tail');
-  const initial = storeContext();
-  vm.runInContext(storeSource, initial);
+  const initial = await storeContext();
   assert.equal(vm.runInContext('workspaceState.activeTab', initial), 'routes');
 });
 
 test('fetchApi passes ordinary requests through unchanged', async () => {
   let call;
   const response = {ok: true};
-  const ctx = vm.createContext({
+  const {ctx, cleanup} = await createEsmContext({
     fetch: async (...args) => { call = args; return response; },
-  });
-  vm.runInContext(apiSource, ctx);
-  const result = await vm.runInContext('fetchApi("/api/test", {method:"POST"})', ctx);
-  assert.equal(result, response);
-  assert.equal(call[0], '/api/test');
-  assert.equal(call[1].method, 'POST');
-  assert.deepEqual(Object.keys(call[1]), ['method']);
+  }, ['app/api.js']);
+  try {
+    const result = await vm.runInContext('fetchApi("/api/test", {method:"POST"})', ctx);
+    assert.equal(result, response);
+    assert.equal(call[0], '/api/test');
+    assert.equal(call[1].method, 'POST');
+    assert.deepEqual(Object.keys(call[1]), ['method']);
+  } finally {
+    cleanup();
+  }
 });
 
 test('fetchApi applies a timeout signal without leaking timeoutMs and clears the timer', async () => {
   let call, timerCallback, cleared = false;
-  const ctx = vm.createContext({
+  const {ctx, cleanup} = await createEsmContext({
     AbortController,
     fetch: async (...args) => { call = args; return {ok: true}; },
     setTimeout: callback => { timerCallback = callback; return 'timer'; },
     clearTimeout: timer => { cleared = timer === 'timer'; },
-  });
-  vm.runInContext(apiSource, ctx);
-  await vm.runInContext('fetchApi("/api/test", {method:"POST", timeoutMs:1500})', ctx);
-  assert.equal(call[1].method, 'POST');
-  assert.equal(Object.hasOwn(call[1], 'timeoutMs'), false);
-  assert.ok(call[1].signal instanceof AbortSignal);
-  assert.equal(typeof timerCallback, 'function');
-  assert.equal(cleared, true);
+  }, ['app/api.js']);
+  try {
+    await vm.runInContext('fetchApi("/api/test", {method:"POST", timeoutMs:1500})', ctx);
+    assert.equal(call[1].method, 'POST');
+    assert.equal(Object.hasOwn(call[1], 'timeoutMs'), false);
+    assert.ok(call[1].signal instanceof AbortSignal);
+    assert.equal(typeof timerCallback, 'function');
+    assert.equal(cleared, true);
+  } finally {
+    cleanup();
+  }
 });
 
 test('responseErrorMessage preserves JSON detail, error and plain text fallbacks', async () => {
-  const ctx = vm.createContext({});
-  vm.runInContext(apiSource, ctx);
+  const {ctx} = await createEsmContext({}, ['app/api.js']);
   const cases = [
     ['{"detail":"保存失败"}', 'fallback', '保存失败'],
     ['{"error":"读取失败"}', 'fallback', '读取失败'],
@@ -80,9 +79,8 @@ test('responseErrorMessage preserves JSON detail, error and plain text fallbacks
   }
 });
 
-test('tail state exposes independent form, job, results and connection groups', () => {
-  const ctx = storeContext();
-  vm.runInContext(storeSource, ctx);
+test('tail state exposes independent form, job, results and connection groups', async () => {
+  const ctx = await storeContext();
   assert.equal(vm.runInContext('tailState.form.safeBatchSize', ctx), 3);
   assert.equal(vm.runInContext('tailState.job.activeId', ctx), '');
   assert.equal(vm.runInContext('tailState.results.view', ctx), 'current');
@@ -90,34 +88,36 @@ test('tail state exposes independent form, job, results and connection groups', 
   assert.equal(vm.runInContext('tailState.form !== tailState.job && tailState.job !== tailState.results', ctx), true);
 });
 
-test('tail candidate names retain their window compatibility mirror', () => {
-  const ctx = vm.createContext({
+test('airport labels read tail candidate names from module state without window globals', async () => {
+  const {ctx} = await createEsmContext({
     localStorage: {getItem: () => null},
-    window: {tailCandidateNames: {CA: '中国国航'}},
-  });
-  vm.runInContext(storeSource, ctx);
-  assert.equal(vm.runInContext('tailState.form.candidateNames.CA', ctx), '中国国航');
-  assert.equal(vm.runInContext('tailState.form.candidateNames === window.tailCandidateNames', ctx), true);
+    window: {},
+    document: {addEventListener() {}},
+  }, ['app/store.js', 'airport_ui.js']);
+  vm.runInContext('tailState.form.candidateNames.ZZTEST = "测试航司"', ctx);
+  assert.equal(vm.runInContext('window.tailCandidateNames', ctx), undefined);
+  assert.equal(vm.runInContext('airportCodeDisplayText("ZZTEST")', ctx), '测试航司 (ZZTEST)');
 });
 
 test('fetchApi relies on the HttpOnly session cookie and never reads URL or web storage tokens', async () => {
   let call;
-  const ctx = vm.createContext({
+  const {ctx, cleanup} = await createEsmContext({
     window: {
       get location() { throw new Error('location token access is forbidden'); },
       get sessionStorage() { throw new Error('session token access is forbidden'); },
     },
     fetch: async (...args) => { call = args; return {ok: true}; },
-  });
-  vm.runInContext(apiSource, ctx);
-  await vm.runInContext('fetchApi("/api/dashboard")', ctx);
-  assert.equal(call[0], '/api/dashboard');
-  assert.deepEqual(Object.keys(call[1]), []);
+  }, ['app/api.js']);
+  try {
+    await vm.runInContext('fetchApi("/api/dashboard")', ctx);
+    assert.equal(call[0], '/api/dashboard');
+    assert.deepEqual(Object.keys(call[1]), []);
+  } finally {
+    cleanup();
+  }
 });
 
-test('dashboard render functions escape untrusted route and snapshot text', () => {
-  const commonSource = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
-  const dashboardSource = fs.readFileSync(path.join(__dirname, '../static/app/dashboard.js'), 'utf8');
+test('dashboard render functions escape untrusted route and snapshot text', async () => {
   const createdElements = [];
   function makeElement(tag) {
     return {
@@ -136,26 +136,15 @@ test('dashboard render functions escape untrusted route and snapshot text', () =
     providerFilter: makeElement('select'),
     routeList: makeElement('div'),
   };
-  const ctx = vm.createContext({
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
     window: {},
-    Intl,
-    Date,
-    JSON,
-    Number,
-    String,
-    Boolean,
-    Array,
-    Set,
-    Map,
     document: {
       getElementById: id => elementsById[id] || null,
       createElement: tag => makeElement(tag),
     },
-    dashboardState: {routeRenderSignature: '', activeTaskView: 'all', data: {tasks: []}},
-    airportCodeDisplayText: code => String(code || ''),
-  });
-  vm.runInContext(commonSource, ctx);
-  vm.runInContext(dashboardSource, ctx);
+  }, ['app/store.js', 'app/common.js', 'app/dashboard.js']);
+  ctx.airportCodeDisplayText = code => String(code || '');
 
   vm.runInContext('renderProviderOptions(["ctrip\\"><img src=x onerror=alert(1)>"])', ctx);
   assert.ok(!createdElements[0].innerHTML.includes('<img src=x'));
@@ -196,23 +185,11 @@ test('dashboard render functions escape untrusted route and snapshot text', () =
   assert.ok(!card.innerHTML.includes('<i>CA</i>'));
 });
 
-test('dashboard task groups never compare different currencies or quote terms', () => {
-  const commonSource = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
-  const dashboardSource = fs.readFileSync(path.join(__dirname, '../static/app/dashboard.js'), 'utf8');
-  const ctx = vm.createContext({
+test('dashboard task groups never compare different currencies or quote terms', async () => {
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
     window: {},
-    Intl,
-    Date,
-    JSON,
-    Number,
-    String,
-    Boolean,
-    Array,
-    Set,
-    Map,
-  });
-  vm.runInContext(commonSource, ctx);
-  vm.runInContext(dashboardSource, ctx);
+  }, ['app/store.js', 'app/common.js', 'app/dashboard.js']);
 
   const result = vm.runInContext(`(() => {
     const base = {
@@ -247,8 +224,7 @@ test('dashboard task groups never compare different currencies or quote terms', 
   assert.equal(result.comparable.comparable, true);
 });
 
-test('workspace tab persistence writes and reads the same localStorage key with ARIA tabs', () => {
-  const workspaceSource = fs.readFileSync(path.join(__dirname, '../static/app/workspace.js'), 'utf8');
+test('workspace tab persistence writes and reads the same localStorage key with ARIA tabs', async () => {
   const saved = new Map();
   const makeNode = () => ({
     hidden: false,
@@ -268,12 +244,12 @@ test('workspace tab persistence writes and reads the same localStorage key with 
     insights: makeNode(),
     experiments: makeNode(),
   };
-  const ctx = vm.createContext({
+  const {ctx, cleanup} = await createEsmContext({
     localStorage: {
       getItem: key => saved.get(key) ?? null,
       setItem: (key, value) => saved.set(key, value),
     },
-    window: {tailCandidateNames: {}},
+    window: {},
     document: {
       body: {dataset: {}},
       getElementById: id => ({
@@ -287,26 +263,22 @@ test('workspace tab persistence writes and reads the same localStorage key with 
       }[sel] || null),
       querySelectorAll: () => [],
     },
-  });
-  vm.runInContext(storeSource, ctx);
-  vm.runInContext(workspaceSource, ctx);
-  vm.runInContext('setWorkspaceTab("tail")', ctx);
-  assert.equal(saved.get('activeWorkspaceTab'), 'tail');
-  // Re-initialize store against the same storage to verify round-trip restore.
-  const reloaded = vm.createContext({
-    localStorage: {getItem: key => saved.get(key) ?? null},
-    window: {tailCandidateNames: {}},
-  });
-  vm.runInContext(storeSource, reloaded);
+  }, ['app/store.js', 'app/workspace.js']);
+  try {
+    vm.runInContext('setWorkspaceTab("tail")', ctx);
+    assert.equal(saved.get('activeWorkspaceTab'), 'tail');
+  } finally {
+    cleanup();
+  }
+  const reloaded = await storeContext('tail');
   assert.equal(vm.runInContext('workspaceState.activeTab', reloaded), 'tail');
 });
 
-test('renderPriceHistorySparkline renders SVG trend line, ignores null targetPrice/prices and escapes labels', () => {
-  const commonSource = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
-  const dashboardSource = fs.readFileSync(path.join(__dirname, '../static/app/dashboard.js'), 'utf8');
-  const ctx = vm.createContext({window: {}, Intl, Date, JSON, Number, String, Boolean, Array, Set, Map});
-  vm.runInContext(commonSource, ctx);
-  vm.runInContext(dashboardSource, ctx);
+test('renderPriceHistorySparkline renders SVG trend line, ignores null targetPrice/prices and escapes labels', async () => {
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
+  }, ['app/store.js', 'app/common.js', 'app/dashboard.js']);
   const html = vm.runInContext(`renderPriceHistorySparkline([
     {observed_at: '2099-01-01T00:00:00Z', price: 900, currency: 'CNY', flight_no: 'CA1501'},
     {observed_at: '2099-01-02T00:00:00Z', price: 780, currency: 'CNY', flight_no: '<img src=x>'}
@@ -316,52 +288,44 @@ test('renderPriceHistorySparkline renders SVG trend line, ignores null targetPri
   assert.ok(html.includes('history-target-line'));
   assert.ok(!html.includes('<img src=x>'));
 
-  // Without targetPrice, y-axis must scale to [800, 900], NOT down to 0.
   const noTargetHtml = vm.runInContext(`renderPriceHistorySparkline([
     {observed_at: '2099-01-01T00:00:00Z', price: null, currency: 'CNY'},
     {observed_at: '2099-01-02T00:00:00Z', price: 800, currency: 'CNY'},
     {observed_at: '2099-01-03T00:00:00Z', price: 900, currency: 'CNY'}
   ], null)`, ctx);
   assert.ok(!noTargetHtml.includes('history-target-line'));
-  // Lowest price (800) maps to bottom of plot area (padY + innerH = 132), highest (900) to top (16).
   assert.ok(noTargetHtml.includes('points="46,132 446,16"'));
   assert.ok(noTargetHtml.includes('history-y-label'));
 });
 
-test('syncRoundTripDateBounds does not auto-fill returnDate for one-way edits', () => {
-  const routeFormSource = fs.readFileSync(path.join(__dirname, '../static/app/route_form.js'), 'utf8');
+test('syncRoundTripDateBounds does not auto-fill returnDate for one-way edits', async () => {
   const elements = {
     routeTypeSelect: {value: 'one_way'},
     departureDateInput: {value: '2099-06-10', min: '', max: ''},
     returnDateInput: {value: '', min: '', max: ''},
   };
-  const ctx = vm.createContext({
-    Date,
-    Number,
-    String,
-    Boolean,
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
     document: {getElementById: id => elements[id] || null},
-  });
-  vm.runInContext(routeFormSource, ctx);
+  }, ['app/route_form.js']);
   vm.runInContext('syncRoundTripDateBounds("departure")', ctx);
   assert.equal(elements.returnDateInput.value, '');
 
-  // When returnDate IS set and earlier than departure + 1, it is pushed forward.
   elements.returnDateInput.value = '2099-06-09';
   vm.runInContext('syncRoundTripDateBounds("departure")', ctx);
   assert.equal(elements.returnDateInput.value, '2099-06-11');
 });
 
-test('renderTaskRow surfaces error reason, stale price and round-trip return date', () => {
-  const commonSource = fs.readFileSync(path.join(__dirname, '../static/app/common.js'), 'utf8');
-  const dashboardSource = fs.readFileSync(path.join(__dirname, '../static/app/dashboard.js'), 'utf8');
-  const ctx = vm.createContext({
-    window: {}, Intl, Date, JSON, Number, String, Boolean, Array, Set, Map,
-    document: {createElement: () => ({className: '', innerHTML: '', setAttribute() {}})},
-    airportCodeDisplayText: code => String(code || ''),
-  });
-  vm.runInContext(commonSource, ctx);
-  vm.runInContext(dashboardSource, ctx);
+test('renderTaskRow surfaces error reason, stale price and round-trip return date', async () => {
+  const makeEl = () => ({className: '', innerHTML: '', setAttribute() {}});
+  const documentStub = {createElement: makeEl};
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
+    document: documentStub,
+  }, ['app/store.js', 'app/common.js', 'app/dashboard.js']);
+  ctx.airportCodeDisplayText = code => String(code || '');
 
   const row = vm.runInContext(`renderTaskRow(${JSON.stringify({
     status: 'error',
@@ -399,7 +363,6 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
   assert.ok(mcRow.innerHTML.includes('2099-02-01 → 2099-02-05'));
   assert.ok(mcRow.innerHTML.includes('多程'));
 
-  ctx.document.createElement = () => ({className: '', innerHTML: '', setAttribute() {}});
   const detailRow = vm.runInContext(`renderTaskGroupDetailRow(${JSON.stringify({
     group_id: 'g1', provider: 'ctrip', group_label: '欧洲组合',
     tasks: [{
@@ -428,24 +391,12 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
   assert.ok(acRow.innerHTML.includes('不含税起价'));
 });
 
-test('airport UI resolves Chinese cities to preferred airports and parses trailing codes', () => {
-  const airportSource = fs.readFileSync(path.join(__dirname, '../static/airport_ui.js'), 'utf8');
-  const ctx = vm.createContext({
-    window: {
-      AIRPORT_SUGGESTIONS: [
-        {code: 'BJS', city: '北京', airport: '北京城市', aliases: []},
-        {code: 'PEK', city: '北京', airport: '首都国际机场', aliases: []},
-        {code: 'PKX', city: '北京', airport: '大兴国际机场', aliases: []},
-        {code: 'PVG', city: '上海', airport: '浦东国际机场', aliases: []},
-        {code: 'SHA', city: '上海', airport: '虹桥国际机场', aliases: []},
-        {code: 'GMP', city: '首尔', airport: '金浦国际机场', aliases: []},
-        {code: 'ICN', city: '首尔', airport: '仁川国际机场', aliases: []},
-      ],
-      tailCandidateNames: {},
-    },
+test('airport UI resolves Chinese cities to preferred airports and parses trailing codes', async () => {
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
     document: {addEventListener() {}},
-  });
-  vm.runInContext(airportSource, ctx);
+  }, ['app/store.js', 'airport_ui.js']);
   assert.equal(vm.runInContext('resolveAirportCode("北京")', ctx), 'PEK');
   assert.equal(vm.runInContext('resolveAirportCode("上海")', ctx), 'SHA');
   assert.equal(vm.runInContext('resolveAirportCode("首尔")', ctx), 'ICN');
@@ -456,58 +407,82 @@ test('airport UI resolves Chinese cities to preferred airports and parses traili
   assert.equal(vm.runInContext('airportDisplayText(resolveAirportEntry("BJS"))', ctx), '北京 · 全部机场 (BJS)');
   assert.equal(vm.runInContext('airportInputDisplayText(resolveAirportEntry("PEK"))', ctx), '北京 首都 (PEK)');
   assert.equal(vm.runInContext('airportShortLabel("PEK")', ctx), '北京 PEK');
-  assert.equal(vm.runInContext('airportShortLabel("FCO")', ctx), 'FCO');
+  assert.equal(vm.runInContext('airportShortLabel("FCO")', ctx), '罗马 FCO');
+  assert.equal(vm.runInContext('airportShortLabel("ZZZ")', ctx), 'ZZZ');
 });
 
 test('route form locks batch toggle while editing and submits distinct group payloads', async () => {
-  const routeFormSource = fs.readFileSync(path.join(__dirname, '../static/app/route_form.js'), 'utf8');
+  const makeInput = (extra = {}) => ({
+    value: '', checked: false, disabled: false, hidden: false, textContent: '', innerHTML: '',
+    classList: {add() {}, remove() {}, toggle() {}},
+    querySelectorAll: () => [],
+    scrollIntoView() {},
+    focus() {},
+    closest() { return makeInput(); },
+    ...extra,
+  });
   const elements = {
-    previousRouteKey: {value: ''},
-    previousGroupId: {value: ''},
-    singleMemberGroupId: {value: ''},
-    routeGroupEnabled: {checked: false, disabled: false},
-    routeGroupLockHint: {hidden: true, textContent: ''},
-    routeTypeSelect: {value: 'one_way'},
-    expansionModeSelect: {value: 'cartesian'},
-    routeGroupLabelInput: {value: '京沪组合'},
-    originInput: {value: 'PEK'},
-    destinationInput: {value: 'SHA'},
-    originOptionsInput: {value: 'PEK/PKX'},
-    destinationOptionsInput: {value: 'SHA'},
-    departureDateInput: {value: '2099-08-01'},
-    returnDateInput: {value: ''},
-    cabinSelect: {value: 'economy'},
-    transferPolicySelect: {value: 'any'},
-    passengersInput: {value: '1'},
-    targetPriceInput: {value: ''},
-    targetCurrencyInput: {value: 'CNY'},
-    airlinesInput: {value: ''},
-    saveRouteBtn: {disabled: false},
+    routeForm: makeInput({reset() {}}),
+    routeFieldError: makeInput(),
+    routeMoreOptions: makeInput({open: false}),
+    multiCityBuilder: makeInput(),
+    routeSavedNextSteps: makeInput({hidden: true}),
+    segmentRows: makeInput({children: [], appendChild(child) { this.children.push(child); }}),
+    segmentRowTemplate: {content: {firstElementChild: {cloneNode: () => makeInput({querySelector: () => makeInput(), querySelectorAll: () => []})}}},
+    routeEditingBanner: makeInput(),
+    previousRouteKey: makeInput(),
+    previousGroupId: makeInput(),
+    singleMemberGroupId: makeInput(),
+    routeGroupEnabled: makeInput(),
+    routeGroupLockHint: makeInput({hidden: true}),
+    routeTypeSelect: makeInput({value: 'one_way'}),
+    expansionModeSelect: makeInput({value: 'cartesian'}),
+    routeGroupLabelInput: makeInput({value: '京沪组合'}),
+    originInput: makeInput({value: 'PEK'}),
+    destinationInput: makeInput({value: 'SHA'}),
+    originOptionsInput: makeInput({value: 'PEK/PKX'}),
+    destinationOptionsInput: makeInput({value: 'SHA'}),
+    departureDateInput: makeInput({value: '2099-08-01'}),
+    returnDateInput: makeInput(),
+    cabinSelect: makeInput({value: 'economy', options: [{value: 'economy'}]}),
+    transferPolicySelect: makeInput({value: 'any'}),
+    passengersInput: makeInput({value: '1'}),
+    targetPriceInput: makeInput(),
+    targetCurrencyInput: makeInput({value: 'CNY'}),
+    airlinesInput: makeInput(),
+    saveRouteBtn: makeInput(),
   };
   const sent = [];
-  const ctx = vm.createContext({
-    Date, Number, String, Boolean, Array, JSON, console,
+  const fetchStub = async (url, options = {}) => {
+    if (url === '/api/routes') sent.push(JSON.parse(options.body));
+    return {ok: true, json: async () => ({saved: true, route: {}}), text: async () => '{}'};
+  };
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {setTimeout: () => 0, clearTimeout() {}},
+    fetch: fetchStub,
     document: {
       getElementById: id => elements[id] || null,
-      querySelectorAll: selector => selector.includes('#providerCheckboxes')
-        ? [{value: 'ctrip', checked: true, disabled: false}] : [],
+      querySelector: () => makeInput({querySelectorAll: () => []}),
+      querySelectorAll: selector => selector === '.segment-row'
+        ? elements.segmentRows.children
+        : selector.includes(':checked')
+          ? [{value: 'ctrip', checked: true, disabled: false}] : [],
+      createElement: () => makeInput(),
     },
-    parseCityList: value => String(value || '').split('/').filter(Boolean),
-    normalizeCode: value => String(value || '').trim().toUpperCase(),
-    normalizeAirlines: () => [],
-    markFieldError() {},
-    fetchApi: async (url, options) => {
-      sent.push(JSON.parse(options.body));
-      return {ok: true};
-    },
-    fetchDashboard: async () => {},
-    notifyComplete() {},
-    showSavedRouteNextSteps() {},
-  });
-  vm.runInContext(routeFormSource, ctx);
-  ctx.validateRouteFormFields = () => true;
-  ctx.collectSegmentRows = () => [];
-  ctx.resetRouteForm = () => {};
+  }, ['app/store.js', 'app/common.js', 'app/dashboard.js', 'app/route_form.js']);
+  ctx.parseCityList = value => String(value || '').split('/').filter(Boolean);
+  ctx.normalizeCode = value => String(value || '').trim().toUpperCase();
+  ctx.normalizeAirlines = () => [];
+  ctx.fetchDashboard = async () => {};
+  ctx.notifyComplete = () => {};
+
+  const setBatchInputs = () => {
+    elements.routeGroupLabelInput.value = '京沪组合';
+    elements.originOptionsInput.value = 'PEK/PKX';
+    elements.destinationOptionsInput.value = 'SHA';
+    elements.departureDateInput.value = '2099-08-01';
+  };
 
   vm.runInContext('syncRouteGroupToggleState()', ctx);
   assert.equal(elements.routeGroupEnabled.disabled, false);
@@ -522,6 +497,7 @@ test('route form locks batch toggle while editing and submits distinct group pay
 
   elements.previousGroupId.value = 'grp-1';
   elements.routeGroupEnabled.checked = true;
+  setBatchInputs();
   vm.runInContext('syncRouteGroupToggleState()', ctx);
   assert.equal(elements.routeGroupEnabled.disabled, true);
   assert.equal(elements.routeGroupEnabled.checked, true);
@@ -533,9 +509,18 @@ test('route form locks batch toggle while editing and submits distinct group pay
   assert.ok(!('dissolve_group' in sent[1]));
 
   elements.routeTypeSelect.value = 'multi_city';
+  elements.previousGroupId.value = 'grp-1';
+  elements.routeGroupEnabled.checked = false;
   vm.runInContext('syncRouteGroupToggleState()', ctx);
   assert.equal(elements.routeGroupEnabled.checked, false);
   assert.equal(elements.routeTypeSelect.disabled, true);
+  const segValues = [['PEK', 'CTU', '2099-08-01'], ['CTU', 'SIN', '2099-08-03']];
+  const segInputs = segValues.map(([o, d, dt]) => ({
+    '.segment-origin': makeInput({value: o}),
+    '.segment-destination': makeInput({value: d}),
+    '.segment-date': makeInput({value: dt}),
+  }));
+  elements.segmentRows.children = segInputs.map(map => makeInput({querySelector: sel => map[sel] || makeInput()}));
   await vm.runInContext('submitRouteForm({preventDefault() {}})', ctx);
   assert.equal(sent[2].route_batch, false);
   assert.equal(sent[2].previous_group_id, '');
@@ -547,6 +532,7 @@ test('route form locks batch toggle while editing and submits distinct group pay
   elements.previousGroupId.value = '';
   elements.previousRouteKey.value = 'PEK|SHA|2099-08-01||economy|any|1';
   elements.singleMemberGroupId.value = 'grp-1';
+  elements.routeGroupEnabled.checked = false;
   vm.runInContext('syncRouteGroupToggleState()', ctx);
   assert.equal(elements.routeGroupEnabled.disabled, true);
   assert.equal(elements.routeGroupEnabled.checked, false);
@@ -556,8 +542,3 @@ test('route form locks batch toggle while editing and submits distinct group pay
   assert.equal(sent[3].group_id, 'grp-1');
   assert.ok(!('dissolve_group' in sent[3]));
 });
-
-
-
-
-

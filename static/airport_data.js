@@ -1,4 +1,4 @@
-window.AIRPORT_SUGGESTIONS = [
+export const AIRPORT_SUGGESTIONS = [
   { code: 'PEK', city: '北京', airport: '首都国际机场', pinyin: 'beijing', aliases: ['首都机场', '北京首都', 'capital', 'capital airport'] },
   { code: 'PKX', city: '北京', airport: '大兴国际机场', pinyin: 'beijing daxing', aliases: ['大兴', '北京大兴', 'daxing'] },
   { code: 'BJS', city: '北京', airport: '北京城市', pinyin: 'beijing city', aliases: ['北京'] },

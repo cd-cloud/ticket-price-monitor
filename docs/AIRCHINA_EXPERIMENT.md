@@ -1,31 +1,30 @@
 # 国航实验任务架构与携程对照
 
-更新日期：2026-10-30。此功能不是正式报价/甩尾适配已验收。
+更新日期：2026-12-12。实验工作区保持独立参考结果口径；主面板与自动调度中的国航正式监控复用同一检查管线，经校验后写入 `price_snapshots`（明确标记不含税起价）。
 
 ## 会话与查询链路
 
 ```text
 网页「国航实验」 / JSON API
-  → ExperimentalSessionService（准备、就绪、恢复、删除备份，公共 run_lock）
-  → ExperimentalQueryService（后台任务、人工继续、取消）
+  → ExperimentalSessionService（准备、就绪、恢复、删除备份，共享 ExecutionCoordinator 准入）
+  → ExperimentalQueryService（后台任务、人工继续、取消、常驻会话释放/活跃状态查询）
       → ExperimentalSessionRunner（专用线程/长驻事件循环，浏览器对象不跨循环）
       → ExperimentalBrowserSession（fresh / reuse / persistent）
   → QueryService.inspect_airchina_experiment（总时限、浏览器生命周期）
   → BrowserAutomation / BrowserSessionManager / ProviderRuntime（公共设施）
-  → providers/airchina.py（一次导航及查询编排）
-      → airchina_form.py / airchina_form.js（官网表单，一次提交，不回退直达）
-      → airchina_page.py（入口校验、验证码/限制/过期/提示状态）
-      → airchina_result_wait.py（有界等待，两次经校验的票价证据一致）
-      → airchina_parser.py / airchina_products.py（航班/舱位/产品绑定）
-      → airchina_result.py（参考结果组装，不生成正式 price）
-  → PriceRepository.experimental_query_jobs（独立任务/参考结果记录）
+  → providers/airchina/__init__.py（一次导航及查询编排）
+      → providers/airchina/form.py / form.js（官网表单，一次提交，不回退直达）
+      → providers/airchina/page.py（入口校验、验证码/限制/过期/提示状态）
+      → providers/airchina/result_wait.py（有界等待，两次经校验的票价证据一致）
+      → providers/airchina/parser.py / products.py（航班/舱位/产品绑定）
+      → providers/airchina/result.py（参考结果组装）
+  → PriceRepository.experimental_query_jobs（独立实验任务记录；实验结果不写正式快照）
   → LocalSessionStateStore（可选，仅本机加密登录态备份）
 ```
 
-没有另复制一套浏览器引擎、SQLite 连接或公共查询锁。实验查询、会话准备与普通查询、
-甩尾任务互斥；不读取平台账号密码或 Fliggy key。只有用户显式选择加密备份时，
-才使用项目已有的 `FLIGHT_TRACKER_MASTER_KEY` 和 salt 机制。
-参考结果不写入 `price_snapshots` / 甩尾结果，不参与报表、比价、路线学习和负缓存。
+没有另复制一套浏览器引擎或 SQLite 存储。实验查询、会话准备、普通查询、
+甩尾任务与档案维护统一经 `ExecutionCoordinator`（`ExecutionLease`）串行准入；主面板国航正式查询在
+发起 `fresh` 检查前，通过显式注入的 `release_idle_browser_session()` 释放空闲常驻会话，避免档案自撞锁。
 加载/过期/人工提示不可作为有效列表；若产品读取阶段失败，丢弃此前列表预览，
 不让早先读到的价格继续冒充本次有效结果。
 
@@ -34,7 +33,8 @@
 项目完整保留 FlyClaw 固定提交的文件树、CLI、5 个数据源、配置和缓存，许可证及来源见
 `vendor/flyclaw/NOTICE.md`。根目录 `flyclaw_cli.py` 直接调用上游 CLI；
 `vendor/flyclaw/sources/airchina.py` 是本地新增的第 6 个 Source，复用上游
-`query_by_route` 和标准航段记录。`providers/airchina_direct.py` 把同一记录映射到现有
+`query_by_route` 和标准航段记录。`experiments/airchina_source_adapter.py`（旧路径
+`providers/airchina_direct.py` 保留惰性兼容导出）把同一记录映射到现有
 实验任务，不让 CLI 和网页各自维护一套国航解析器。
 
 网页/API 新增 `query_engine=native|flyclaw`，默认 `native` 保持原行为。选择 `flyclaw`
@@ -300,7 +300,7 @@ unexpected_page`，相同阶段、状态、动作的连续记录去重，不保�
 目的仅是验证“频繁重建浏览器上下文是否影响验证码触发”，不是免验证方案。
 原先每个后台任务调用独立 `asyncio.run`，不能直接把其 Playwright 对象保存给
 下一任务。现在由懒启动的专用线程和同一事件循环拥有国航实验浏览器，
-普通携程、飞猪、甩尾查询不切换到该线程。任务仍由共享 `run_lock` 串行准入。
+普通携程、飞猪、甩尾查询不切换到该线程。任务仍由共享 `ExecutionCoordinator` 串行准入。
 
 - `fresh`：每任务重建浏览器/上下文，完成后关闭；可作为对照。
 - `reuse`：成功取得经校验的参考票价或产品，或人工验证已解除且最终仍位于安全的

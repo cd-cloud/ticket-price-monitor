@@ -7,33 +7,51 @@ query results, reports, and schedule state on the user's machine.
 
 - `main.py`: command-line entry point for credentials, session bootstrap, manual query runs,
   reports, recurring scheduler, and the local Web UI.
-- `core/`: foundational persistence, configuration, and utilities (`config_manager.py`,
-  `data_storage.py`, `private_files.py`, `airport_aliases.py`, `html_text_cleaner.py`,
-  `local_session_state_store.py`, `analyzer.py`).
-- `services/`: application orchestration and domain services (`app_service.py`,
-  `query_service.py`, `route_service.py`, `route_expander.py`, `report_service.py`,
-  `run_summary.py`, `browser_profile_service.py`).
-- `web/`: FastAPI routing layer (`web_ui.py`) and dashboard payload builder (`dashboard_builder.py`).
-- `scheduling/`: recurring execution (`auto_worker.py` for 12-hour per-route auto-query with
-  at-least-10-minute spacing, and `scheduler.py` for CLI scheduled runs).
+- `domain/`: pure domain layer with zero upper-layer dependencies (`models.py` for route/config
+  dataclasses, `providers.py` and `backends.py` for capability metadata, `quotes.py` for fare terms
+  and itinerary identity, `records.py` for tail records, `airlines.py` for airline groups/aliases,
+  `sanitization.py` for URL/log redaction, `browser_environment.py` and `fingerprint.py` for
+  validated emulation config). Enforced statically by `tests/test_domain_boundaries.py`.
+- `core/`: foundational persistence, configuration, and utilities depending only on `domain/` and
+  stdlib (`config_manager.py`, `data_storage.py` + `core/repositories/{snapshots,tail,state,helpers}.py`,
+  `state_store.py` for SQLite `app_state`, `private_files.py`, `airport_aliases.py`,
+  `html_text_cleaner.py`, `local_session_state_store.py`, `analyzer.py`).
+- `services/`: application orchestration (`app_service.py`, `execution_coordinator.py` for unified
+  `ExecutionLease` admission across queries/tail/experiments/maintenance, `query_service.py` +
+  `services/queries/{airchina,cli,common}.py`, `route_service.py`, `route_expander.py`,
+  `report_service.py`, `run_summary.py`, `browser_profile_service.py`).
+- `web/`: FastAPI routing layer (`web_ui.py` with local Host allowlist + Origin/CSRF checks) and
+  dashboard payload builder (`dashboard_builder.py`).
+- `scheduling/`: unified recurring execution kernel (`auto_worker.py` handles both 12-hour
+  staggered per-route auto-query and fixed-interval/provider-filtered CLI schedules, polls tail
+  schedules, and holds the cross-process `runtime/scheduler.lock` lease; `scheduler.py` is a thin
+  compatibility facade).
 - `browser/`: browser automation coordinator and runtime helpers (`browser_automation.py`,
   `browser_page_operations.py`, `browser_session_manager.py`, `browser_session_policy.py`,
-  `browser_environment.py`, `browser_environment_audit.py`, `browser_fingerprint.py/.js`,
-  `browser_query_result.py`, `browser_retry_policy.py`, `browser_use_adapter.py`,
-  `adaptive_selectors.py`, `provider_runtime.py`).
-- `tail/`: tail-discovery domain models, batch/job management, history, validation, quoting,
-  and scheduling (`tail_discovery_service.py`, `tail_discovery_manager.py`, `tail_jobs.py`,
-  `tail_quotes.py`, `tail_schedule_service.py`, `tail_service.py`, `tail_models.py`, etc.).
-- `experiments/`: isolated Air China experimental workflow (`experimental_query_service.py`,
-  `experimental_session_service.py`, `experimental_browser_session.py`, `airchina_probe.py`,
-  `airchina_query_gate.py`).
+  `browser_environment_audit.py`, `browser_query_result.py`, `browser_retry_policy.py`,
+  `browser_use_adapter.py`, `adaptive_selectors.py`, `provider_runtime.py`).
+- `tail/`: tail-discovery orchestration, batch/job management, history, validation, and scheduling
+  (`tail_discovery_service.py`, `tail_discovery_manager.py`, `tail_jobs.py`,
+  `tail_schedule_service.py`, `tail_service.py`, etc.).
+- `experiments/`: Air China experimental session/query workflow and vendor source adapter
+  (`experimental_query_service.py`, `experimental_session_service.py`,
+  `experimental_browser_session.py`, `airchina_probe.py`, `airchina_query_gate.py`,
+  `airchina_source_adapter.py`). Formal Air China monitoring reuses the same inspection pipeline
+  and coordinates idle resident-session release through explicit service hooks.
 - `tools/`: local/internal smoke runners and utility scripts (`local_smoke_test.py`,
   `internal_smoke_test.py`, `replay_tail_history.py`).
-- `providers/ctrip_runtime.py`: Ctrip-specific runtime extensions used only by Ctrip handlers.
-- `providers/ctrip_browser_operations.py`: Ctrip ordinary-query forms, dates, and itinerary helpers.
-- `providers/ctrip_tail_operations.py`: Ctrip tail browser, verification, trace, and diagnostic helpers.
-  `BrowserAutomation` explicitly composes these adapters. `CtripTailDiscoveryRunner` receives the
-  core coordinator and Ctrip adapters separately, without mixin inheritance or dynamic forwarding.
+- `providers/`: platform subpackages `providers/ctrip/`, `providers/airchina/`, `providers/feizhu/`,
+  and `providers/priceline/`, plus shared contracts (`base.py`, `response_capture.py`,
+  `human_actions.py`, `tail_registry.py`). Legacy flat module names remain import-compatible aliases.
+  - `providers/ctrip/__init__.py`: Ctrip query orchestration (direct result-page flow,
+    one-way/round-trip two-step selection, and multi-city flow).
+  - `providers/ctrip/page.py`: form filling, city/date selection, outbound flight selection,
+    result-page date correction, and cabin-filter attempts.
+  - `providers/ctrip/parser.py`, `network_parser.py`, `itinerary.py`, `result.py`: visible/network
+    parsing, `priceUnitList` segment-sum validation, and frozen quote assembly.
+  - `providers/ctrip/runtime.py`, `browser_operations.py`, `tail_operations.py`, `tail_runner.py`,
+    `tail_discovery.py`, `tail_parser.py`, `tail_candidates.py`: Ctrip runtime and tail adapters
+    explicitly composed by `BrowserAutomation` and `CtripTailDiscoveryRunner`.
 - `backends/base.py`: `BrowserBackend` ABC. Implementations return Playwright-compatible
   `BrowserContext` and `Page` objects.
 - `backends/chrome.py`: default backend. It launches the user's installed Chrome with a
@@ -44,31 +62,20 @@ query results, reports, and schedule state on the user's machine.
   `FLIGHT_TRACKER_ENABLE_ANTI_DETECT_BACKENDS=1`; disabled backends cannot be selected or instantiated.
 - `backends/fallback.py`: `BackendFallbackManager` manages backend startup fallback and
   provider-level backend switching.
-- `providers/base.py`: provider contracts and normalized result assembly types.
-- `providers/ctrip.py`: Ctrip query orchestration, including direct result-page flow,
-  one-way/round-trip form fallback, and direct-first multi-city flow.
-- `providers/ctrip_page.py`: Ctrip Playwright page actions, including form filling,
-  city/date selection, result-page date correction, and native cabin-filter attempts.
-- `providers/ctrip_parser.py`: Ctrip visible result parsing.
-- `providers/ctrip_network_parser.py`: Ctrip network payload parsing for low-price calendar,
-  exact itinerary, multi-city itinerary, and diagnostics.
-- `providers/ctrip_result.py`: Ctrip result assembly with parser confidence and detail quality.
-- `providers/ctrip_tail_discovery.py`: Ctrip tail-discovery page opening, warming, diagnostics,
-  and network/page match helpers.
-- `providers/ctrip_tail_parser.py`: Ctrip tail-discovery card/text parsing.
-- `providers/ctrip_support.py`: Ctrip city-code, route, and cabin helper data.
-- `providers/feizhu.py` and `providers/priceline.py`: additional provider query handlers.
-- `providers/registry.py`: provider capability metadata used to reject unsupported route/filter combinations before provider I/O.
-- `static/app/api.js`: shared fetch wrapper, request timeouts, and response error parsing.
-- `static/app/store.js`: explicit dashboard, workspace, and browser-profile state, plus
-  `tailState.form`, `job`, `results`, and `connection` groups. `window.tailCandidateNames`
-  remains a compatibility mirror for `airport_ui.js`, owned by `tailState.form`.
-- `static/app/common.js`: formatting, escaping, toast, in-app confirmation modal, and shared text helpers.
-- `static/app/route_form.js` and `static/app/dashboard.js`: route editing and ordinary-query dashboard.
-- `static/app/browser_profiles.js`: browser-profile controls and rendering.
-- `static/app/tail_form.js`, `tail_jobs.js`, and `tail_results.js`: tail form, job lifecycle, and quote views.
-- `static/app/workspace.js`: workspace navigation; `static/app.js` only binds events and starts the UI.
-- `static/app.css`, `templates/index.html`: local dashboard styling and script-load order.
+- `static/` (`static/package.json` sets `"type": "module"`): native browser ES modules loaded from
+  the single `<script type="module" src="/static/app.js">` entry; no global script-order coupling
+  or `window.*` state mirrors.
+  - `static/airport_data.js` and `static/airport_ui.js`: airport dataset and autocomplete helpers.
+  - `static/app/api.js`: shared fetch wrapper, request timeouts, and response error parsing.
+  - `static/app/store.js`: explicit dashboard, workspace, browser-profile, and tail state groups.
+  - `static/app/common.js`: formatting, escaping, toast, in-app confirmation modal, and shared text helpers.
+  - `static/app/route_form.js` and `static/app/dashboard.js`: route editing and ordinary-query dashboard.
+  - `static/app/browser_profiles.js`: browser-profile controls and rendering.
+  - `static/app/tail_form.js`, `tail_jobs.js`, and `tail_results.js`: tail form, job lifecycle, and quote views.
+  - `static/app/workspace.js`: workspace navigation; `static/app.js` binds events and imports
+    `static/airchina_experiment.js`. Node tests import isolated ES module graphs via
+    `tests/esm_ui_harness.cjs`.
+- `static/app.css`, `templates/index.html`: local dashboard styling and module entry.
 
 ## Tail-discovery execution
 
@@ -125,8 +132,9 @@ These paths are intentionally local-only and should not be committed:
 - `runtime/credentials.enc.json`
 - `runtime/*_state.json`
 - `runtime/browser_profiles/`
-- `runtime/flight_prices.db`
-- `runtime/flight_tracker.log`
+- `runtime/flight_prices.db` (SQLite WAL; includes `app_state` for browser-profile preferences/quarantine state migrated from legacy `profile_state.json` and the last terminal run summary)
+- `runtime/scheduler.lock` (cross-process scheduler lease)
+- `runtime/flight_tracker.log` (private `0600` rotating log, 5 MB x 2 backups)
 - `runtime/inspections/`
 - `runtime/internal_smoke_tests/`
 - `runtime/tail_diagnostics/`
@@ -143,10 +151,9 @@ This directory is its own Git repository. Local runtime, output, credentials, br
 ## Known Cleanup Priorities
 
 1. Add provider modules for any provider that still relies on generic fallback behavior.
-2. Continue splitting large modules (`core/data_storage.py`, `static/app.css`) by domain as features grow.
-3. Evaluate unifying `scheduling/scheduler.py` (CLI loop) and `scheduling/auto_worker.py` (Web UI worker).
-4. Clean historical encoding artifacts in old config selectors and any remaining old template text.
-5. Archive or delete old debug artifacts in `runtime/`, especially `multi_city_probe_*` and large
+2. Continue splitting large UI/style modules (`static/app/dashboard.js`, `static/app.css`) as features grow.
+3. Clean historical encoding artifacts in old config selectors and any remaining old template text.
+4. Archive or delete old debug artifacts in `runtime/`, especially `multi_city_probe_*` and large
    live-result JSON files.
 
 ## Refactor Rule

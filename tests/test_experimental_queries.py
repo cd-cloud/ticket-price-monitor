@@ -667,7 +667,8 @@ def test_api_and_web_entry_with_no_real_browser(tmp_path, monkeypatch):
     monkeypatch.setattr(QueryService, "inspect_airchina_experiment", fake)
     with TestClient(create_app(str(config_file(tmp_path)))) as client:
         html = client.get("/").text
-        assert "airchinaExperimentForm" in html and "/static/airchina_experiment.js" in html
+        assert "airchinaExperimentForm" in html and '<script type="module" src="/static/app.js' in html
+        assert client.get("/static/airchina_experiment.js").status_code == 200
         assert client.post("/api/experiments/airchina", json={**REQUEST, "return_date": "2099-01-03"}).status_code == 400
         response = client.post("/api/experiments/airchina", json=REQUEST)
         assert response.status_code == 202

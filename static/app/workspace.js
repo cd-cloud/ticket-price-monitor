@@ -1,4 +1,9 @@
-function organizeDashboardLayout() {
+import { dashboardState, workspaceState, browserProfileState, tailState } from "./store.js";
+import { ACTIVE_TAIL_JOB_STATUSES } from "./common.js";
+import { ensureTaskDetailDrawer, renderGlobalRunStatus, fetchLog, scheduleDashboardPolling } from "./dashboard.js";
+import { ensureBrowserProfilePanel } from "./browser_profiles.js";
+import { ensureTailDiscoveryPanel } from "./tail_form.js";
+export function organizeDashboardLayout() {
   document.getElementById("taskTableBody")?.closest("section")?.classList.add("task-workspace");
   ensureTaskDetailDrawer();
   ensureTailDiscoveryPanel();
@@ -7,7 +12,7 @@ function organizeDashboardLayout() {
   setWorkspaceTab(workspaceState.activeTab, { persist: false });
 }
 
-function workspacePanelMap() {
+export function workspacePanelMap() {
   return {
     routes: document.querySelector(".route-grid"),
     tasks: document.getElementById("taskTableBody")?.closest("section"),
@@ -18,7 +23,7 @@ function workspacePanelMap() {
   };
 }
 
-function ensureWorkspaceTabs() {
+export function ensureWorkspaceTabs() {
   if (document.getElementById("workspaceTabs")) return;
   const anchor = document.querySelector(".hero");
   if (!anchor) return;
@@ -80,7 +85,7 @@ function ensureWorkspaceTabs() {
   updateWorkspaceTabs();
 }
 
-function setWorkspaceTab(tab, options = {}) {
+export function setWorkspaceTab(tab, options = {}) {
   const panels = workspacePanelMap();
   const nextTab = panels[tab] ? tab : "routes";
   workspaceState.activeTab = nextTab;
@@ -109,7 +114,7 @@ function setWorkspaceTab(tab, options = {}) {
   }
 }
 
-function updateWorkspaceTabs() {
+export function updateWorkspaceTabs() {
   const tabs = document.getElementById("workspaceTabs");
   if (!tabs) return;
   const routes = dashboardState.data.routes || [];

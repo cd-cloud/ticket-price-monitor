@@ -1,4 +1,9 @@
-function ensureBrowserProfilePanel() {
+import { fetchApi } from "./api.js";
+import { dashboardState, browserProfileState } from "./store.js";
+import { escapeHtml, notifyComplete, confirmAction } from "./common.js";
+import { formatQueryTime, providerLabel } from "./dashboard.js";
+import { updateWorkspaceTabs } from "./workspace.js";
+export function ensureBrowserProfilePanel() {
   if (document.getElementById("browserProfilePanel")) return;
   const anchor = document.getElementById("tailDiscoveryPanel") || document.querySelector(".route-grid");
   if (!anchor) return;
@@ -57,11 +62,11 @@ function ensureBrowserProfilePanel() {
   });
 }
 
-let profileLockPollTimer = null;
-let profileLockPollDeadline = 0;
-let profileLockWasSeen = false;
+export let profileLockPollTimer = null;
+export let profileLockPollDeadline = 0;
+export let profileLockWasSeen = false;
 
-function scheduleProfileLockPolling() {
+export function scheduleProfileLockPolling() {
   if (!profileLockPollDeadline) {
     profileLockPollDeadline = Date.now() + 5 * 60 * 1000;
     profileLockWasSeen = false;
@@ -94,7 +99,7 @@ function scheduleProfileLockPolling() {
   }, 3000);
 }
 
-async function fetchBrowserProfiles() {
+export async function fetchBrowserProfiles() {
   const panel = document.getElementById("browserProfilePanel");
   if (!panel) return;
   const response = await fetchApi("/api/browser-profiles");
@@ -107,7 +112,7 @@ async function fetchBrowserProfiles() {
   updateWorkspaceTabs();
 }
 
-async function postBrowserProfileAction(provider, action, payload = {}) {
+export async function postBrowserProfileAction(provider, action, payload = {}) {
   const response = await fetchApi(`/api/browser-profiles/${encodeURIComponent(provider)}/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -120,7 +125,7 @@ async function postBrowserProfileAction(provider, action, payload = {}) {
   return data;
 }
 
-function renderBrowserProfiles(data) {
+export function renderBrowserProfiles(data) {
   const summary = document.getElementById("browserProfileSummary");
   const list = document.getElementById("browserProfileList");
   if (!summary || !list) return;
@@ -135,7 +140,7 @@ function renderBrowserProfiles(data) {
   list.innerHTML = providers.map(renderBrowserProfileCard).join("");
 }
 
-function profileStateInfo(item) {
+export function profileStateInfo(item) {
   const profile = item.chrome_profile || {};
   if (profile.locked) {
     return { label: "Chrome 打开中（请先关闭窗口）", tone: "warn", locked: true };
@@ -149,7 +154,7 @@ function profileStateInfo(item) {
   return { label: "已就绪", tone: "ok", locked: false };
 }
 
-function renderBrowserProfileCard(item) {
+export function renderBrowserProfileCard(item) {
   const profile = item.chrome_profile || {};
   const activity = item.activity || {};
   const info = profileStateInfo(item);

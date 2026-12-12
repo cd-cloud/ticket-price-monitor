@@ -1,4 +1,12 @@
-function tailFormFieldIds() {
+import { airportCodeDisplayText, enhanceAirportInputs } from "../airport_ui.js";
+import { fetchApi } from "./api.js";
+import { tailState } from "./store.js";
+import { AIRPORT_SUGGESTIONS, cabinLabel, escapeHtml, notifyComplete, confirmAction, normalizeCode } from "./common.js";
+import { formatDateInputValue } from "./route_form.js";
+import { formatQueryTime, providerLabel } from "./dashboard.js";
+import { tailGetJson, tailPostJob, tailBusy, updateTailBusyControls, selectTailJob, setTailResultView, pollTailDiscoveryJob, tailJobStatusLabel, updateTailCancelButton, fetchTailResults, renderTailHistoryJobs, loadTailHistoryJobResults, showTailError, startTailJobPolling, handleTailJobAction } from "./tail_jobs.js";
+import { renderTailResults } from "./tail_results.js";
+export function tailFormFieldIds() {
   return ["tailOriginInput", "tailTransferInput", "tailDateInput", "tailProviderSelect",
     "tailFeizhuScopeInput",
     "tailQueryMaxPriceInput", "tailDepartureTimeStartInput", "tailDepartureTimeEndInput",
@@ -7,7 +15,7 @@ function tailFormFieldIds() {
     "tailCandidateProfileSelect", "tailScheduleIntervalInput", "tailScheduleTimeInput"];
 }
 
-function tailDefaultBudgets() {
+export function tailDefaultBudgets() {
   return {
     max_candidates: 0,
     max_minutes: 0,
@@ -19,7 +27,7 @@ function tailDefaultBudgets() {
 }
 
 
-function saveTailForm() {
+export function saveTailForm() {
   try {
     const fields = Object.fromEntries(tailFormFieldIds().map(id => [id, document.getElementById(id)?.value || ""]));
     localStorage.setItem("tail-search-form-v1", JSON.stringify({
@@ -29,7 +37,7 @@ function saveTailForm() {
 }
 
 
-function restoreTailForm() {
+export function restoreTailForm() {
   try {
     const saved = JSON.parse(localStorage.getItem("tail-search-form-v1") || "null");
     if (!saved || typeof saved.fields !== "object") return;
@@ -45,7 +53,7 @@ function restoreTailForm() {
 }
 
 
-function updateTailFormSummary() {
+export function updateTailFormSummary() {
   const value = id => document.getElementById(id)?.value || "";
   const route = [value("tailOriginInput"), value("tailTransferInput")].filter(Boolean).join(" → ");
   const summary = document.getElementById("tailQuerySummary");
@@ -63,7 +71,7 @@ function updateTailFormSummary() {
   updateTailResultContext();
 }
 
-function tailConditionLabel(payload = {}) {
+export function tailConditionLabel(payload = {}) {
   return [
     payload.origin && payload.transfer ? `${tailPlaceLabel(payload.origin)} → ${tailPlaceLabel(payload.transfer)}` : "路线未记录",
     payload.departure_date || "日期未记录",
@@ -71,7 +79,7 @@ function tailConditionLabel(payload = {}) {
   ].join(" · ");
 }
 
-function tailQueryDiffers(saved, draft) {
+export function tailQueryDiffers(saved, draft) {
   // Compare only recorded settings: older tasks may not have a complete payload.
   const numeric = new Set(["max_price", "passengers"]);
   const ignored = new Set([
@@ -95,7 +103,7 @@ function tailQueryDiffers(saved, draft) {
     && normalize(key, saved[key]) !== normalize(key, draft[key]));
 }
 
-function tailDraftHasAnyValue() {
+export function tailDraftHasAnyValue() {
   const origin = document.getElementById("tailOriginInput");
   const transfer = document.getElementById("tailTransferInput");
   const date = document.getElementById("tailDateInput");
@@ -106,7 +114,7 @@ function tailDraftHasAnyValue() {
   return Boolean((origin?.value || "").trim() && (transfer?.value || "").trim() && (date?.value || "").trim());
 }
 
-function updateTailRunAction() {
+export function updateTailRunAction() {
   const button = document.getElementById("tailRunBtn");
   const hint = document.getElementById("tailRunHint");
   if (!button) return;
@@ -137,7 +145,7 @@ function updateTailRunAction() {
               : "使用上方表单条件开始新查询；已保存结果仍会保留。";
 }
 
-function updateTailResultContext() {
+export function updateTailResultContext() {
   const context = document.getElementById("tailResultIdentity");
   const notice = document.getElementById("tailDraftNotice");
   const snapshot = document.getElementById("tailTaskConditions");
@@ -204,7 +212,7 @@ function updateTailResultContext() {
   }
 }
 
-function loadSelectedTailJobConditions() {
+export function loadSelectedTailJobConditions() {
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   const payload = job?.payload || {};
   if (!job) return;
@@ -255,7 +263,7 @@ function loadSelectedTailJobConditions() {
   updateTailResultContext();
 }
 
-function updateTailResultTools() {
+export function updateTailResultTools() {
   const summary = document.getElementById("tailResultFilterSummary");
   if (summary) {
     const count = Number(Boolean(document.getElementById("tailDateFilter")?.value))
@@ -282,12 +290,12 @@ function updateTailResultTools() {
   updateTailResultContext();
 }
 
-async function fetchTailSchedules() {
+export async function fetchTailSchedules() {
   const data = await tailGetJson("/api/tail-discovery/schedules");
   renderTailSchedules(data.schedules || []);
 }
 
-function renderTailSchedules(schedules) {
+export function renderTailSchedules(schedules) {
   const list = document.getElementById("tailScheduleList");
   const summary = document.getElementById("tailScheduleSummary");
   if (summary) summary.textContent = schedules.length ? `${schedules.length} 个计划` : "未设置";
@@ -316,7 +324,7 @@ function renderTailSchedules(schedules) {
   }).join("");
 }
 
-async function saveTailSchedule() {
+export async function saveTailSchedule() {
   const payload = buildTailQueryPayload();
   const body = {
     payload,
@@ -336,7 +344,7 @@ async function saveTailSchedule() {
   notifyComplete("定时查询已保存；服务运行时会按计划执行。");
 }
 
-async function updateTailScheduleEnabled(scheduleId, enabled) {
+export async function updateTailScheduleEnabled(scheduleId, enabled) {
   const response = await fetchApi(`/api/tail-discovery/schedules/${encodeURIComponent(scheduleId)}/enabled`, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -347,14 +355,14 @@ async function updateTailScheduleEnabled(scheduleId, enabled) {
   await fetchTailSchedules();
 }
 
-async function deleteTailSchedule(scheduleId) {
+export async function deleteTailSchedule(scheduleId) {
   const response = await fetchApi(`/api/tail-discovery/schedules/${encodeURIComponent(scheduleId)}`, {method: "DELETE"});
   const data = await response.json();
   if (!response.ok) throw new Error(data.detail || "删除定时查询失败");
   await fetchTailSchedules();
 }
 
-function filterTailCandidateList() {
+export function filterTailCandidateList() {
   const keyword = document.getElementById("tailCandidateSearch").value.trim().toLowerCase();
   document.querySelectorAll("#tailCandidateList label").forEach(label => {
     label.hidden = !label.textContent.toLowerCase().includes(keyword);
@@ -362,7 +370,7 @@ function filterTailCandidateList() {
 }
 
 
-function clearTailResultFilters() {
+export function clearTailResultFilters() {
   for (const [id, value] of [["tailDateFilter", ""], ["tailMaxPriceInput", ""], ["tailTrustInput", "all"], ["tailResultProviderFilter", ""]]) {
     const input = document.getElementById(id);
     if (input) input.value = value;
@@ -371,7 +379,7 @@ function clearTailResultFilters() {
   renderTailResults(tailState.results.items);
 }
 
-function tailPlaceLabel(code) {
+export function tailPlaceLabel(code) {
   if (code === "__OPEN__") return "开放目的地";
   const entries = typeof AIRPORT_SUGGESTIONS === "undefined" ? [] : AIRPORT_SUGGESTIONS;
   const entry = entries.find(item => item.code === String(code || "").toUpperCase());
@@ -379,7 +387,7 @@ function tailPlaceLabel(code) {
 }
 
 
-function ensureTailDiscoveryPanel() {
+export function ensureTailDiscoveryPanel() {
   if (document.getElementById("tailDiscoveryPanel")) return;
   const routeGrid = document.querySelector(".route-grid");
   if (!routeGrid) return;
@@ -715,7 +723,7 @@ function ensureTailDiscoveryPanel() {
 }
 
 
-async function fetchTailCandidates() {
+export async function fetchTailCandidates() {
   const container = document.getElementById("tailCandidateList");
   if (!container) return;
   const response = await fetchApi("/api/tail-discovery/candidates");
@@ -724,7 +732,6 @@ async function fetchTailCandidates() {
   tailState.form.safeBatchSize = Number(data.safe_batch_size || 3);
   tailState.form.defaultProfiles = data.default_profiles || {};
   tailState.form.candidateNames = Object.fromEntries((data.candidates || []).map((item) => [String(item.code || "").toUpperCase(), item.name]));
-  window.tailCandidateNames = tailState.form.candidateNames;
   const defaults = new Set(data.default_codes || []);
   container.innerHTML = "";
   (data.candidates || []).forEach((item) => {
@@ -747,14 +754,14 @@ async function fetchTailCandidates() {
   if (tailState.results.items.length) renderTailResults(tailState.results.items);
 }
 
-function selectedTailCandidates() {
+export function selectedTailCandidates() {
   const excluded = excludedTailDestinationCodes();
   return Array.from(document.querySelectorAll('#tailCandidateList input[type="checkbox"]:checked'))
     .filter((input) => !excluded.has(input.value))
     .map((input) => input.value);
 }
 
-function tailDefaultCodesForAirlines(value) {
+export function tailDefaultCodesForAirlines(value) {
   if (tailState.form.candidateProfileOverride) {
     return tailState.form.defaultProfiles[tailState.form.candidateProfileOverride] || [];
   }
@@ -772,14 +779,14 @@ function tailDefaultCodesForAirlines(value) {
   return [];
 }
 
-function excludedTailDestinationCodes() {
+export function excludedTailDestinationCodes() {
   return new Set([
     normalizeCode(document.getElementById("tailOriginInput")?.value || ""),
     normalizeCode(document.getElementById("tailTransferInput")?.value || ""),
   ].filter(Boolean));
 }
 
-function applyTailAirlineDefaults() {
+export function applyTailAirlineDefaults() {
   const selectedCodes = tailDefaultCodesForAirlines(document.getElementById("tailAirlineInput")?.value || "");
   const excluded = excludedTailDestinationCodes();
   if (tailState.form.candidatesManual || !selectedCodes.length) {
@@ -798,7 +805,7 @@ function applyTailAirlineDefaults() {
   updateTailCandidateSummary();
 }
 
-function updateTailCandidateSummary() {
+export function updateTailCandidateSummary() {
   const selected = selectedTailCandidates();
   const excluded = excludedTailDestinationCodes();
   const selectedPreview = selected.slice(0, 8).map(airportCodeDisplayText).join("、");
@@ -812,7 +819,7 @@ function updateTailCandidateSummary() {
   }
 }
 
-function updateTailSearchScope() {
+export function updateTailSearchScope() {
   const scope = document.getElementById("tailSearchScopeInput");
   if (!scope) return;
   const both = document.getElementById("tailProviderSelect")?.value === "both";
@@ -845,7 +852,7 @@ function updateTailSearchScope() {
 
 }
 
-function buildTailQueryPayload() {
+export function buildTailQueryPayload() {
   const budgets = tailDefaultBudgets();
   const payload = {
     origin: normalizeCode(document.getElementById("tailOriginInput").value),
@@ -880,7 +887,7 @@ function buildTailQueryPayload() {
   return payload;
 }
 
-async function runTailDiscovery() {
+export async function runTailDiscovery() {
   const button = document.getElementById("tailRunBtn");
   const cancelButton = document.getElementById("tailCancelBtn");
   if (tailBusy()) return;
@@ -911,7 +918,7 @@ async function runTailDiscovery() {
   }
 }
 
-async function cancelActiveTailJob() {
+export async function cancelActiveTailJob() {
   if (!tailState.job.activeId) return;
   const cancelButton = document.getElementById("tailCancelBtn");
   if (cancelButton) cancelButton.disabled = true;
