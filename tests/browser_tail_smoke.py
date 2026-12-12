@@ -422,7 +422,7 @@ async def run(output: Path):
                 if width <= 640:
                     navigation = preview.locator("#workspaceTabSelect")
                     assert await navigation.is_visible()
-                    assert await navigation.locator("option").count() == 6
+                    assert await navigation.locator("option").count() == 7
                     assert await navigation.input_value() == "tail"
                     assert "甩尾发现 · 4" in await navigation.locator("option:checked").inner_text()
                     assert not await preview.locator("[data-workspace-tab='experiments']").is_visible()

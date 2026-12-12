@@ -3,11 +3,13 @@ import { ACTIVE_TAIL_JOB_STATUSES } from "./common.js";
 import { ensureTaskDetailDrawer, renderGlobalRunStatus, fetchLog, scheduleDashboardPolling } from "./dashboard.js";
 import { ensureBrowserProfilePanel } from "./browser_profiles.js";
 import { ensureTailDiscoveryPanel } from "./tail_form.js";
+import { ensureSettingsPanel, fetchSettings } from "./settings.js";
 export function organizeDashboardLayout() {
   document.getElementById("taskTableBody")?.closest("section")?.classList.add("task-workspace");
   ensureTaskDetailDrawer();
   ensureTailDiscoveryPanel();
   ensureBrowserProfilePanel();
+  ensureSettingsPanel();
   ensureWorkspaceTabs();
   setWorkspaceTab(workspaceState.activeTab, { persist: false });
 }
@@ -20,6 +22,7 @@ export function workspacePanelMap() {
     profiles: document.getElementById("browserProfilePanel"),
     insights: document.querySelector(".log-workspace"),
     experiments: document.getElementById("airchinaExperimentPanel"),
+    settings: document.getElementById("settingsPanel"),
   };
 }
 
@@ -39,6 +42,7 @@ export function ensureWorkspaceTabs() {
       <button type="button" role="tab" id="workspaceTab-profiles" data-workspace-tab="profiles">浏览器档案 <span data-workspace-count="profiles"></span></button>
       <button type="button" role="tab" id="workspaceTab-insights" data-workspace-tab="insights">日志</button>
       <button type="button" role="tab" id="workspaceTab-experiments" data-workspace-tab="experiments">国航官网</button>
+      <button type="button" role="tab" id="workspaceTab-settings" data-workspace-tab="settings">设置</button>
     </div>
     <label class="workspace-tab-select"><span>当前功能</span><select id="workspaceTabSelect" aria-label="当前功能">
       <option value="routes" data-workspace-option="routes">航线配置</option>
@@ -47,6 +51,7 @@ export function ensureWorkspaceTabs() {
       <option value="profiles" data-workspace-option="profiles">浏览器档案</option>
       <option value="insights" data-workspace-option="insights">日志</option>
       <option value="experiments" data-workspace-option="experiments">国航官网</option>
+      <option value="settings" data-workspace-option="settings">设置</option>
     </select></label>
   `;
   anchor.insertAdjacentElement("afterend", tabs);
@@ -109,6 +114,7 @@ export function setWorkspaceTab(tab, options = {}) {
   const select = document.getElementById("workspaceTabSelect");
   if (select) select.value = nextTab;
   if (nextTab === "insights" && typeof fetchLog === "function") fetchLog().catch(() => {});
+  if (nextTab === "settings") fetchSettings().catch(() => {});
   if ((nextTab === "routes" || nextTab === "tasks") && typeof scheduleDashboardPolling === "function") {
     scheduleDashboardPolling(400);
   }

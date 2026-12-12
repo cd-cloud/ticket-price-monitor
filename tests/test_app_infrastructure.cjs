@@ -643,3 +643,66 @@ test('monitor metrics and task rows surface prominent price, inline sparkline an
   assert.match(row.innerHTML, /role="switch" aria-checked="true"/);
   assert.match(row.innerHTML, /data-task-action="toggle-auto"/);
 });
+
+test('settings page masks configured endpoints, preserves secrets on save and never echoes passwords', async () => {
+  const elements = {
+    notifyEnabledInput: {checked: false},
+    notifyBarkInput: {value: '', placeholder: ''},
+    notifyWebhookInput: {value: '', placeholder: ''},
+    notifyBarkStatus: {innerHTML: ''},
+    notifyWebhookStatus: {innerHTML: ''},
+    notifyMacosInput: {checked: false, disabled: false},
+    notifyTargetHitInput: {checked: true},
+    notifyPriceDropInput: {checked: true},
+    notifyMinDropInput: {value: '50'},
+    clear_bark_endpoint: {checked: true},
+    masterKeyBadge: {className: '', textContent: ''},
+    masterKeyBlock: {innerHTML: ''},
+    credentialList: {innerHTML: ''},
+    schedulerBadge: {className: '', textContent: ''},
+    autostartSwitch: {
+      disabled: false,
+      attrs: {},
+      classList: {toggle() {}},
+      setAttribute(k, v) { this.attrs[k] = v; },
+    },
+    autostartHint: {textContent: ''},
+    runtimeInfoList: {innerHTML: ''},
+  };
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
+    document: {
+      getElementById: id => elements[id] || null,
+      querySelectorAll: () => [],
+      activeElement: null,
+    },
+  }, ['app/settings.js']);
+
+  ctx.renderSettings({
+    master_key: {configured: true, can_decrypt_credentials: true},
+    notifications: {
+      enabled: true, bark_configured: true, bark_masked: 'https://api.day.app/••••',
+      webhook_configured: false, webhook_masked: '', macos_notify: true, macos_supported: true,
+      notify_target_hit: true, notify_price_drop: true, min_drop_amount: 80,
+    },
+    credentials: [
+      {provider: 'ctrip', label: '携程', configured: true, username_masked: '138****8000', source: 'encrypted', kind: 'password'},
+      {provider: 'feizhu', label: '飞猪', configured: false, kind: 'cli', detail: '未安装'},
+    ],
+    runtime: {scheduler_running: true, timezone: 'Asia/Shanghai', config_path: '/tmp/config.json', database_path: '/tmp/db.sqlite'},
+    autostart: {supported: true, installed: false, running: false},
+  });
+
+  assert.match(elements.notifyBarkStatus.innerHTML, /••••/);
+  assert.match(elements.credentialList.innerHTML, /138\*\*\*\*8000/);
+  assert.doesNotMatch(elements.credentialList.innerHTML, /13800138000/);
+  assert.equal(elements.notifyBarkInput.value, '');
+
+  const payload = vm.runInContext('buildNotificationPayload()', ctx);
+  assert.equal(payload.enabled, true);
+  assert.equal(payload.bark_url, '');
+  assert.equal(payload.clear_bark, true);
+  assert.equal(payload.min_drop_amount, 80);
+  assert.equal(payload.macos_notify, true);
+});

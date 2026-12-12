@@ -51,6 +51,7 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         automation_factory: AutomationFactory | None = None,
         provider_query_timeout_seconds: float | None = None,
         airchina_session_release: Callable[[], None] | None = None,
+        alert_dispatcher: Callable[..., Any] | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.repository = repository
@@ -66,6 +67,7 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         self._cancel_event = threading.Event()
         self.airchina_session_release = airchina_session_release
         self.before_airchina_fresh_query = None
+        self.alert_dispatcher = alert_dispatcher
 
     def request_cancel(self) -> bool:
         if not self.coordinator.locked():
@@ -241,6 +243,11 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         saved = 0
         errors: list[str] = []
         targets = list(self._iter_query_targets(config, routes, provider_filter=provider_filter))
+        prior_prices: dict[tuple[str, str], float | None] = {}
+        if self.alert_dispatcher is not None:
+            for route, provider_name, _cfg in targets:
+                previous = self.repository.latest_snapshot(provider_name, route.route_key)
+                prior_prices[(route.route_key, provider_name)] = float(previous["price"]) if previous else None
         total_targets = len(targets)
         completed_targets = 0
         saved_pairs: list[dict[str, Any]] = []
@@ -457,6 +464,11 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
             "recent_failures": recent_failures,
         }
         self._set_summary(summary)
+        if self.alert_dispatcher is not None and saved:
+            try:
+                await asyncio.to_thread(self.alert_dispatcher, routes, summary, prior_prices)
+            except Exception:
+                logging.warning("price alert dispatch failed", exc_info=True)
         return summary
 
     def _iter_query_targets(

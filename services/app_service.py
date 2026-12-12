@@ -17,12 +17,14 @@ from services.query_service import QueryService
 from services.report_service import ReportService
 from services.route_service import RouteService
 from services.run_summary import RunSummaryStore
+from services.notification_service import NotificationService
+from services.settings_service import SettingsService
 from scheduling.auto_worker import AutoQueryWorker
 from tail.tail_discovery_manager import TailDiscoveryManager
 from tail.tail_schedule_service import TailScheduleService
 from providers.response_capture import sanitize_payload_urls, sanitize_sensitive_text
 from core.private_files import ensure_private_directory, make_file_private
-from core.state_store import AppStateStore
+from core.state_store import AppStateStore, get_state_store
 
 
 class SanitizingFilter(logging.Filter):
@@ -110,8 +112,13 @@ class FlightPriceApplication:
             repository=self.repository,
             airchina_session_active=lambda: self.experimental_queries.has_active_browser_session(),
         )
-        self.state_store = AppStateStore(self.config.database_path)
+        self.state_store = get_state_store(self.config.database_path)
         self.run_summary = RunSummaryStore(state_store=self.state_store)
+        self.notification_service = NotificationService(self.config_manager)
+        self.settings_service = SettingsService(
+            config_manager=self.config_manager,
+            notification_service=self.notification_service,
+        )
         self.query_service = QueryService(
             config_manager=self.config_manager,
             repository=self.repository,
@@ -120,6 +127,7 @@ class FlightPriceApplication:
             refresh_config=self.refresh_config,
             summary_store=self.run_summary,
             airchina_session_release=lambda: self.experimental_queries.release_idle_browser_session(),
+            alert_dispatcher=self.notification_service.dispatch_price_alerts,
         )
         self.experimental_queries = ExperimentalQueryService(
             query_service=self.query_service, repository=self.repository, run_lock=self.coordinator,
@@ -157,6 +165,33 @@ class FlightPriceApplication:
         self.report_service.refresh_config(self.config)
         self.browser_profile_service.refresh_config(self.config)
         self.tail_discovery_manager.refresh_config(self.config)
+
+    def settings_overview(self) -> dict[str, Any]:
+        overview = self.settings_service.overview()
+        overview["runtime"]["scheduler_running"] = bool(
+            self.auto_query_worker._thread and self.auto_query_worker._thread.is_alive()
+        )
+        return overview
+
+    def set_master_key(self, passphrase: str) -> dict[str, Any]:
+        return self.settings_service.set_master_key(passphrase)
+
+    def save_credential(self, provider: str, username: str, password: str) -> list[dict[str, Any]]:
+        return self.settings_service.save_credential(provider, username, password)
+
+    def delete_credential(self, provider: str) -> list[dict[str, Any]]:
+        return self.settings_service.delete_credential(provider)
+
+    def save_notification_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        result = self.notification_service.save_settings(payload)
+        self.refresh_config()
+        return result
+
+    def send_test_notification(self) -> dict[str, Any]:
+        return self.notification_service.send_test()
+
+    def set_autostart(self, enabled: bool) -> dict[str, Any]:
+        return self.settings_service.set_autostart(enabled)
 
     def _mark_run_summary_finished(self, saved: int, errors: list[str]) -> None:
         self.run_summary.finished(

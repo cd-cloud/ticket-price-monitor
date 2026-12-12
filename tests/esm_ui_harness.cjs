@@ -18,6 +18,7 @@ const DEFAULT_MODULES = [
   'app/tail_jobs.js',
   'app/tail_results.js',
   'app/workspace.js',
+  'app/settings.js',
 ];
 
 let sequence = 0;

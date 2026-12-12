@@ -56,6 +56,16 @@ class SwitchProfilePayload(BaseModel):
     profile: StrictStr = Field(min_length=1, max_length=80)
 
 
+class MasterKeyPayload(BaseModel):
+    passphrase: StrictStr = Field(min_length=8, max_length=128)
+
+
+class CredentialPayload(BaseModel):
+    provider: StrictStr = Field(min_length=1, max_length=30)
+    username: StrictStr = Field(min_length=1, max_length=200)
+    password: StrictStr = Field(min_length=1, max_length=200)
+
+
 def _origin_parts(value: str | None) -> tuple[str, str, int] | None:
     if not value:
         return None
@@ -715,6 +725,61 @@ def create_app(config_path: str | None = None) -> FastAPI:
     async def recent_log() -> dict:
         path = service.config.log_file
         return {"lines": await asyncio.to_thread(_read_recent_log, path)}
+
+    @app.get("/api/settings")
+    async def get_settings() -> dict:
+        return await asyncio.to_thread(service.settings_overview)
+
+    @app.post("/api/settings/master-key")
+    async def save_master_key(payload: MasterKeyPayload) -> dict:
+        try:
+            return {"master_key": await asyncio.to_thread(service.set_master_key, payload.passphrase)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/settings/credentials")
+    async def save_credential(payload: CredentialPayload) -> dict:
+        try:
+            return {"credentials": await asyncio.to_thread(
+                service.save_credential, payload.provider, payload.username, payload.password
+            )}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.delete("/api/settings/credentials/{provider}")
+    async def delete_credential(provider: str) -> dict:
+        try:
+            return {"credentials": await asyncio.to_thread(service.delete_credential, provider)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/settings/notifications")
+    async def save_notifications(payload: dict = Body(...)) -> dict:
+        try:
+            return {"notifications": await asyncio.to_thread(service.save_notification_settings, payload)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ConfigConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/settings/notifications/test")
+    async def test_notifications() -> dict:
+        return await asyncio.to_thread(service.send_test_notification)
+
+    @app.post("/api/settings/autostart")
+    async def set_autostart(payload: EnabledPayload) -> dict:
+        try:
+            return {"autostart": await asyncio.to_thread(service.set_autostart, payload.enabled)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
 
     return app
 

@@ -1,0 +1,436 @@
+import { fetchApi, responseErrorMessage } from "./api.js";
+import { escapeHtml, notifyComplete, confirmAction } from "./common.js";
+
+let settingsData = null;
+let editingCredentialProvider = "";
+
+export function ensureSettingsPanel() {
+  if (document.getElementById("settingsPanel")) return;
+  const anchor = document.getElementById("browserProfilePanel") || document.querySelector(".route-grid");
+  if (!anchor) return;
+  const panel = document.createElement("section");
+  panel.id = "settingsPanel";
+  panel.className = "panel settings-panel";
+  panel.innerHTML = `
+    <div class="panel-head">
+      <div>
+        <h2>设置</h2>
+        <p class="muted">管理降价通知、本机加密凭据与开机自启；密钥与密码只保存在这台电脑上。</p>
+      </div>
+      <button id="settingsRefreshBtn" class="ghost" type="button">刷新状态</button>
+    </div>
+    <div class="settings-grid">
+      <section class="settings-card" aria-labelledby="settingsNotifyTitle">
+        <div class="settings-card-head">
+          <h3 id="settingsNotifyTitle">降价与达标通知</h3>
+          <label class="inline-toggle">
+            <input id="notifyEnabledInput" type="checkbox" />
+            <span>启用通知</span>
+          </label>
+        </div>
+        <div class="settings-form">
+          <label>
+            Bark 推送地址（iPhone）
+            <input id="notifyBarkInput" type="url" placeholder="https://api.day.app/你的Key/" autocomplete="off" />
+          </label>
+          <div id="notifyBarkStatus" class="settings-field-meta"></div>
+          <label>
+            自定义 Webhook（POST JSON）
+            <input id="notifyWebhookInput" type="url" placeholder="https://…（可选）" autocomplete="off" />
+          </label>
+          <div id="notifyWebhookStatus" class="settings-field-meta"></div>
+          <label id="notifyMacosRow" class="inline-toggle">
+            <input id="notifyMacosInput" type="checkbox" />
+            <span>同时发送 macOS 本机通知</span>
+          </label>
+          <div class="settings-inline-fields">
+            <label class="inline-toggle">
+              <input id="notifyTargetHitInput" type="checkbox" checked />
+              <span>低于或达到目标价</span>
+            </label>
+            <label class="inline-toggle">
+              <input id="notifyPriceDropInput" type="checkbox" checked />
+              <span>单次降价达到</span>
+            </label>
+            <label class="settings-drop-input">
+              <span class="sr-only">降价提醒金额阈值</span>
+              <input id="notifyMinDropInput" type="number" min="0" max="100000" step="10" value="50" />
+              <span>元</span>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="saveNotificationsBtn" class="primary compact" type="button">保存通知设置</button>
+            <button id="testNotificationBtn" class="ghost compact" type="button">发送测试通知</button>
+          </div>
+          <p id="notificationFeedback" class="settings-feedback" role="status" hidden></p>
+        </div>
+      </section>
+
+      <section class="settings-card" aria-labelledby="settingsCredentialsTitle">
+        <div class="settings-card-head">
+          <h3 id="settingsCredentialsTitle">平台凭据</h3>
+          <span id="masterKeyBadge" class="status-badge idle">读取中</span>
+        </div>
+        <div id="masterKeyBlock" class="settings-master-key"></div>
+        <div id="credentialList" class="credential-list"></div>
+      </section>
+
+      <section class="settings-card" aria-labelledby="settingsRuntimeTitle">
+        <div class="settings-card-head">
+          <h3 id="settingsRuntimeTitle">开机自启与运行</h3>
+          <span id="schedulerBadge" class="status-badge idle">调度器</span>
+        </div>
+        <div class="settings-form">
+          <div class="settings-switch-row">
+            <div>
+              <strong>开机自动启动控制台</strong>
+              <p id="autostartHint" class="muted">登录这台 Mac 后自动在后台启动本机服务（127.0.0.1:8765）。</p>
+            </div>
+            <button id="autostartSwitch" class="auto-switch" type="button" role="switch" aria-checked="false" aria-label="开机自动启动控制台">
+              <span class="auto-switch-track" aria-hidden="true"><span class="auto-switch-thumb"></span></span>
+              <span class="auto-switch-label">开机自启</span>
+            </button>
+          </div>
+          <div id="runtimeInfoList" class="runtime-info-list"></div>
+        </div>
+      </section>
+    </div>
+  `;
+  anchor.insertAdjacentElement("afterend", panel);
+
+  document.getElementById("settingsRefreshBtn")?.addEventListener("click", () => {
+    fetchSettings(true).catch(() => {});
+  });
+  document.getElementById("saveNotificationsBtn")?.addEventListener("click", () => {
+    saveNotifications().catch((error) => showSettingsError(error));
+  });
+  document.getElementById("testNotificationBtn")?.addEventListener("click", () => {
+    testNotification().catch((error) => showSettingsError(error));
+  });
+  document.getElementById("autostartSwitch")?.addEventListener("click", () => {
+    toggleAutostart().catch((error) => showSettingsError(error));
+  });
+  panel.addEventListener("click", (event) => handleSettingsClick(event).catch((error) => showSettingsError(error)));
+  panel.addEventListener("submit", (event) => {
+    event.preventDefault();
+    handleSettingsSubmit(event).catch((error) => showSettingsError(error));
+  });
+}
+
+function showSettingsError(error) {
+  notifyComplete(error?.message || "设置操作失败", { kind: "warning", durationMs: 4200 });
+}
+
+export async function fetchSettings(announce = false) {
+  ensureSettingsPanel();
+  const response = await fetchApi("/api/settings");
+  if (!response.ok) throw new Error(await responseErrorMessage(response, "读取设置失败"));
+  settingsData = await response.json();
+  renderSettings(settingsData);
+  if (announce) notifyComplete("设置状态已刷新");
+  return settingsData;
+}
+
+function renderEndpointStatus(el, configured, masked, provider) {
+  if (!el) return;
+  if (!configured) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `<span class="muted">已配置 <code>${escapeHtml(masked)}</code></span>
+    <label class="inline-toggle settings-clear-toggle"><input type="checkbox" id="clear_${provider}_endpoint" />清除已保存地址</label>`;
+}
+
+export function renderSettings(data) {
+  const notify = data.notifications || {};
+  const enabledInput = document.getElementById("notifyEnabledInput");
+  if (enabledInput) enabledInput.checked = Boolean(notify.enabled);
+  const macosInput = document.getElementById("notifyMacosInput");
+  if (macosInput) {
+    macosInput.checked = Boolean(notify.macos_notify);
+    macosInput.disabled = !notify.macos_supported;
+  }
+  const targetInput = document.getElementById("notifyTargetHitInput");
+  if (targetInput) targetInput.checked = notify.notify_target_hit !== false;
+  const dropInput = document.getElementById("notifyPriceDropInput");
+  if (dropInput) dropInput.checked = notify.notify_price_drop !== false;
+  const minDropInput = document.getElementById("notifyMinDropInput");
+  if (minDropInput && document.activeElement !== minDropInput) minDropInput.value = String(notify.min_drop_amount ?? 50);
+
+  const barkInput = document.getElementById("notifyBarkInput");
+  const webhookInput = document.getElementById("notifyWebhookInput");
+  if (barkInput && document.activeElement !== barkInput) {
+    barkInput.value = "";
+    barkInput.placeholder = notify.bark_configured ? "已保存，输入新地址可替换" : "https://api.day.app/你的Key/";
+  }
+  if (webhookInput && document.activeElement !== webhookInput) {
+    webhookInput.value = "";
+    webhookInput.placeholder = notify.webhook_configured ? "已保存，输入新地址可替换" : "https://…（可选）";
+  }
+  renderEndpointStatus(document.getElementById("notifyBarkStatus"), notify.bark_configured, notify.bark_masked, "bark");
+  renderEndpointStatus(document.getElementById("notifyWebhookStatus"), notify.webhook_configured, notify.webhook_masked, "webhook");
+
+  renderMasterKey(data.master_key || {});
+  renderCredentials(data.credentials || []);
+  renderRuntime(data.runtime || {}, data.autostart || {});
+}
+
+function renderMasterKey(masterKey) {
+  const badge = document.getElementById("masterKeyBadge");
+  const block = document.getElementById("masterKeyBlock");
+  if (!badge || !block) return;
+  if (masterKey.configured && (masterKey.can_decrypt_credentials || !masterKey.credentials_file_exists)) {
+    badge.className = "status-badge ok";
+    badge.textContent = "主密钥已配置";
+    block.innerHTML = `
+      <p class="muted">主密钥保存在本机配置同目录 <code>.env</code>，平台密码均以此密钥加密存储。</p>
+      <details class="settings-secondary">
+        <summary>更换主密钥（自动重加密已有凭据）</summary>
+        <form id="masterKeyForm" class="settings-inline-form">
+          <input id="masterKeyInput" type="password" minlength="8" maxlength="128" placeholder="输入 8–128 位新主密钥" autocomplete="new-password" required />
+          <button class="ghost compact" type="submit">更新主密钥</button>
+        </form>
+      </details>
+    `;
+  } else {
+    badge.className = "status-badge warning";
+    badge.textContent = masterKey.configured ? "主密钥无法解密旧凭据" : "未设置主密钥";
+    block.innerHTML = `
+      <p class="muted">首次保存平台密码前，请先设置一个本机主密钥（8–128 位）。</p>
+      <form id="masterKeyForm" class="settings-inline-form">
+        <input id="masterKeyInput" type="password" minlength="8" maxlength="128" placeholder="设置 8–128 位本机主密钥" autocomplete="new-password" required />
+        <button class="primary compact" type="submit">保存主密钥</button>
+      </form>
+    `;
+  }
+}
+
+function renderCredentials(credentials) {
+  const list = document.getElementById("credentialList");
+  if (!list) return;
+  list.innerHTML = credentials.map((item) => {
+    if (item.kind === "cli") {
+      return `
+        <div class="credential-row">
+          <div class="credential-info">
+            <strong>${escapeHtml(item.label)}</strong>
+            <span class="muted">${escapeHtml(item.detail || "")}</span>
+          </div>
+          <span class="status-badge ${item.configured ? "ok" : "idle"}">${item.configured ? "已就绪" : "未安装"}</span>
+        </div>
+      `;
+    }
+    const editing = editingCredentialProvider === item.provider;
+    const sourceText = item.source === "env" ? "来自 .env 环境变量" : item.username_masked ? `账号 ${item.username_masked}` : "未保存账号密码";
+    return `
+      <div class="credential-row">
+        <div class="credential-info">
+          <strong>${escapeHtml(item.label)}</strong>
+          <span class="muted">${escapeHtml(sourceText)}</span>
+        </div>
+        <div class="actions">
+          <button type="button" class="ghost compact" data-credential-action="edit" data-provider="${escapeHtml(item.provider)}">${item.configured ? "更新" : "填写"}</button>
+          ${item.configured && item.source !== "env" ? `<button type="button" class="ghost compact danger subtle-action" data-credential-action="delete" data-provider="${escapeHtml(item.provider)}">删除</button>` : ""}
+        </div>
+      </div>
+      ${editing ? `
+        <form class="credential-edit-form" data-provider="${escapeHtml(item.provider)}">
+          <input name="username" placeholder="账号 / 手机号 / 邮箱" maxlength="200" autocomplete="off" required />
+          <input name="password" type="password" placeholder="密码（保存后不回显）" maxlength="200" autocomplete="new-password" required />
+          <div class="actions">
+            <button type="submit" class="primary compact">加密保存</button>
+            <button type="button" class="ghost compact" data-credential-action="cancel">取消</button>
+          </div>
+        </form>
+      ` : ""}
+    `;
+  }).join("");
+}
+
+function renderRuntime(runtime, autostart) {
+  const badge = document.getElementById("schedulerBadge");
+  if (badge) {
+    badge.className = `status-badge ${runtime.scheduler_running ? "ok" : "idle"}`;
+    badge.textContent = runtime.scheduler_running ? "自动调度运行中" : "调度器未运行";
+  }
+  const switchBtn = document.getElementById("autostartSwitch");
+  const hint = document.getElementById("autostartHint");
+  if (switchBtn) {
+    const on = Boolean(autostart.installed);
+    switchBtn.classList.toggle("is-on", on);
+    switchBtn.setAttribute("aria-checked", String(on));
+    switchBtn.disabled = !autostart.supported;
+  }
+  if (hint) {
+    hint.textContent = !autostart.supported
+      ? "当前系统仅支持手动运行 main.py serve-ui。"
+      : autostart.installed
+        ? `已启用开机自启（${autostart.running ? "服务已加载" : "下次登录生效"}），监听 127.0.0.1:8765。`
+        : "登录这台 Mac 后自动在后台启动本机服务（127.0.0.1:8765）。";
+  }
+  const list = document.getElementById("runtimeInfoList");
+  if (list) {
+    list.innerHTML = `
+      <div><span>时区</span><code>${escapeHtml(runtime.timezone || "Asia/Shanghai")}</code></div>
+      <div><span>配置文件</span><code>${escapeHtml(runtime.config_path || "")}</code></div>
+      <div><span>数据库</span><code>${escapeHtml(runtime.database_path || "")}</code></div>
+    `;
+  }
+}
+
+export function buildNotificationPayload() {
+  return {
+    enabled: Boolean(document.getElementById("notifyEnabledInput")?.checked),
+    bark_url: document.getElementById("notifyBarkInput")?.value?.trim() || "",
+    webhook_url: document.getElementById("notifyWebhookInput")?.value?.trim() || "",
+    clear_bark: Boolean(document.getElementById("clear_bark_endpoint")?.checked),
+    clear_webhook: Boolean(document.getElementById("clear_webhook_endpoint")?.checked),
+    macos_notify: Boolean(document.getElementById("notifyMacosInput")?.checked),
+    notify_target_hit: Boolean(document.getElementById("notifyTargetHitInput")?.checked),
+    notify_price_drop: Boolean(document.getElementById("notifyPriceDropInput")?.checked),
+    min_drop_amount: Number(document.getElementById("notifyMinDropInput")?.value || 50),
+  };
+}
+
+async function saveNotifications() {
+  const button = document.getElementById("saveNotificationsBtn");
+  if (button) button.disabled = true;
+  try {
+    const response = await fetchApi("/api/settings/notifications", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildNotificationPayload()),
+    });
+    if (!response.ok) throw new Error(await responseErrorMessage(response, "保存通知设置失败"));
+    const data = await response.json();
+    if (settingsData) settingsData.notifications = data.notifications;
+    renderSettings(settingsData || { notifications: data.notifications });
+    const feedback = document.getElementById("notificationFeedback");
+    if (feedback) {
+      feedback.hidden = false;
+      feedback.textContent = "通知设置已保存。";
+    }
+    notifyComplete("通知设置已保存");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function testNotification() {
+  const button = document.getElementById("testNotificationBtn");
+  const feedback = document.getElementById("notificationFeedback");
+  if (button) button.disabled = true;
+  try {
+    const response = await fetchApi("/api/settings/notifications/test", { method: "POST" });
+    if (!response.ok) throw new Error(await responseErrorMessage(response, "发送测试通知失败"));
+    const result = await response.json();
+    if (feedback) feedback.hidden = false;
+    if (result.sent?.length) {
+      const names = { bark: "Bark", webhook: "Webhook", macos: "macOS" };
+      const okText = `测试通知已发送至：${result.sent.map((item) => names[item] || item).join("、")}`;
+      if (feedback) feedback.textContent = result.errors?.length ? `${okText}；${result.errors.join("；")}` : okText;
+      notifyComplete(okText);
+    } else {
+      const message = result.errors?.join("；") || "未发送通知";
+      if (feedback) feedback.textContent = message;
+      notifyComplete(message, { kind: "warning", durationMs: 4200 });
+    }
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function toggleAutostart() {
+  const button = document.getElementById("autostartSwitch");
+  if (!button || button.disabled) return;
+  const next = button.getAttribute("aria-checked") !== "true";
+  button.disabled = true;
+  try {
+    const response = await fetchApi("/api/settings/autostart", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: next }),
+    });
+    if (!response.ok) throw new Error(await responseErrorMessage(response, "更新开机自启失败"));
+    const data = await response.json();
+    if (settingsData) settingsData.autostart = data.autostart;
+    renderRuntime(settingsData?.runtime || {}, data.autostart);
+    notifyComplete(next ? "已开启开机自启，控制台将在登录后自动运行" : "已关闭开机自启");
+  } finally {
+    button.disabled = !settingsData?.autostart?.supported;
+  }
+}
+
+async function handleSettingsClick(event) {
+  const button = event.target.closest("button[data-credential-action]");
+  if (!button) return;
+  const action = button.dataset.credentialAction;
+  if (action === "edit") {
+    editingCredentialProvider = button.dataset.provider || "";
+    renderCredentials(settingsData?.credentials || []);
+  } else if (action === "cancel") {
+    editingCredentialProvider = "";
+    renderCredentials(settingsData?.credentials || []);
+  } else if (action === "delete") {
+    const provider = button.dataset.provider || "";
+    const ok = await confirmAction(`确定删除已保存的 ${provider} 平台凭据？`, {
+      title: "删除平台凭据",
+      confirmText: "确认删除",
+      danger: true,
+    });
+    if (!ok) return;
+    const response = await fetchApi(`/api/settings/credentials/${encodeURIComponent(provider)}`, { method: "DELETE" });
+    if (!response.ok) throw new Error(await responseErrorMessage(response, "删除凭据失败"));
+    const data = await response.json();
+    if (settingsData) settingsData.credentials = data.credentials;
+    editingCredentialProvider = "";
+    renderCredentials(data.credentials);
+    notifyComplete("已删除平台凭据");
+  }
+}
+
+async function handleSettingsSubmit(event) {
+  const form = event.target;
+  if (form.id === "masterKeyForm") {
+    const input = document.getElementById("masterKeyInput");
+    const passphrase = input?.value || "";
+    const submitBtn = form.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const response = await fetchApi("/api/settings/master-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passphrase }),
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, "保存主密钥失败"));
+      if (input) input.value = "";
+      await fetchSettings();
+      notifyComplete("主密钥已保存");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+    return;
+  }
+  const provider = form.dataset?.provider;
+  if (provider && form.classList.contains("credential-edit-form")) {
+    const username = form.querySelector("[name='username']")?.value?.trim() || "";
+    const password = form.querySelector("[name='password']")?.value || "";
+    const submitBtn = form.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const response = await fetchApi("/api/settings/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider, username, password }),
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, "保存凭据失败"));
+      const data = await response.json();
+      editingCredentialProvider = "";
+      if (settingsData) settingsData.credentials = data.credentials;
+      renderCredentials(data.credentials);
+      notifyComplete("平台凭据已加密保存");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  }
+}
