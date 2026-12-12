@@ -36,18 +36,18 @@ export function ensureWorkspaceTabs() {
   tabs.setAttribute("aria-label", "主功能标签");
   tabs.innerHTML = `
     <div class="workspace-tablist" role="tablist" aria-label="主功能切换">
+      <button type="button" role="tab" id="workspaceTab-tail" data-workspace-tab="tail">甩尾发现 <span data-workspace-count="tail"></span></button>
       <button type="button" role="tab" id="workspaceTab-routes" data-workspace-tab="routes">航线配置 <span data-workspace-count="routes"></span></button>
       <button type="button" role="tab" id="workspaceTab-tasks" data-workspace-tab="tasks">查询任务 <span data-workspace-count="tasks"></span></button>
-      <button type="button" role="tab" id="workspaceTab-tail" data-workspace-tab="tail">甩尾发现 <span data-workspace-count="tail"></span></button>
       <button type="button" role="tab" id="workspaceTab-profiles" data-workspace-tab="profiles">浏览器档案 <span data-workspace-count="profiles"></span></button>
       <button type="button" role="tab" id="workspaceTab-insights" data-workspace-tab="insights">日志</button>
       <button type="button" role="tab" id="workspaceTab-experiments" data-workspace-tab="experiments">国航官网</button>
       <button type="button" role="tab" id="workspaceTab-settings" data-workspace-tab="settings">设置</button>
     </div>
     <label class="workspace-tab-select"><span>当前功能</span><select id="workspaceTabSelect" aria-label="当前功能">
+      <option value="tail" data-workspace-option="tail">甩尾发现</option>
       <option value="routes" data-workspace-option="routes">航线配置</option>
       <option value="tasks" data-workspace-option="tasks">查询任务</option>
-      <option value="tail" data-workspace-option="tail">甩尾发现</option>
       <option value="profiles" data-workspace-option="profiles">浏览器档案</option>
       <option value="insights" data-workspace-option="insights">日志</option>
       <option value="experiments" data-workspace-option="experiments">国航官网</option>
@@ -92,7 +92,7 @@ export function ensureWorkspaceTabs() {
 
 export function setWorkspaceTab(tab, options = {}) {
   const panels = workspacePanelMap();
-  const nextTab = panels[tab] ? tab : "routes";
+  const nextTab = panels[tab] ? tab : "tail";
   workspaceState.activeTab = nextTab;
   document.body.dataset.workspace = nextTab;
   if (options.persist !== false) {

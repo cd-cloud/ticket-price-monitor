@@ -186,6 +186,8 @@ async def run(output: Path):
             started = asyncio.get_running_loop().time()
             await page.goto("http://127.0.0.1:8765/")
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 200")
+            assert await page.locator("body").get_attribute("data-workspace") == "tail"
+            await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             metrics["initial_load_seconds"] = round(asyncio.get_running_loop().time() - started, 3)
             metrics["initial_dom_nodes"] = await page.evaluate("document.querySelectorAll('*').length")
             metrics["dashboard_render_ms"] = await page.evaluate("""async data => {
@@ -201,11 +203,12 @@ async def run(output: Path):
             }""")
             assert not duplicate_ids, duplicate_ids
             unnamed = await page.evaluate("""() => [...document.querySelectorAll('button, a[href], input, select, summary')]
-                .filter(el => el.getClientRects().length > 0)
+                .filter(el => el.checkVisibility())
                 .filter(el => !(el.getAttribute('aria-label') || el.getAttribute('title') ||
                     (el.labels && el.labels.length) || el.innerText.trim() || el.value))
                 .map(el => el.outerHTML)""")
             assert not unnamed, unnamed
+            await page.evaluate("import('/static/app/workspace.js').then(m => m.setWorkspaceTab('routes', {persist:false}))")
             await page.screenshot(path=str(output / "stress-routes-desktop.png"))
             assert await page.locator(".card-actions button").first.evaluate("el => getComputedStyle(el).whiteSpace === 'nowrap'")
             assert await page.locator(".card-actions button").first.evaluate("el => el.getBoundingClientRect().height < 60")

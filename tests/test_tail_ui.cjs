@@ -122,6 +122,43 @@ test('latest identity is chosen before price filtering; stale cheap quote cannot
   const {ctx,elements}=await ui(); elements.tailMaxPriceInput.value='800';
   assert.equal(ctx.prepareTailResults([quote({price:600}),quote({id:2,price:900,observed_at:'2026-10-27T01:00:00Z'})]).length,0);
 });
+test('swapTailAirports exchanges origin and destination, suppresses popups and marks draft touched', async () => {
+  const {ctx, elements} = await ui();
+  let saved = null;
+  const savedStore = new Map();
+  const box = {hidden: false, innerHTML: '<button>suggestion</button>'};
+  const shell = {classList: {add() {}}, querySelector: () => box};
+  Object.assign(elements.tailOriginInput, {value: 'PEK', disabled: false, dataset: {}, closest: () => shell});
+  Object.assign(elements.tailTransferInput, {value: 'SHA', disabled: false, dataset: {}, closest: () => shell});
+  elements.tailSwapBtn = {classList: {remove() {}, add() {}}, offsetWidth: 32};
+  ctx.tailState.form.touched = false;
+  ctx.swapTailAirports();
+  assert.equal(elements.tailOriginInput.value, 'SHA');
+  assert.equal(elements.tailTransferInput.value, 'PEK');
+  assert.equal(elements.tailOriginInput.dataset.suggestionSuppressed, 'true');
+  assert.equal(box.hidden, true);
+  assert.equal(box.innerHTML, '');
+  assert.equal(ctx.tailState.form.touched, true);
+
+  elements.tailOriginInput.disabled = true;
+  elements.tailOriginInput.value = 'CAN';
+  ctx.swapTailAirports();
+  assert.equal(elements.tailOriginInput.value, 'CAN');
+  assert.equal(elements.tailTransferInput.value, 'PEK');
+});
+
+test('tail quick dates resolve tomorrow and upcoming Friday and update the date input', async () => {
+  const {ctx, elements} = await ui();
+  const saturday = new Date(2027, 5, 19);
+  assert.equal(ctx.tailQuickDateValue('1', saturday), '2027-06-20');
+  assert.equal(ctx.tailQuickDateValue('2', saturday), '2027-06-21');
+  assert.equal(ctx.tailQuickDateValue('weekend', saturday), '2027-06-25');
+  elements.tailDateInput.disabled = false;
+  ctx.applyTailQuickDate('1');
+  assert.match(elements.tailDateInput.value, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(ctx.tailState.form.touched, true);
+});
+
 test('open destination controls hide candidates and reset on unsupported platform',async()=>{
   const {ctx,elements}=await ui();
   ctx.updateTailSearchScope();

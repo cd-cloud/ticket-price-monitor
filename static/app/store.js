@@ -17,7 +17,7 @@ export const dashboardState = {
 };
 
 export const workspaceState = {
-  activeTab: localStorage.getItem("activeWorkspaceTab") || "routes",
+  activeTab: localStorage.getItem("activeWorkspaceTab") || "tail",
 };
 
 export const browserProfileState = {

@@ -19,11 +19,11 @@ test('store provides independent initial dashboard and browser profile state', a
   assert.equal(vm.runInContext('dashboardState.pollInFlight', ctx), false);
 });
 
-test('workspace state restores the saved tab and falls back to routes', async () => {
-  const restored = await storeContext('tail');
-  assert.equal(vm.runInContext('workspaceState.activeTab', restored), 'tail');
+test('workspace state restores the saved tab and falls back to tail discovery', async () => {
+  const restored = await storeContext('routes');
+  assert.equal(vm.runInContext('workspaceState.activeTab', restored), 'routes');
   const initial = await storeContext();
-  assert.equal(vm.runInContext('workspaceState.activeTab', initial), 'routes');
+  assert.equal(vm.runInContext('workspaceState.activeTab', initial), 'tail');
 });
 
 test('fetchApi passes ordinary requests through unchanged', async () => {

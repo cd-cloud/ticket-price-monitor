@@ -1,4 +1,4 @@
-import { airportCodeDisplayText, enhanceAirportInputs } from "../airport_ui.js";
+import { airportCodeDisplayText, airportInputDisplayText, enhanceAirportInputs, resolveAirportEntry } from "../airport_ui.js";
 import { fetchApi } from "./api.js";
 import { tailState } from "./store.js";
 import { AIRPORT_SUGGESTIONS, cabinLabel, escapeHtml, notifyComplete, confirmAction, normalizeCode } from "./common.js";
@@ -68,7 +68,90 @@ export function updateTailFormSummary() {
     ? `携程 ${selectedTailCandidates().length} 城市 · 飞猪${{open:"开放发现", hybrid:"开放 + 补查", candidates:"同城市查询"}[value("tailFeizhuScopeInput")] || "开放发现"}`
     : value("tailSearchScopeInput") === "open" ? "开放发现 · 非全量"
     : `${value("tailSearchScopeInput") === "hybrid" ? "开放 + 定向补查 · " : ""}已选 ${selectedTailCandidates().length} 城市`;
+  syncTailQuickDates();
   updateTailResultContext();
+}
+
+export function tailQuickDateValue(preset, base = new Date()) {
+  const date = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  if (preset === "weekend") {
+    const offset = ((5 - date.getDay()) + 7) % 7 || 7;
+    date.setDate(date.getDate() + offset);
+    return formatDateInputValue(date);
+  }
+  const days = Number(preset);
+  if (!Number.isFinite(days) || days < 0) return "";
+  date.setDate(date.getDate() + days);
+  return formatDateInputValue(date);
+}
+
+export function syncTailQuickDates() {
+  const current = document.getElementById("tailDateInput")?.value || "";
+  document.querySelectorAll("[data-tail-quick-date]").forEach(button => {
+    const preset = button?.dataset?.tailQuickDate;
+    if (!preset) return;
+    const active = Boolean(current) && tailQuickDateValue(preset) === current;
+    button.classList?.toggle?.("active", active);
+    button.setAttribute?.("aria-pressed", String(active));
+  });
+}
+
+export function applyTailQuickDate(preset) {
+  const dateInput = document.getElementById("tailDateInput");
+  if (!dateInput || dateInput.disabled) return;
+  const value = tailQuickDateValue(preset);
+  if (!value) return;
+  dateInput.value = value;
+  tailState.form.touched = true;
+  updateTailFormSummary();
+  saveTailForm();
+}
+
+export function swapTailAirports() {
+  const origin = document.getElementById("tailOriginInput");
+  const transfer = document.getElementById("tailTransferInput");
+  if (!origin || !transfer || origin.disabled || transfer.disabled) return;
+  const canonical = input => {
+    const raw = String(input.value || "").trim();
+    const entry = typeof resolveAirportEntry === "function" ? resolveAirportEntry(raw) : null;
+    const formatted = entry && typeof airportInputDisplayText === "function" ? airportInputDisplayText(entry) : "";
+    return typeof formatted === "string" && formatted ? formatted : raw;
+  };
+  const previousOrigin = canonical(origin);
+  const previousTransfer = canonical(transfer);
+  if (document.activeElement && (document.activeElement === origin || document.activeElement === transfer)) {
+    document.activeElement.blur?.();
+  }
+  const now = String(Date.now() + 500);
+  for (const input of [origin, transfer]) {
+    if (!input.dataset) input.dataset = {};
+    input.dataset.suggestionSuppressed = "true";
+    input.dataset.suggestionLockUntil = now;
+    const shell = input.closest?.(".airport-field");
+    shell?.classList?.add("suggestions-locked");
+    const box = shell?.querySelector?.(".airport-suggestions");
+    if (box) {
+      box.hidden = true;
+      box.innerHTML = "";
+    }
+  }
+  origin.value = previousTransfer;
+  transfer.value = previousOrigin;
+  if (typeof Event === "function") {
+    origin.dispatchEvent?.(new Event("airport-refresh-meta", { bubbles: true }));
+    transfer.dispatchEvent?.(new Event("airport-refresh-meta", { bubbles: true }));
+  }
+  const swapBtn = document.getElementById("tailSwapBtn");
+  if (swapBtn?.classList) {
+    swapBtn.classList.remove("is-swapping");
+    void swapBtn.offsetWidth;
+    swapBtn.classList.add("is-swapping");
+  }
+  tailState.form.touched = true;
+  applyTailAirlineDefaults();
+  updateTailCandidateSummary();
+  updateTailFormSummary();
+  saveTailForm();
 }
 
 export function tailConditionLabel(payload = {}) {
@@ -212,6 +295,13 @@ export function updateTailResultContext() {
   }
 }
 
+export function refreshTailAirportMeta() {
+  if (typeof Event !== "function") return;
+  document.querySelectorAll("#tailDiscoveryPanel input[data-airport-input]").forEach(input => {
+    input.dispatchEvent?.(new Event("airport-refresh-meta", { bubbles: true }));
+  });
+}
+
 export function loadSelectedTailJobConditions() {
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   const payload = job?.payload || {};
@@ -254,6 +344,7 @@ export function loadSelectedTailJobConditions() {
   const mode = document.getElementById("tailModeInput");
   if (mode) mode.value = "explore";
   tailState.form.touched = false;
+  refreshTailAirportMeta();
   updateTailSearchScope();
   applyTailAirlineDefaults();
   updateTailCandidateSummary();
@@ -397,31 +488,58 @@ export function ensureTailDiscoveryPanel() {
 
   panel.innerHTML = `
     <div class="panel-head">
-      <div>
-        <h2>甩尾比价</h2>
-        <p class="muted">填写你实际要乘坐的行程，对比只买该段与「买到更远城市、只坐首段」的票价差异。</p>
+      <div class="tail-title-group">
+        <div class="tail-title-row">
+          <h2>甩尾比价</h2>
+          <span class="tail-hero-tag">买全程 · 坐首段</span>
+        </div>
+        <p class="muted">对比直飞与「买到更远城市、只坐首段」的票价差异。</p>
       </div>
       <div class="tail-subnav" role="group" aria-label="甩尾发现子页面">
-        <button type="button" data-tail-view="current" aria-pressed="true">新查询</button>
+        <button type="button" data-tail-view="current" aria-pressed="true">查票比价</button>
         <button type="button" data-tail-view="history" aria-pressed="false">历史方案</button>
       </div>
     </div>
     <p id="tailActionError" role="alert" hidden></p>
     <form id="tailDiscoveryForm" class="tail-form">
       <details id="tailQueryEditor" class="tail-query-editor" open>
-        <summary><span>我要乘坐的行程</span><span id="tailQuerySummary" class="muted">填写出发地、抵达城市和日期</span></summary>
+        <summary><span>行程与搜索条件</span><span id="tailQuerySummary" class="muted">填写出发地、实际到达地和日期</span></summary>
         <fieldset id="tailQueryFields">
           <div class="tail-basic-grid">
-            <label>出发地<input id="tailOriginInput" data-airport-input placeholder="如 北京 / PEK" autocomplete="off" required /></label>
-            <label>实际抵达城市<input id="tailTransferInput" data-airport-input placeholder="如 上海 / SHA" autocomplete="off" required /></label>
-            <label>出发日期<input id="tailDateInput" type="date" required /></label>
-            <label>查询平台<select id="tailProviderSelect"><option value="both">携程 + 飞猪同时查</option><option value="ctrip">仅携程</option><option value="feizhu">仅飞猪</option></select></label>
+            <div class="tail-airport-pair">
+              <label class="tail-ota-field tail-origin-field">
+                <span class="tail-field-label">出发地</span>
+                <input id="tailOriginInput" data-airport-input placeholder="北京 / PEK" autocomplete="off" required />
+              </label>
+              <button id="tailSwapBtn" class="tail-swap-btn" type="button" aria-label="互换出发地和实际到达地" title="互换出发地和到达地">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 16V4m0 0L3 8m4-4 4 4"/><path d="M17 8v12m0 0 4-4m-4 4-4-4"/></svg>
+              </button>
+              <label class="tail-ota-field tail-destination-field">
+                <span class="tail-field-label">实际到达地 <small>只坐这一段</small></span>
+                <input id="tailTransferInput" data-airport-input placeholder="上海 / SHA" autocomplete="off" required />
+              </label>
+            </div>
+            <div class="tail-date-field-wrap">
+              <label class="tail-ota-field">
+                <span class="tail-field-label">出发日期</span>
+                <input id="tailDateInput" type="date" required />
+              </label>
+              <div class="tail-quick-dates" role="group" aria-label="快捷选择出发日期">
+                <button type="button" data-tail-quick-date="1" aria-pressed="false">明天</button>
+                <button type="button" data-tail-quick-date="2" aria-pressed="false">后天</button>
+                <button type="button" data-tail-quick-date="weekend" aria-pressed="false">下周五</button>
+              </div>
+            </div>
+            <label class="tail-ota-field tail-provider-field">
+              <span class="tail-field-label">查询平台</span>
+              <select id="tailProviderSelect"><option value="both">携程 + 飞猪</option><option value="ctrip">仅携程</option><option value="feizhu">仅飞猪</option></select>
+            </label>
           </div>
           <p id="tailBothQuickNote" class="muted" hidden>并行查询携程和飞猪；某一平台失败不影响另一平台已查到的结果。</p>
           <div class="tail-ui-accordion">
             <div class="tail-options-grid accordion">
             <details class="tail-settings accordion-item" id="tailFilters">
-              <summary class="accordion-button"><span class="tail-settings-title">报价与航班限制</span> <span id="tailFilterSummary" class="muted"></span></summary>
+              <summary class="accordion-button"><span class="tail-settings-title">舱位与航司</span> <span id="tailFilterSummary" class="muted"></span></summary>
               <div class="tail-settings-grid accordion-body">
                 <label>搜索价格上限<input id="tailQueryMaxPriceInput" type="number" min="0" step="50" placeholder="不限" /></label>
                 <label>人数<input id="tailPassengersInput" type="number" min="1" max="9" value="1" required /></label>
@@ -464,7 +582,7 @@ export function ensureTailDiscoveryPanel() {
               <p class="muted">仅约束实际乘坐航段时，仍核对完整购票行程，但不限制尾段舱位和航司。携程跨组混舱覆盖不保证；人数库存须另行复核。</p>
             </details>
             <details class="tail-settings accordion-item" id="tailSearchSettings">
-              <summary class="accordion-button"><span class="tail-settings-title">搜索范围</span> <span id="tailSearchSummary" class="muted"></span></summary>
+              <summary class="accordion-button"><span class="tail-settings-title">尾段城市与范围</span> <span id="tailSearchSummary" class="muted"></span></summary>
               <input id="tailModeInput" type="hidden" value="explore" />
               <div class="tail-settings-grid accordion-body">
                 <label class="tail-wide" id="tailScopeField">检索方式<select id="tailSearchScopeInput"><option value="candidates">按已选尾段城市查询</option><option value="open">开放目的地发现（非全量）</option><option value="hybrid">开放发现 + 历史引导补查</option></select></label>
@@ -493,7 +611,7 @@ export function ensureTailDiscoveryPanel() {
               </div>
             </details>
             <details class="tail-settings accordion-item" id="tailScheduleSettings">
-              <summary class="accordion-button"><span class="tail-settings-title">定时查询</span> <span id="tailScheduleSummary" class="muted">未设置</span></summary>
+              <summary class="accordion-button"><span class="tail-settings-title">定时监控</span> <span id="tailScheduleSummary" class="muted">未设置</span></summary>
               <div class="tail-settings-grid accordion-body">
                 <label>查询频率<select id="tailScheduleIntervalInput"><option value="1">每天</option><option value="2">每 2 天</option><option value="3">每 3 天</option><option value="7">每周</option></select></label>
                 <label>查询时间<input id="tailScheduleTimeInput" type="time" value="09:00" /></label>
@@ -574,12 +692,16 @@ export function ensureTailDiscoveryPanel() {
   enhanceAirportInputs(panel);
 
   restoreTailForm();
+  refreshTailAirportMeta();
   const tailDateInput = document.getElementById("tailDateInput");
   if (tailDateInput) {
     const todayStr = formatDateInputValue(new Date());
     tailDateInput.min = todayStr;
     if (tailDateInput.value && tailDateInput.value < todayStr) {
       tailDateInput.value = "";
+    }
+    if (!tailDateInput.value) {
+      tailDateInput.value = tailQuickDateValue("1");
     }
   }
   updateTailSearchScope();
@@ -680,6 +802,10 @@ export function ensureTailDiscoveryPanel() {
       } else await handleTailJobAction(action, button.dataset.jobId);
     } catch (error) { showTailError(error.message); }
     finally { button.disabled = Boolean(tailState.job.activeId); }
+  });
+  document.getElementById("tailSwapBtn")?.addEventListener("click", () => swapTailAirports());
+  panel.querySelectorAll("[data-tail-quick-date]").forEach(button => {
+    button.addEventListener("click", () => applyTailQuickDate(button.dataset.tailQuickDate));
   });
   document.getElementById("tailCancelBtn").addEventListener("click", () => cancelActiveTailJob().catch(error => showTailError(error.message)));
   document.querySelector("#tailQueryEditor > summary").addEventListener("click", () => { tailState.form.touched = true; });

@@ -294,7 +294,7 @@ async def run(output: Path):
             await page.reload()
             await page.wait_for_function("document.querySelector('#tailRunBtn')?.disabled === false")
             await page.evaluate("import('/static/app/workspace.js').then(m => m.setWorkspaceTab('tail', {persist:false}))")
-            assert await page.locator("#tailOriginInput").input_value() == "BJS"
+            assert "BJS" in await page.locator("#tailOriginInput").input_value()
             assert await page.evaluate("import('/static/app/tail_form.js').then(m => m.selectedTailCandidates().join(','))") == "CAN"
             await page.wait_for_function("document.querySelector('#tailQueryEditor').open === false")
             await page.locator("#tailQueryEditor > summary").click()
