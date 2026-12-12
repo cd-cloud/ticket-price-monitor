@@ -56,6 +56,16 @@ def _install_sanitizing_filter(handler: logging.Handler) -> None:
         handler.addFilter(SanitizingFilter())
 
 
+class PrivateRotatingFileHandler(RotatingFileHandler):
+    def _open(self):
+        stream = super()._open()
+        try:
+            make_file_private(Path(self.baseFilename))
+        except OSError:
+            pass
+        return stream
+
+
 def configure_logging(log_file: Path) -> None:
     ensure_private_directory(log_file.parent)
     root_logger = logging.getLogger()
@@ -67,7 +77,7 @@ def configure_logging(log_file: Path) -> None:
             handler.close()
         else:
             _install_sanitizing_filter(handler)
-    file_handler = RotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=2, encoding="utf-8")
+    file_handler = PrivateRotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=2, encoding="utf-8")
     make_file_private(log_file)
     file_handler.setFormatter(formatter)
     _install_sanitizing_filter(file_handler)

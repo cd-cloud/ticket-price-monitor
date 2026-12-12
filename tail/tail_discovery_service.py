@@ -62,12 +62,14 @@ class TailDiscoveryService:
                   verification_continue_checker=None) -> dict[str, Any]:
         # Validate before acquiring the lock; every acquired lock has a finally.
         request = normalize_tail_discovery_request(payload)
-        if not self.run_lock.acquire(blocking=False):
+        lock_claimed = bool(payload.get("_run_lock_claimed"))
+        if not lock_claimed and not self.run_lock.acquire(blocking=False):
             raise RuntimeError("A query run is already in progress.")
         try:
             return await self._run(request, payload, progress_callback, cancel_checker, verification_continue_checker)
         finally:
-            self.run_lock.release()
+            if not lock_claimed:
+                self.run_lock.release()
 
     async def _run(self, request, payload, progress_callback, cancel_checker, verification_continue_checker):
         started = monotonic()

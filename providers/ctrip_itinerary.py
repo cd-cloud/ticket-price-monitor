@@ -40,6 +40,19 @@ def _unit_fare(unit: dict[str, Any]) -> tuple[float | None, float | None, bool]:
     return price_value, tax_value, has_tax
 
 
+def _unit_declared_segments(unit: dict[str, Any]) -> set[int]:
+    segments: set[int] = set()
+    unit_segment = int(unit.get("segmentNo", 0) or 0)
+    if unit_segment:
+        segments.add(unit_segment)
+    for seat in unit.get("flightSeatList") or []:
+        if isinstance(seat, dict):
+            seat_segment = int(seat.get("segmentNo", 0) or 0)
+            if seat_segment:
+                segments.add(seat_segment)
+    return segments
+
+
 def _price_unit_summary(price: dict[str, Any]) -> dict[str, Any] | None:
     units = [unit for unit in (price.get("priceUnitList") or []) if isinstance(unit, dict)]
     if not units:
@@ -47,22 +60,35 @@ def _price_unit_summary(price: dict[str, Any]) -> dict[str, Any] | None:
     fares = [_unit_fare(unit) for unit in units]
     if any(fare is None or fare <= 0 for fare, _, _ in fares):
         return None
-    segments = set()
-    for unit in units:
-        seats = [seat for seat in (unit.get("flightSeatList") or []) if isinstance(seat, dict)]
-        unit_segment = int(unit.get("segmentNo", 0) or 0)
-        if unit_segment:
-            segments.add(unit_segment)
-        for seat in seats:
-            seat_segment = int(seat.get("segmentNo", 0) or 0)
-            if seat_segment:
-                segments.add(seat_segment)
+
+    unit_segments = [_unit_declared_segments(unit) for unit in units]
+    if len(units) == 1:
+        one_to_one = True
+        segment_count = len(unit_segments[0])
+    elif all(len(segments) == 1 for segments in unit_segments):
+        unique_segments = {next(iter(segments)) for segments in unit_segments}
+        one_to_one = len(unique_segments) == len(units)
+        segment_count = len(unique_segments)
+    elif all(not segments for segments in unit_segments):
+        flight_segments = {
+            int(info.get("SegmentNo", 0) or 0)
+            for info in extract_flight_info_list(price)
+            if int(info.get("SegmentNo", 0) or 0)
+        }
+        one_to_one = len(flight_segments) == len(units) and len(units) >= 2
+        segment_count = len(flight_segments)
+    else:
+        one_to_one = False
+        segment_count = len(set().union(*unit_segments))
+
+    if not one_to_one:
+        return None
     return {
         "adult_price": sum(float(fare) for fare, _, _ in fares),
         "adult_tax": sum(float(tax or 0.0) for _, tax, _ in fares) if any(has_tax for _, _, has_tax in fares) else None,
         "has_explicit_tax": any(has_tax for _, _, has_tax in fares),
         "unit_count": len(units),
-        "segment_count": len(segments),
+        "segment_count": segment_count,
         "first_unit_price": float(fares[0][0]),
     }
 

@@ -164,6 +164,11 @@ class RouteService:
                 existing_route=existing_route,
             )
             self._validate_route(route)
+            if previous_key and previous_key != route.route_key and any(
+                item.route_key == route.route_key and item.route_key != previous_key
+                for item in config.routes
+            ):
+                raise ValueError("已存在相同航线、日期、舱位、中转与航司条件的监控航线，请先删除重复航线再修改。")
 
             routes = list(config.routes)
             replaced = False
@@ -211,6 +216,17 @@ class RouteService:
 
             group_id = routes_to_add[0].group_id
             route_keys_to_add = {item.route_key for item in routes_to_add}
+            replaced_group_routes = [
+                route for route in config.routes
+                if (previous_group_id and route.group_id == previous_group_id)
+                or (group_id and route.group_id == group_id)
+            ]
+            if any(
+                route.route_key in route_keys_to_add
+                and all(route is not member for member in replaced_group_routes)
+                for route in config.routes
+            ):
+                raise ValueError("航线组中包含与现有监控重复的航线，请先删除重复航线再保存。")
             existing_group_routes = [
                 route for route in config.routes
                 if (previous_group_id and route.group_id == previous_group_id)

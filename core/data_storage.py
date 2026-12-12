@@ -476,6 +476,8 @@ class PriceRepository:
         route_key: str | None = None,
         start_time: str | None = None,
         end_time: str | None = None,
+        *,
+        include_raw_payload: bool = True,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -492,7 +494,14 @@ class PriceRepository:
             clauses.append("observed_at <= ?")
             params.append(end_time)
 
-        sql = "SELECT * FROM price_snapshots"
+        columns = (
+            "id, provider, route_key, origin, destination, departure_date, return_date, "
+            "cabin, passengers, currency, price, observed_at, scraped_at, notes, "
+            "parser, parser_confidence, detail_quality, detail_source, browser_backend"
+        )
+        if include_raw_payload:
+            columns += ", raw_payload"
+        sql = f"SELECT {columns} FROM price_snapshots"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY observed_at ASC"

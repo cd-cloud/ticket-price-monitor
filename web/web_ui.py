@@ -1,7 +1,9 @@
 import asyncio
 import hmac
+import ipaddress
 import logging
 import os
+import re
 from pathlib import Path
 from time import time
 from contextlib import asynccontextmanager
@@ -81,6 +83,29 @@ def _is_allowed_origin(value: str | None, request: Request) -> bool:
     return supplied is not None and expected is not None and supplied == expected
 
 
+def _is_allowed_local_host(request: Request) -> bool:
+    host_header = (request.headers.get("host") or "").strip()
+    if not host_header or any(char in host_header for char in ("@", "/", "\\", "..")):
+        return False
+    try:
+        parsed = urlparse(f"//{host_header}")
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        _ = parsed.port
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    if hostname == "localhost" or hostname.endswith((".localhost", ".local")):
+        return True
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        # Single-label intranet/mDNS hostnames are not publicly delegated DNS
+        # names and cannot be rebound to 127.0.0.1 through public DNS.
+        return bool(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,62})?", hostname))
+    return address.is_loopback or address.is_private or address.is_link_local or address.is_unspecified
+
+
 def _request_is_https(request: Request) -> bool:
     forwarded = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
     return (forwarded or request.url.scheme).lower() == "https"
@@ -135,6 +160,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.middleware("http")
     async def protect_local_admin_api(request: Request, call_next):
         path = request.url.path
+        if not ui_token and not _is_allowed_local_host(request):
+            return Response("Forbidden host", status_code=403)
         if request.method in MUTATING_METHODS:
             sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
             if sec_fetch_site == "cross-site":

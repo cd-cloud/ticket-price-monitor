@@ -1,16 +1,21 @@
 import asyncio
 import json
+import logging
 import os
 import socket
+import stat
 import tempfile
 import threading
 import time
 import unittest
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
 
 from browser.browser_session_manager import BrowserSessionManager
 from core.config_manager import ConfigConflictError, ConfigManager, RouteQuery
@@ -18,10 +23,11 @@ from core.data_storage import PriceRepository, PriceSnapshot
 from providers import ctrip, ctrip_itinerary, ctrip_network_parser
 from providers.ctrip_tail_runner import CtripTailDiscoveryRunner, _TailUserCancelled
 from scheduling.auto_worker import AutoQueryWorker
-from services.app_service import FlightPriceApplication
+from services.app_service import FlightPriceApplication, PrivateRotatingFileHandler, configure_logging
 from services.query_service import QueryService, _RunCancelled
+from services.report_service import ReportService
 from tail.tail_jobs import TailDiscoveryJobManager
-from web.web_ui import _read_recent_log
+from web.web_ui import _read_recent_log, create_app
 
 
 FUTURE_DATE = "2099-06-01"
@@ -543,6 +549,232 @@ class CtripDomesticRoundTripTests(unittest.TestCase):
                 asyncio.run(ctrip.resolve_round_trip_offer(
                     FakeRuntime(), provider, route, FakePage(), list(outbound_only)
                 ))
+
+
+class LocalHostProtectionTests(unittest.TestCase):
+    def test_dns_rebinding_host_is_rejected_for_reads_and_writes(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            with patch.dict(os.environ, {"FLIGHT_TRACKER_UI_TOKEN": ""}):
+                with TestClient(create_app(str(config_path))) as client:
+                    for host in (
+                        "evil-rebind.attacker.com:8765",
+                        "127.0.0.1.nip.io:8765",
+                        "attacker.com@127.0.0.1:8765",
+                        "8.8.8.8:8765",
+                    ):
+                        headers = {
+                            "Host": host,
+                            "Origin": f"http://{host}",
+                            "Sec-Fetch-Site": "same-origin",
+                        }
+                        write_resp = client.post(
+                            "/api/routes",
+                            headers=headers,
+                            json={
+                                "origin": "SHA", "destination": "PEK",
+                                "departure_date": FUTURE_DATE, "providers": ["ctrip"],
+                            },
+                        )
+                        read_resp = client.get("/api/dashboard", headers={"Host": host})
+                        self.assertEqual(403, write_resp.status_code, host)
+                        self.assertEqual(403, read_resp.status_code, host)
+
+                    for host in ("localhost:8765", "127.0.0.1:8765", "[::1]:8765", "192.168.1.8:8765", "my-mac.local:8765"):
+                        resp = client.get("/api/health", headers={"Host": host})
+                        self.assertEqual(200, resp.status_code, host)
+
+            manager = ConfigManager(config_path=config_path)
+            self.assertEqual([], manager.load().routes)
+
+
+class TailSubmitLockClaimTests(unittest.TestCase):
+    def test_submit_claims_run_lock_immediately_and_releases_after_worker_finishes(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            gate = threading.Event()
+            entered = threading.Event()
+
+            async def fake_run(_service, _request, _payload, _progress_callback=None, _cancel_checker=None, _verification_continue_checker=None):
+                entered.set()
+                await asyncio.to_thread(gate.wait, 3)
+                return {"running": False, "saved": 0, "errors": [], "results": []}
+
+            with patch("tail.tail_discovery_service.TailDiscoveryService._run", new=fake_run):
+                job = app.submit_tail_discovery({
+                    "provider": "ctrip", "origin": "SHA", "transfer": "PEK",
+                    "departure_date": FUTURE_DATE, "candidates": ["KMG"],
+                })
+                self.assertTrue(entered.wait(timeout=2))
+                self.assertTrue(app.is_query_busy())
+                self.assertFalse(app.try_claim_background_query())
+                gate.set()
+                for _ in range(50):
+                    if app.tail_discovery_job(job["job_id"])["status"] == "finished":
+                        break
+                    time.sleep(0.02)
+            self.assertFalse(app.is_query_busy())
+            self.assertTrue(app.try_claim_background_query())
+            app.release_background_query()
+
+    def test_failed_submit_releases_run_lock_and_busy_schedule_defers_without_advancing(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            with patch.object(app.tail_discovery_manager.job_manager, "submit", side_effect=RuntimeError("db down")):
+                with self.assertRaisesRegex(RuntimeError, "db down"):
+                    app.submit_tail_discovery({
+                        "provider": "ctrip", "origin": "SHA", "transfer": "PEK",
+                        "departure_date": FUTURE_DATE, "candidates": ["KMG"],
+                    })
+            self.assertFalse(app.is_query_busy())
+
+            moment = datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc)
+            schedule = app.tail_schedule_service.save_schedule({
+                "provider": "ctrip", "origin": "SHA", "transfer": "PEK",
+                "departure_date": FUTURE_DATE, "candidates": ["KMG"],
+                "interval_days": 1, "run_time": "00:00",
+            }, now=moment - timedelta(hours=1))
+            due_at = "2026-12-12T00:00:00Z"
+            app.repository.record_tail_schedule_run(schedule["schedule_id"], next_run_at=due_at)
+            self.assertTrue(app.try_claim_background_query())
+            try:
+                result = app.tail_schedule_service.process_due(now=moment)
+            finally:
+                app.release_background_query()
+            self.assertEqual("deferred_busy", result["processed"][0]["status"])
+            self.assertEqual(due_at, app.tail_schedule_service._require_schedule(schedule["schedule_id"])["next_run_at"])
+
+
+class RouteCollisionTests(unittest.TestCase):
+    def test_editing_route_into_existing_route_is_rejected_without_polluting_history(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            route_a = app.upsert_route({
+                "origin": "SHA", "destination": "PEK", "departure_date": FUTURE_DATE, "providers": ["ctrip"],
+            })["route"]
+            route_b = app.upsert_route({
+                "origin": "SHA", "destination": "PEK", "departure_date": NEW_DATE, "providers": ["ctrip"],
+            })["route"]
+            app.repository.insert_snapshot(make_snapshot(RouteQuery("SHA", "PEK", FUTURE_DATE), price=555))
+            app.repository.insert_snapshot(make_snapshot(RouteQuery("SHA", "PEK", NEW_DATE), price=999))
+
+            with self.assertRaisesRegex(ValueError, "已存在相同航线"):
+                app.upsert_route({
+                    "previous_route_key": route_a["route_key"],
+                    "origin": "SHA", "destination": "PEK", "departure_date": NEW_DATE,
+                    "providers": ["ctrip"],
+                })
+
+            keys = [item["route_key"] for item in app.list_routes()]
+            self.assertEqual({route_a["route_key"], route_b["route_key"]}, set(keys))
+            history_b = app.repository.fetch_route_price_history(route_b["route_key"])
+            self.assertEqual([(NEW_DATE, 999.0)], [(row["departure_date"], row["price"]) for row in history_b])
+
+    def test_group_edit_colliding_with_standalone_route_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            standalone = app.upsert_route({
+                "origin": "SHA", "destination": "PEK", "departure_date": NEW_DATE, "providers": ["ctrip"],
+            })["route"]
+            group = app.upsert_route({
+                "origin": ["SHA", "CAN"], "destination": "PEK",
+                "departure_date": FUTURE_DATE, "providers": ["ctrip"], "group_label": "Group",
+            })
+            with self.assertRaisesRegex(ValueError, "重复"):
+                app.upsert_route({
+                    "previous_group_id": group["group_id"],
+                    "origin": ["SHA", "CAN"], "destination": "PEK",
+                    "departure_date": NEW_DATE, "providers": ["ctrip"], "group_label": "Group",
+                })
+            self.assertEqual(3, len(app.list_routes()))
+            self.assertIn(standalone["route_key"], {item["route_key"] for item in app.list_routes()})
+
+
+class CtripPriceUnitOneToOneTests(unittest.TestCase):
+    def test_same_segment_or_ambiguous_units_are_never_summed(self) -> None:
+        same_segment = {
+            "priceUnitList": [
+                {"adultPrice": 500, "flightSeatList": [{"segmentNo": 1, "sequenceNo": 1, "cabinClass": "Y"}]},
+                {"adultPrice": 300, "flightSeatList": [{"segmentNo": 1, "sequenceNo": 2, "cabinClass": "Y"}]},
+            ]
+        }
+        self.assertIsNone(ctrip_itinerary.total_price(same_segment))
+
+        mixed_segments = {
+            "priceUnitList": [
+                {"adultPrice": 500, "flightSeatList": [
+                    {"segmentNo": 1, "sequenceNo": 1, "cabinClass": "Y"},
+                    {"segmentNo": 2, "sequenceNo": 1, "cabinClass": "Y"},
+                ]},
+                {"adultPrice": 300, "flightSeatList": [{"segmentNo": 2, "sequenceNo": 1, "cabinClass": "Y"}]},
+            ]
+        }
+        self.assertIsNone(ctrip_itinerary.total_price(mixed_segments))
+
+        single_combined_unit = {
+            "priceUnitList": [{
+                "adultPrice": 700, "adultTax": 100,
+                "flightSeatList": [
+                    {"segmentNo": 1, "sequenceNo": 1, "cabinClass": "Y"},
+                    {"segmentNo": 2, "sequenceNo": 1, "cabinClass": "Y"},
+                ],
+            }]
+        }
+        self.assertEqual(800, ctrip_itinerary.total_price(single_combined_unit))
+
+
+class LogAndReportHardeningTests(unittest.TestCase):
+    def test_rotated_log_file_preserves_private_permissions(self) -> None:
+        if os.name == "nt":
+            self.skipTest("POSIX file mode only")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            log_file = Path(tmp_dir) / "private.log"
+            configure_logging(log_file)
+            logger = logging.getLogger("test_private_rotate")
+            try:
+                for handler in logging.getLogger().handlers:
+                    if isinstance(handler, PrivateRotatingFileHandler):
+                        handler.maxBytes = 256
+                for index in range(20):
+                    logger.info("private line %s %s", index, "x" * 40)
+                mode = stat.S_IMODE(log_file.stat().st_mode)
+                self.assertEqual(0o600, mode)
+            finally:
+                for handler in list(logging.getLogger().handlers):
+                    if isinstance(handler, RotatingFileHandler):
+                        handler.close()
+                        logging.getLogger().removeHandler(handler)
+
+    def test_route_report_queries_only_requested_route_without_raw_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            config = ConfigManager(config_path=config_path).load()
+            repo = PriceRepository(config.database_path)
+            repo.initialize()
+            route_a = RouteQuery("SHA", "PEK", FUTURE_DATE)
+            route_b = RouteQuery("CAN", "PEK", FUTURE_DATE)
+            repo.insert_snapshot(make_snapshot(route_a, price=600))
+            repo.insert_snapshot(make_snapshot(route_b, price=900))
+            service = ReportService(config=config, repository=repo)
+
+            with patch.object(repo, "fetch_snapshots", wraps=repo.fetch_snapshots) as spy:
+                paths = service.report(route_key=route_a.route_key, provider="ctrip")
+            spy.assert_called_once_with(
+                provider="ctrip", route_key=route_a.route_key, include_raw_payload=False
+            )
+            markdown = Path(paths["markdown_path"]).read_text(encoding="utf-8")
+            self.assertIn(route_a.route_key, markdown)
+            self.assertNotIn(route_b.route_key, markdown)
 
 
 if __name__ == "__main__":

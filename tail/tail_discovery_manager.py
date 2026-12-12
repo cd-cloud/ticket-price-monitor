@@ -39,7 +39,25 @@ class TailDiscoveryManager:
         self.safe_batch_size = safe_batch_size
         self.on_finished = on_finished
         self.tail_queue_file = self.config.runtime_dir / "tail_discovery_queue.json"
-        self.job_manager = TailDiscoveryJobManager(self.run_tail_discovery_blocking, self.repository)
+        self.job_manager = TailDiscoveryJobManager(self._run_submitted_job, self.repository)
+
+    def _run_submitted_job(
+        self,
+        payload: dict[str, Any],
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+        cancel_checker: Callable[[], bool] | None = None,
+        verification_continue_checker: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return self.run_tail_discovery_blocking(
+                payload,
+                progress_callback=progress_callback,
+                cancel_checker=cancel_checker,
+                verification_continue_checker=verification_continue_checker,
+            )
+        finally:
+            if payload.get("_run_lock_claimed"):
+                self.run_lock.release()
 
     def refresh_config(self, config: AppConfig) -> None:
         self.config = config
@@ -117,12 +135,19 @@ class TailDiscoveryManager:
             original = self.repository.fetch_tail_result(request.source_result_id)
             if itinerary_key(original) != request.expected_itinerary_key:
                 raise ValueError("复核行程与原报价不一致。")
-        if self.run_lock.locked():
-            raise RuntimeError("已有查询正在运行，请稍后再试。")
         cooldown = self.repository.tail_cooldown(request.provider)
         if cooldown:
             raise RuntimeError(f"平台限流冷却中，{cooldown} 后再试。")
-        return self.job_manager.submit(payload)
+        return self._submit_with_run_lock(payload)
+
+    def _submit_with_run_lock(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not self.run_lock.acquire(blocking=False):
+            raise RuntimeError("已有查询正在运行，请稍后再试。")
+        try:
+            return self.job_manager.submit({**payload, "_run_lock_claimed": True})
+        except BaseException:
+            self.run_lock.release()
+            raise
 
     def _submit_batch(self, payload, *, source=None, action=None):
         """Build child plans server-side. Never accept client checkpoint/child IDs."""
@@ -142,8 +167,6 @@ class TailDiscoveryManager:
                 payload = {k: v for k, v in source["payload"].items() if not k.startswith("_")}
         if mode in {"refresh", "retry-failed"} and not source:
             raise ValueError("此操作需要原联合任务。")
-        if self.run_lock.locked():
-            raise RuntimeError("已有查询正在运行，请稍后再试。")
         feizhu_scope = str(payload.get("feizhu_search_scope") or "open")
         if feizhu_scope not in {"candidates", "open", "hybrid"}:
             raise ValueError("不支持的飞猪目的地查询方式。")
@@ -207,7 +230,7 @@ class TailDiscoveryManager:
         payload.update(provider="both", mode="resume" if mode == "retry-failed" else mode,
                        feizhu_search_scope=feizhu_scope, search_scope="candidates",
                        source_job_id=(source or {}).get("job_id", ""), _batch_children=plans)
-        return self.job_manager.submit(payload)
+        return self._submit_with_run_lock(payload)
 
     def restart_job(self, job_id: str, mode: str) -> dict[str, Any]:
         if mode not in {"resume", "refresh", "explore"}:

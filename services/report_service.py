@@ -21,7 +21,11 @@ class ReportService:
 
     def report(self, route_key: str | None = None, provider: str | None = None) -> dict[str, str]:
         analyzer = PriceAnalyzer(self.config.output_dir)
-        snapshots = self.repository.fetch_snapshots()
+        snapshots = self.repository.fetch_snapshots(
+            provider=provider,
+            route_key=route_key,
+            include_raw_payload=False,
+        )
         artifacts = analyzer.generate_report(snapshots, route_key=route_key, provider=provider)
         logging.info("report csv: %s", artifacts.csv_path)
         logging.info("report markdown: %s", artifacts.markdown_path)

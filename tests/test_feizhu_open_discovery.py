@@ -163,8 +163,13 @@ class OpenExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.save_job(result)
         manager = TailDiscoveryManager(config=self.config, config_manager=self.config_manager,
             repository=self.repo, run_lock=self.lock, safe_batch_size=3)
+        def sync_submit(p):
+            if p.get("_run_lock_claimed"):
+                manager.run_lock.release()
+            return p
+
         manager.job_manager = SimpleNamespace(get=lambda _: {"status": "finished", "payload": payload(),
-                                                             "result": result}, submit=lambda p: p)
+                                                             "result": result}, submit=sync_submit)
         refreshed = manager.restart_job("open1", "refresh")
         self.assertEqual(refreshed["search_scope"], "candidates")
         self.assertEqual(set(refreshed["candidates"]), set(result["discovered_destinations"]))

@@ -37,7 +37,8 @@ class TailBatchRunner:
         plans = payload.get("_batch_children")
         if not payload.get("_job_id") or not isinstance(plans, list) or len(plans) != 2:
             raise ValueError("联合查询需要通过 submit_tail_discovery 创建父任务。")
-        if not self.manager.run_lock.acquire(blocking=False):
+        lock_claimed = bool(payload.get("_run_lock_claimed"))
+        if not lock_claimed and not self.manager.run_lock.acquire(blocking=False):
             raise RuntimeError("已有查询正在运行，请稍后再试。")
         children = {}
 
@@ -178,4 +179,5 @@ class TailBatchRunner:
                     task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
-            self.manager.run_lock.release()
+            if not lock_claimed:
+                self.manager.run_lock.release()
