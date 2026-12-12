@@ -382,7 +382,7 @@ test('renderTaskRow surfaces error reason, stale price and round-trip return dat
   })})`, ctx);
   assert.ok(row.innerHTML.includes('查询失败'));
   assert.ok(row.innerHTML.includes('2099-06-01 → 2099-06-05'));
-  assert.ok(row.innerHTML.includes('上次：CNY 880'));
+  assert.ok(row.innerHTML.includes('上次：¥880'));
   assert.ok(row.innerHTML.includes('query timed out'));
   assert.ok(!row.innerHTML.includes('<script>x</script>'));
 
@@ -429,6 +429,10 @@ test('airport UI resolves Chinese cities to preferred airports and parses traili
   const meta = vm.runInContext('resolveAirportEntry("北京 (PEK)").code', ctx);
   assert.equal(meta, 'PEK');
   assert.equal(vm.runInContext('resolveAirportEntry("首尔 (ICN)/釜山 (PUS)")', ctx), null);
+  assert.equal(vm.runInContext('airportDisplayText(resolveAirportEntry("BJS"))', ctx), '北京 · 全部机场 (BJS)');
+  assert.equal(vm.runInContext('airportInputDisplayText(resolveAirportEntry("PEK"))', ctx), '北京 首都 (PEK)');
+  assert.equal(vm.runInContext('airportShortLabel("PEK")', ctx), '北京 PEK');
+  assert.equal(vm.runInContext('airportShortLabel("FCO")', ctx), 'FCO');
 });
 
 test('route form locks batch toggle while editing and submits distinct group payloads', async () => {

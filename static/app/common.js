@@ -1,8 +1,8 @@
 const AIRPORT_SUGGESTIONS = window.AIRPORT_SUGGESTIONS || [];
 
 const CABIN_LABELS = {
-  economy_plus: "经济舱/超级经济舱",
-  business_first: "商务舱/头等舱",
+  economy_plus: "经济舱（含超经）",
+  business_first: "商务舱（含头等）",
   economy: "经济舱",
   premium_economy: "超级经济舱",
   business: "商务舱",

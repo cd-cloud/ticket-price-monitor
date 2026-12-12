@@ -44,6 +44,11 @@ TRANSFER_POLICY_ALIASES = {
 AIRPORT_ALIAS_CODE_MAP = dict(CLEAN_AIRPORT_ALIAS_CODE_MAP)
 
 
+def _clean_optional_route_text(value: Any) -> str | None:
+    text = str(value or "").strip()
+    return None if not text or text == "None" else text
+
+
 @dataclass(slots=True)
 class RouteSegment:
     origin: str
@@ -723,9 +728,9 @@ class ConfigManager:
             segments=segments,
             auto_query_enabled=bool(item.get("auto_query_enabled", False)),
             auto_query_interval_hours=max(int(item.get("auto_query_interval_hours", 12) or 12), 12),
-            auto_query_next_run_at=str(item.get("auto_query_next_run_at") or "").strip() or None,
-            group_id=str(item.get("group_id") or "").strip() or None,
-            group_label=str(item.get("group_label") or "").strip() or None,
+            auto_query_next_run_at=_clean_optional_route_text(item.get("auto_query_next_run_at")),
+            group_id=_clean_optional_route_text(item.get("group_id")),
+            group_label=_clean_optional_route_text(item.get("group_label")),
             target_price=_parse_target_price(item.get("target_price")),
             target_currency=str(item.get("target_currency") or "CNY").strip().upper() or "CNY",
         )

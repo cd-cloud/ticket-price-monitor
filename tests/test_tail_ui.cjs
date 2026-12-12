@@ -85,7 +85,7 @@ function ui() {
     'groupTailResultsByRoute','safeTailReviewUrl','tailQuoteTermsLabel','renderTailBaselines','renderTailFlightGroups',
     'tailFlightGroupKey','groupTailFlightResults','buildTailRouteTimeSummaries','tailOverviewPriceLabel','renderTailRouteTimeOverview','renderTailRouteTimeItem','renderTailStaleResults','resetTailResultDisclosure',
     'tailFullRouteLabel','tailItineraryKey','renderTailItineraryGroups',
-    'renderTailResultCard','renderTailRouteGroup','renderTailResults','updateTailSearchScope','renderTailPriorities',
+    'renderTailResultCard','renderTailRouteGroup','syncTailWorkspaceChrome','renderTailResults','updateTailSearchScope','renderTailPriorities',
     'tailAttemptPhaseLabel','tailPlaceLabel','replaceTailMarkup','tailConditionLabel',
     'tailQueryDiffers','updateTailRunAction','updateTailResultContext','updateTailResultTools','tailActiveContext','loadSelectedTailJobConditions','tailDefaultBudgets',
     'renderTailSchedules','tailJobStatusLabel','tailHistoryScopeLabel','tailHistorySavedCount','tailHistoryEffectiveCandidates','tailHistoryResultState','tailHistoryCityName','tailHistoryDestinationPreview','tailHistoryConditionsSnapshot','tailHistorySortKey','sortTailHistoryJobs','tailHistoryPriceText','tailHistoryGroupKey','groupTailHistoryJobs','tailHistoryGroupState','renderTailHistoryGroup','renderTailHistoryJobs','renderTailHistoryJob',
@@ -814,8 +814,10 @@ test('empty summary distinguishes first use, filters, running, history and saved
   ctx.renderTailSummary([],[quote()]);assert.equal(elements.tailSummary.textContent,'当前筛选下暂无结果');
   ctx.tailState.job.selectedId='run';ctx.tailState.job.activeId='run';ctx.renderTailSummary([],[]);
   assert.match(elements.tailSummary.textContent,/查询进行中/);
-  ctx.tailState.results.view='history';ctx.renderTailSummary([],[]);
-  assert.match(elements.tailSummary.textContent,/历史报价/);
+  ctx.tailState.results.view='history';ctx.tailState.results.loaded=false;ctx.renderTailSummary([],[]);
+  assert.match(elements.tailSummary.textContent,/正在读取/);
+  ctx.tailState.results.loaded=true;ctx.renderTailSummary([],[]);
+  assert.match(elements.tailSummary.textContent,/历史方案/);
   ctx.tailState.results.view='current';ctx.tailState.job.activeId='';ctx.renderTailSummary([],[]);
   assert.match(elements.tailSummary.textContent,/暂未保存/);assert.doesNotMatch(elements.tailSummary.textContent,/暂无命中/);
 });

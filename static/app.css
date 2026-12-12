@@ -47,10 +47,17 @@ body {
 
 .hero {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 28px;
-  margin-bottom: 20px;
+  padding: 14px 22px;
+  margin-bottom: 12px;
+  border-radius: 18px;
+}
+
+.hero h1 {
+  font-size: 21px;
+  letter-spacing: -0.01em;
 }
 
 .eyebrow {
@@ -1513,13 +1520,13 @@ td {
 .task-detail-drawer {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 200;
 }
 
 .drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(31, 42, 38, 0.22);
+  background: rgba(24, 34, 30, 0.36);
 }
 
 .drawer-panel {
@@ -1541,6 +1548,18 @@ td {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 18px;
+}
+
+.drawer-head h2 {
+  min-width: 0;
+  font-size: 20px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.drawer-close-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .drawer-body {
@@ -1626,14 +1645,18 @@ pre {
 }
 
 @media (max-width: 900px) {
-  .hero,
   .grid {
     grid-template-columns: 1fr;
     display: grid;
   }
 
   .hero {
-    padding: 22px;
+    display: flex;
+    padding: 12px 16px;
+  }
+
+  .hero h1 {
+    font-size: 18px;
   }
 
   .route-form,
@@ -2076,7 +2099,7 @@ body[data-workspace="tail"] {
   --tail-shadow: 0 18px 40px rgba(31, 42, 38, 0.06);
   background: transparent;
 }
-body[data-workspace="tail"] .hero { display: block; padding: 12px 20px; margin-bottom: 10px; }
+body[data-workspace="tail"] .hero { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; margin-bottom: 10px; }
 body[data-workspace="tail"] .shell { width: min(1440px, calc(100% - 24px)); margin: 16px auto 28px; }
 body[data-workspace="tail"] .workspace-tabs { top: 8px; border-color: var(--tail-border); border-radius: 12px; background: rgba(255, 255, 255, .96); box-shadow: var(--tail-shadow); }
 body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 6px 10px; }
@@ -2557,8 +2580,28 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
 
 .export-menu > summary {
   list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 18px;
+  border-radius: 999px;
   font-size: 14px;
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
   cursor: pointer;
+}
+
+.export-menu > summary::after {
+  content: "▾";
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.export-menu[open] > summary {
+  background: rgba(15, 118, 110, 0.08);
+  border-color: rgba(15, 118, 110, 0.28);
 }
 
 .export-menu > summary::-webkit-details-marker {
@@ -2957,5 +3000,165 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
 
   #taskTableBody tr:has(td[colspan]) td[colspan] {
     display: block !important;
+  }
+}
+
+/* Compact toolbar, progressive route form and single-line airport suggestions */
+#dashboardOverviewDetails[hidden],
+#tailResultTools[hidden],
+#tailJobSwitcher[hidden],
+#tailSafetyNote[hidden],
+#tailResultIdentity[hidden],
+#tailRefreshBtn[hidden],
+#tailTaskContextDetails[hidden] {
+  display: none !important;
+}
+
+.task-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+
+.task-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.summary-inline-item strong {
+  color: var(--text);
+  font-size: 15px;
+  margin-right: 2px;
+}
+
+.task-view-tabs {
+  margin-bottom: 0;
+  gap: 6px;
+}
+
+.task-view-tabs button {
+  padding: 6px 11px;
+  font-size: 13px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 0;
+  margin-left: auto;
+}
+
+.inline-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.inline-filter select,
+.inline-filter input {
+  width: auto;
+  min-height: 34px;
+  margin-top: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.filter-search input {
+  width: 210px;
+}
+
+.task-auto-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-auto-toggle {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.route-more-options {
+  border-top: 1px dashed var(--border);
+  padding-top: 12px;
+}
+
+.route-more-options > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  user-select: none;
+}
+
+.route-more-body {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.route-more-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.target-price-input-wrap {
+  grid-template-columns: 60px minmax(0, 1fr);
+}
+
+.target-price-input-wrap select {
+  padding-left: 10px;
+  padding-right: 6px;
+}
+
+.airport-suggestion {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+}
+
+.airport-suggestion-sub {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.profile-feizhu-note {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+
+@media (max-width: 960px) {
+  .route-more-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .filters {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .filter-search {
+    flex: 1 1 100%;
+  }
+
+  .filter-search input {
+    width: 100%;
   }
 }

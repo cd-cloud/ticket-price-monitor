@@ -319,11 +319,11 @@ class RouteService:
         )
         if type(auto_query_enabled) is not bool:
             raise ValueError("auto_query_enabled must be a boolean.")
-        auto_query_next_run_at = str(
-            payload["auto_query_next_run_at"]
+        auto_query_next_run_at = (
+            (str(payload["auto_query_next_run_at"] or "").strip() or None)
             if "auto_query_next_run_at" in payload
-            else (existing_route.auto_query_next_run_at if existing_route else "")
-        ).strip() or None
+            else (existing_route.auto_query_next_run_at if existing_route else None)
+        )
         segments_payload = payload.get("segments") or []
         if not isinstance(segments_payload, list) or len(segments_payload) > MAX_MULTI_CITY_SEGMENTS:
             raise ValueError(
@@ -340,12 +340,12 @@ class RouteService:
         if target_currency not in ALLOWED_TARGET_CURRENCIES:
             raise ValueError("target_currency must be CNY or USD.")
         group_id = (
-            (str(payload["group_id"]).strip() or None)
+            (str(payload["group_id"] or "").strip() or None)
             if "group_id" in payload
             else (existing_route.group_id if existing_route else None)
         )
         group_label = (
-            (str(payload["group_label"]).strip() or None)
+            (str(payload["group_label"] or "").strip() or None)
             if "group_label" in payload
             else (existing_route.group_label if existing_route else None)
         )

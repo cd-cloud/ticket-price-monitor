@@ -133,16 +133,19 @@ function setTailResultView(view) {
   if (taskContext) taskContext.hidden = tailState.results.view === "history";
   const jobPickerLabel = document.getElementById("tailJobPickerLabel");
   if (jobPickerLabel) jobPickerLabel.hidden = tailState.results.view === "history";
+  const resultsHeading = document.getElementById("tailResultsHeading");
+  if (resultsHeading) resultsHeading.textContent = tailState.results.view === "history" ? "历史方案" : "航班方案";
   const historyPanel = document.getElementById("tailHistoryPanel");
   if (historyPanel) {
     historyPanel.hidden = tailState.results.view !== "history";
     if (tailState.results.view !== "history") historyPanel.innerHTML = "";
-    else historyPanel.innerHTML = '<div class="tail-history-head"><h3>历史查询记录</h3><p class="muted">正在读取历史任务…</p></div>';
+    else historyPanel.innerHTML = '<div class="tail-history-head"><h3>按任务查看</h3><p class="muted">正在读取历史任务…</p></div>';
   }
   const allHistoryHeading = document.getElementById("tailAllHistoryHeading");
   if (allHistoryHeading) allHistoryHeading.hidden = tailState.results.view !== "history";
   const panel = document.getElementById("tailDiscoveryPanel");
   if (panel) panel.dataset.resultView = tailState.results.view;
+  if (typeof syncTailWorkspaceChrome === "function") syncTailWorkspaceChrome();
   document.getElementById("tailResultScopeNote").textContent = tailState.results.view === "history"
     ? "先按历史任务查看查过的路线和结果概况；下方仍可浏览全部已保存报价。"
     : "仅所选任务的已保存报价（含继续任务的此前结果）；更新列表不重新查价。";

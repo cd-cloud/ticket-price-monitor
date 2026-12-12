@@ -253,6 +253,10 @@ function syncProviderCapabilities() {
       ? `按当前条件已自动排除不支持的平台：${disabledReasons.join("、")}`
       : "";
   }
+  const airchinaHint = document.getElementById("airchinaRouteHint");
+  if (airchinaHint) {
+    airchinaHint.hidden = !container.querySelector('input[value="airchina"]:checked');
+  }
 }
 
 function syncRouteTypeMode() {
@@ -339,6 +343,8 @@ function resetRouteForm() {
   document.getElementById("previousGroupId").value = "";
   const singleGroupInput = document.getElementById("singleMemberGroupId");
   if (singleGroupInput) singleGroupInput.value = "";
+  const moreOptions = document.getElementById("routeMoreOptions");
+  if (moreOptions) moreOptions.open = false;
   document.getElementById("routeGroupEnabled").checked = false;
   document.getElementById("routeGroupLabelInput").value = "";
   document.getElementById("originOptionsInput").value = "";
@@ -369,6 +375,8 @@ function fillRouteForm(routeKey) {
   setWorkspaceTab("routes");
   const route = (dashboardState.data.routes || []).find((item) => item.route_key === routeKey);
   if (!route) return;
+  const moreOptions = document.getElementById("routeMoreOptions");
+  if (moreOptions) moreOptions.open = true;
   document.getElementById("previousRouteKey").value = route.route_key;
   document.getElementById("previousGroupId").value = "";
   const singleGroupInput = document.getElementById("singleMemberGroupId");
@@ -408,6 +416,8 @@ function fillRouteGroupForm(groupId) {
   setWorkspaceTab("routes");
   const routes = (dashboardState.data.routes || []).filter((item) => item.group_id === groupId);
   if (!routes.length || routes.some((item) => item.route_type === "multi_city")) return;
+  const moreOptions = document.getElementById("routeMoreOptions");
+  if (moreOptions) moreOptions.open = true;
   const first = routes[0];
   document.getElementById("previousRouteKey").value = "";
   document.getElementById("previousGroupId").value = groupId;
@@ -464,6 +474,8 @@ function markFieldError(input, message) {
   }
   if (input) {
     input.classList.add("field-invalid");
+    const moreOptions = input.closest?.("#routeMoreOptions");
+    if (moreOptions) moreOptions.open = true;
     const wrap = input.closest(".segment-row") || input.closest("label") || input.closest(".panel");
     if (wrap) wrap.scrollIntoView({ behavior: "smooth", block: "center" });
     window.setTimeout(() => input.focus({ preventScroll: true }), 250);

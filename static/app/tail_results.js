@@ -124,11 +124,27 @@ function prepareTailResults(results) {
     .sort(compareTailResults);
 }
 
+function syncTailWorkspaceChrome() {
+  const isHistory = tailState.results.view === "history";
+  const pristineEmpty = !isHistory && !tailState.job.selectedId && !tailState.results.items.length;
+  const setHidden = (id, hidden) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = hidden;
+  };
+  setHidden("tailJobSwitcher", isHistory || pristineEmpty);
+  setHidden("tailTaskContextDetails", isHistory || pristineEmpty);
+  setHidden("tailResultIdentity", isHistory || pristineEmpty);
+  setHidden("tailResultTools", pristineEmpty);
+  setHidden("tailSafetyNote", pristineEmpty);
+  setHidden("tailRefreshBtn", pristineEmpty);
+}
+
 function renderTailResults(results) {
   const container = document.getElementById("tailResults");
   if (!container) return;
   const panel = document.getElementById("tailDiscoveryPanel");
   if (panel) panel.dataset.hasResults = String(tailState.results.items.length > 0);
+  syncTailWorkspaceChrome();
   updateTailResultTools();
   const visible = prepareTailResults(results);
   renderTailSummary(visible, results);
@@ -140,16 +156,16 @@ function renderTailResults(results) {
       action = '<button type="button" class="ghost compact" data-tail-action="clear-filters">清除列表筛选</button>';
     } else if (tailState.results.view === "current" && !tailState.job.selectedId) {
       title = "先选择我要乘坐的行程";
-      message = "填写出发地、首段抵达城市和日期，开始查询；也可以切到历史报价。";
+      message = "在上方填写出发地、抵达城市和日期开始查询，或切换到「历史方案」。";
     } else if (!tailState.results.loaded) {
       title = "正在读取已保存结果"; message = "这一步不会重新查询平台。";
     } else if (tailState.results.view === "current" && tailState.job.activeId === tailState.job.selectedId) {
       title = "正在查找，已完成的报价会逐步出现";
       message = tailState.connection.unknown ? "连接中断不代表任务已停止，正在重连。" : "你可以先查看任务进度，不必反复点击搜索。";
     } else {
-      title = tailState.results.view === "history" ? "还没有已保存的历史报价" : "本次尚未确认符合条件的报价";
+      title = tailState.results.view === "history" ? "还没有已保存的历史方案" : "本次尚未确认符合条件的报价";
       message = tailState.results.view === "history" ? "开始一次搜索后，保存的结果会出现在这里。"
-        : "不代表没有航班。查看上方任务原因，再决定重试或调整条件。旧版任务若无检查点，可在历史报价中查看。";
+        : "不代表没有航班。查看上方任务原因，再决定重试或调整条件。旧版任务若无检查点，可在「历史方案」中查看。";
       action = '<button type="button" class="ghost compact" data-tail-action="edit">查看查询条件</button>';
     }
     replaceTailMarkup(container, `<div class="tail-empty-state"><strong>${title}</strong><span>${message}</span>${action}</div>`);
@@ -445,9 +461,9 @@ function renderTailSummary(visibleResults, allResults) {
   const maxPrice = Number(document.getElementById("tailMaxPriceInput")?.value || 0);
   if (!visibleResults.length) {
     summary.textContent = allResults.length ? "当前筛选下暂无结果"
-      : tailState.results.view === "history" ? "暂无已保存的历史报价"
-        : !tailState.job.selectedId ? "尚未开始查询"
-          : !tailState.results.loaded ? "正在读取已保存结果"
+      : !tailState.results.loaded ? "正在读取已保存结果"
+        : tailState.results.view === "history" ? "暂无已保存的历史方案"
+          : !tailState.job.selectedId ? "尚未开始查询"
             : tailState.job.activeId === tailState.job.selectedId ? "查询进行中，尚未保存符合条件的报价"
               : "本次暂未保存符合条件的报价";
     return;

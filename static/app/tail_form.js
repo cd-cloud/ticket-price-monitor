@@ -388,8 +388,8 @@ function ensureTailDiscoveryPanel() {
   panel.innerHTML = `
     <div class="panel-head">
       <div>
-        <h2>甩尾发现（中转联程首段比价）</h2>
-        <p class="muted">填写你实际要坐的「出发地 → 首段抵达地」，系统对比只买该段与买到更远尾段城市的票价差异。</p>
+        <h2>甩尾比价</h2>
+        <p class="muted">填写你实际要乘坐的行程，对比只买该段与「买到更远城市、只坐首段」的票价差异。</p>
       </div>
       <div class="tail-subnav" role="group" aria-label="甩尾发现子页面">
         <button type="button" data-tail-view="current" aria-pressed="true">新查询</button>
@@ -399,15 +399,15 @@ function ensureTailDiscoveryPanel() {
     <p id="tailActionError" role="alert" hidden></p>
     <form id="tailDiscoveryForm" class="tail-form">
       <details id="tailQueryEditor" class="tail-query-editor" open>
-        <summary><span>我要乘坐的行程</span><span id="tailQuerySummary" class="muted">先选出发地、要乘坐的城市和日期</span></summary>
+        <summary><span>我要乘坐的行程</span><span id="tailQuerySummary" class="muted">填写出发地、抵达城市和日期</span></summary>
         <fieldset id="tailQueryFields">
           <div class="tail-basic-grid">
-            <label>出发地<input id="tailOriginInput" data-airport-input placeholder="北京 (PEK)" autocomplete="off" required /></label>
-            <label>首段实际抵达地 <small>例如：北京飞上海，填上海</small><input id="tailTransferInput" data-airport-input placeholder="上海 (SHA)" autocomplete="off" required /></label>
+            <label>出发地<input id="tailOriginInput" data-airport-input placeholder="如 北京 / PEK" autocomplete="off" required /></label>
+            <label>实际抵达城市<input id="tailTransferInput" data-airport-input placeholder="如 上海 / SHA" autocomplete="off" required /></label>
             <label>出发日期<input id="tailDateInput" type="date" required /></label>
-            <label>查询平台<select id="tailProviderSelect"><option value="both">携程 + 飞猪同时查</option><option value="ctrip">仅携程</option><option value="feizhu">仅飞猪（实验）</option></select></label>
+            <label>查询平台<select id="tailProviderSelect"><option value="both">携程 + 飞猪同时查</option><option value="ctrip">仅携程</option><option value="feizhu">仅飞猪</option></select></label>
           </div>
-          <p id="tailBothQuickNote" class="muted" hidden>一次搜索，并行查询携程和飞猪。预算按平台分别计算；某平台不可用时仍保留另一平台结果。</p>
+          <p id="tailBothQuickNote" class="muted" hidden>并行查询携程和飞猪；某一平台失败不影响另一平台已查到的结果。</p>
           <div class="tail-ui-accordion">
             <div class="tail-options-grid accordion">
             <details class="tail-settings accordion-item" id="tailFilters">
@@ -514,7 +514,7 @@ function ensureTailDiscoveryPanel() {
       <div class="tail-result-context">
         <p id="tailResultIdentity"></p>
         <p id="tailDraftNotice" class="tail-draft-notice" role="status" hidden></p>
-        <div class="tail-job-switcher">
+        <div id="tailJobSwitcher" class="tail-job-switcher">
           <label id="tailJobPickerLabel">切换查看任务（最近 20 个）<select id="tailJobPicker"><option value="">尚无任务</option></select></label>
         </div>
         <details id="tailTaskContextDetails">
@@ -528,7 +528,7 @@ function ensureTailDiscoveryPanel() {
           <p class="muted">跨任务已保存报价；筛选和排序仅作用于下方已加载结果。</p>
         </div>
       </div>
-      <div class="tail-result-tools">
+      <div id="tailResultTools" class="tail-result-tools">
         <label class="tail-control">排序<select id="tailSortSelect"><option value="price">参考价从低到高</option><option value="savings">可比价差优先</option><option value="time">更新时间从新到旧</option><option value="confidence">行程证据优先</option></select></label>
         <details id="tailResultFilters">
           <summary id="tailResultFilterSummary">筛选</summary>
@@ -552,10 +552,10 @@ function ensureTailDiscoveryPanel() {
         </div>
       </div>
       <div class="tail-results-meta">
-        <span id="tailSummary" role="status">尚未搜索</span>
+        <span id="tailSummary" role="status">尚未开始查询</span>
       </div>
       <p id="tailListError" class="tail-warning" role="alert" hidden></p>
-      <p class="tail-safety-note">这里只显示已加载的部分报价，没查到不代表没有。不同行程或计价口径不直接比价；航段核对不代表价格有效或可出票。</p>
+      <p id="tailSafetyNote" class="tail-safety-note">这里只显示已加载的部分报价，没查到不代表没有。不同行程或计价口径不直接比价；航段核对不代表价格有效或可出票。</p>
       <div id="tailResults" class="tail-results"></div>
       <div class="tail-pagination"><span id="tailPageNote" class="muted"></span><button id="tailLoadMoreBtn" type="button" class="ghost" hidden>加载更多已保存报价</button></div>
     </section>

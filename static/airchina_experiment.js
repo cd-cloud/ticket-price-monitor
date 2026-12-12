@@ -89,10 +89,8 @@
   submit.disabled = closeSession.disabled = true;
   const base = "/api/experiments/airchina";
   const workflow = document.getElementById("airchinaWorkflow");
-  const currentStatus = document.getElementById("airchinaCurrentStatus");
   const sessionBadge = document.getElementById("airchinaSessionBadge");
   const taskBadge = document.getElementById("airchinaTaskBadge");
-  const sessionNext = document.getElementById("airchinaSessionNext");
   const nextAction = document.getElementById("airchinaNextAction");
   const formReset = document.getElementById("airchinaFormReset");
   const formStorageKey = "airchina_experiment_form_v1";
@@ -158,33 +156,26 @@
     };
     setBadge(sessionBadge, sessionStates[sessionInfo.state] || "未准备",
       sessionInfo.state === "ready" ? "ready" : preparing ? "active" : sessionInfo.state === "error" ? "error" : "idle");
-    setBadge(currentStatus, activeJob ? (labels[activeJob.status] || activeJob.status) : (sessionStates[sessionInfo.state] || "未开始"),
-      activeJob?.status === "completed_reference" ? "ready" : running || preparing ? "active" : "idle");
     setBadge(taskBadge, activeJob ? (labels[activeJob.status] || activeJob.status) : "尚未选择任务",
       activeJob?.status === "completed_reference" ? "ready" : running ? "active" : "idle");
 
     if (queryPolicyInfo?.paused) {
-      nextAction.textContent = "查询保护已暂停：请先在项目 Chrome 中人工检查，再解除本地暂停。";
+      nextAction.textContent = "查询保护已暂停：请先在 Chrome 中人工检查，再解除本地暂停。";
     } else if (activeJob?.status === "waiting_user") {
       nextAction.textContent = activeJob.stage === "form_inspection"
-        ? "表单未能确认：请检查项目 Chrome，完成后点击“结束检查并关闭”。"
-        : "结果页需要人工处理：请在项目 Chrome 完成验证，再点击“继续读取”。";
+        ? "表单未能确认：请检查 Chrome 窗口，完成后点击“结束检查并关闭”。"
+        : "结果页需要人工处理：请在 Chrome 完成验证，再点击“继续读取”。";
     } else if (running) {
       nextAction.textContent = "查询正在进行；如需停止，请使用“取消任务”，已完成内容会保留。";
     } else if (sessionInfo.state === "waiting_user") {
-      nextAction.textContent = "请在项目 Chrome 完成登录或验证，再点击“我已完成登录和验证”。";
+      nextAction.textContent = "请在 Chrome 完成登录或验证，再点击“我已完成登录和验证”。";
     } else if (sessionInfo.state === "ready") {
       nextAction.textContent = activeJob?.status === "completed_reference"
         ? "已取得参考结果，可展开诊断详情；也可修改条件发起新查询。"
-        : "登录态已准备，填写机场和日期后即可开始实验查询。";
+        : "登录态已准备，填写机场和日期后即可开始查询。";
     } else {
-      nextAction.textContent = "先准备登录态，再开始实验查询。";
+      nextAction.textContent = "先在上方打开浏览器完成登录，再填写条件查询。";
     }
-    sessionNext.textContent = sessionInfo.state === "waiting_user"
-      ? "项目 Chrome 已打开，请完成登录或验证后点击确认。"
-      : preparing ? "正在准备项目 Chrome，请稍候。"
-      : sessionInfo.state === "ready" ? "登录态已准备，可开始配置查询。"
-      : "先准备登录态，再在项目 Chrome 中完成登录或验证。";
   }
 
   const recommendedForm = {
@@ -256,11 +247,11 @@
     closeSession.disabled = busy || uncertain || sessionBusy || queryRunning || preparing;
     submit.disabled = busy || uncertain || sessionBusy || queryRunning || preparing;
     const states = {
-      closed: sessionInfo.persistent_profile_locked ? "项目 Chrome 打开中（登录后请关闭窗口）"
-        : sessionInfo.persistent_profile_ready ? "本机 Chrome 档案已就绪" : "尚未准备登录档案",
-      preparing:"正在准备项目 Chrome", opening:"正在打开项目 Chrome",
-      waiting_user:"请在项目 Chrome 中完成登录或验证",
-      validating:"正在确认页面状态", ready:"会话可复用", retained:"会话可复用", in_use:"会话正在查询",
+      closed: sessionInfo.persistent_profile_locked ? "Chrome 打开中（登录后请关闭窗口）"
+        : sessionInfo.persistent_profile_ready ? "本机 Chrome 登录档案已就绪" : "尚未准备登录档案，点击上方按钮打开浏览器登录",
+      preparing:"正在准备 Chrome", opening:"正在打开 Chrome",
+      waiting_user:"请在 Chrome 中完成登录或验证，完成后点击下方确认",
+      validating:"正在确认页面状态", ready:"会话可复用，可直接填写条件查询", retained:"会话可复用", in_use:"会话正在查询",
       cancelling:"正在取消准备", error:"会话准备失败",
     };
     const backupStates = {
@@ -273,13 +264,13 @@
       ? `；备份：${backupStates[backup.error_code] || backup.error_code}`
       : backup.available && backup.encryption_available === false
         ? "；备份存在，但未配置项目主密钥，不能恢复"
-        : backup.available ? `；本机加密备份：${backup.saved_at ? new Date(backup.saved_at).toLocaleString() : "已保存"}` : "；无本机备份";
+        : backup.available ? `；本机加密备份：${backup.saved_at ? new Date(backup.saved_at).toLocaleString() : "已保存"}` : "";
     const retentionLabels = {
       reference_validated:"已校验参考结果", manual_verification_cleared:"人工验证已解除",
       access_validated:"访问状态可复用", manual_session_prepared:"人工准备登录态",
     };
     const retentionText = retentionLabels[sessionInfo.retention_reason] || "";
-    sessionStatus.textContent = `${states[sessionInfo.state] || sessionInfo.state || "状态未知"}${sessionInfo.state === "closed" && sessionInfo.persistent_profile_ready ? "（可直接在「航线配置」勾选国航查询，或点击「准备登录态」保持窗口常驻）" : ""}${sessionInfo.reused ? " · 正在复用同一页面" : ""}${retentionText ? ` · ${retentionText}` : ""}${backupText}。登录态和验证码是否有效以官网实际响应为准。`;
+    sessionStatus.textContent = `${states[sessionInfo.state] || sessionInfo.state || "状态未知"}${sessionInfo.reused ? " · 正在复用同一页面" : ""}${retentionText ? ` · ${retentionText}` : ""}${backupText}。`;
     const policyDetails = document.getElementById("airchinaQueryPolicy")?.closest("details");
     if (policyDetails && queryPolicyInfo?.paused) policyDetails.open = true;
     if (sessionInfo.error_code === "environment_changed_restart_required") {

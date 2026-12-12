@@ -10,13 +10,9 @@
   <body>
     <main class="shell">
       <section class="hero">
-        <div>
-          <p class="eyebrow">Local Dashboard</p>
-          <h1>航班价格监控</h1>
-          <p class="subcopy">本地管理航线监控、甩尾发现、浏览器档案与国航实验任务。</p>
-        </div>
+        <h1>航班价格监控</h1>
         <div class="hero-status">
-          <span id="globalRunStatus" class="status-badge idle">空闲</span>
+          <span id="globalRunStatus" class="status-badge idle">就绪</span>
           {% if ui_token_enabled %}
           <button id="logoutBtn" class="ghost compact" type="button">退出登录</button>
           {% endif %}
@@ -27,7 +23,7 @@
         <div class="panel">
           <div class="panel-head">
             <h2 id="routeFormHeading">新增监控航线</h2>
-            <button id="resetRouteBtn" class="ghost" type="button">清空表单</button>
+            <button id="resetRouteBtn" class="ghost compact" type="button">清空表单</button>
           </div>
           <div id="routeEditBanner" class="route-edit-banner" hidden>
             <span id="routeEditBannerText"></span>
@@ -61,7 +57,7 @@
 
             <label data-single-route-field data-base-location-field>
               目的地
-              <input id="destinationInput" name="destination" data-airport-input placeholder="如 上海 / SHA / SIN" autocomplete="off" required />
+              <input id="destinationInput" name="destination" data-airport-input placeholder="如 上海 / SHA" autocomplete="off" required />
             </label>
 
             <label data-single-route-field>
@@ -70,83 +66,17 @@
             </label>
 
             <label data-single-route-field>
-              返回日期
+              返回日期（单程留空）
               <input id="returnDateInput" name="return_date" type="date" />
-            </label>
-
-            <fieldset class="span-2 route-group-fieldset">
-              <legend>批量添加多条航线（可选）</legend>
-              <label class="inline-toggle">
-                <input id="routeGroupEnabled" type="checkbox" />
-                <span>一次添加多条航线（出发地/目的地支持填多个，用 / 或逗号分隔）</span>
-              </label>
-              <p id="routeGroupLockHint" class="muted route-group-lock-hint" hidden></p>
-              <div id="routeGroupPanel" class="route-group-panel" hidden>
-                <label>
-                  组名
-                  <input id="routeGroupLabelInput" placeholder="如 韩国往返欧洲 / 北京去欧洲多城市" />
-                </label>
-                <label data-single-route-field>
-                  多个出发地
-                  <input id="originOptionsInput" placeholder="SEL/PUS/CJU 或 首尔、釜山、济州" />
-                </label>
-                <label data-single-route-field>
-                  多个目的地
-                  <input id="destinationOptionsInput" placeholder="PAR,BCN 或 巴黎、巴塞罗那" />
-                </label>
-                <label>
-                  展开方式
-                  <select id="expansionModeSelect">
-                    <option value="cartesian">全部组合</option>
-                    <option value="paired">按顺序配对</option>
-                  </select>
-                </label>
-                <div id="routeExpansionPreview" class="route-expansion-preview"></div>
-              </div>
-            </fieldset>
-
-            <label>
-              舱位
-              <select id="cabinSelect" name="cabin"></select>
-            </label>
-
-            <label>
-              中转条件
-              <select id="transferPolicySelect" name="transfer_policy">
-                <option value="any">可中转</option>
-                <option value="direct_only">仅直飞</option>
-                <option value="transfer_only">仅中转</option>
-              </select>
-            </label>
-
-            <label>
-              人数
-              <input id="passengersInput" name="passengers" type="number" min="1" max="9" value="1" required />
-            </label>
-
-            <div class="target-price-field">
-              <span class="field-label">目标价提醒（可选）</span>
-              <div class="target-price-input-wrap">
-                <select id="targetCurrencyInput" aria-label="目标价币种">
-                  <option value="CNY" selected>CNY</option>
-                  <option value="USD">USD</option>
-                </select>
-                <input id="targetPriceInput" name="target_price" type="number" min="1" max="1000000" step="1" aria-label="目标价金额" placeholder="达到或低于此价高亮，如 1200" />
-              </div>
-            </div>
-
-            <label class="span-2">
-              航司偏好
-              <input id="airlinesInput" name="preferred_airlines" placeholder="可填 CA,MU,CZ，用逗号分隔；留空为不限" />
             </label>
 
             <div id="multiCityBuilder" class="span-2 segment-builder" hidden>
               <div class="segment-builder-head">
                 <div>
                   <strong>多程分段</strong>
-                  <p class="muted">像携程多程查询一样逐段填写。每一程包含出发地、目的地和出发日期。</p>
+                  <p class="muted">按实际行程顺序逐段填写出发地、目的地和日期。</p>
                 </div>
-                <button id="addSegmentBtn" class="ghost" type="button">+ 再加一程</button>
+                <button id="addSegmentBtn" class="ghost compact" type="button">+ 再加一程</button>
               </div>
               <div id="segmentRows" class="segment-rows"></div>
             </div>
@@ -155,8 +85,81 @@
               <legend>查询平台</legend>
               <div id="providerCheckboxes" class="provider-options"></div>
               <p id="providerCapabilityHint" class="muted provider-capability-hint" hidden></p>
-              <p id="airchinaRouteHint" class="muted provider-capability-hint" hidden>国航官网风控较严：首次查询前建议先到「国航实验」或「浏览器档案」完成一次登录与验证；日常单程监控可直接勾选国航。</p>
+              <p id="airchinaRouteHint" class="muted provider-capability-hint" hidden>首次查国航前，请先在「国航官网」或「浏览器档案」完成登录与验证。</p>
             </fieldset>
+
+            <details id="routeMoreOptions" class="span-2 route-more-options">
+              <summary>更多条件（舱位 / 目标价 / 航司 / 批量添加，可选）</summary>
+              <div class="route-more-body">
+                <div class="route-more-grid">
+                  <label>
+                    舱位
+                    <select id="cabinSelect" name="cabin"></select>
+                  </label>
+
+                  <label>
+                    中转条件
+                    <select id="transferPolicySelect" name="transfer_policy">
+                      <option value="any">可中转</option>
+                      <option value="direct_only">仅直飞</option>
+                      <option value="transfer_only">仅中转</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    人数
+                    <input id="passengersInput" name="passengers" type="number" min="1" max="9" value="1" required />
+                  </label>
+
+                  <div class="target-price-field">
+                    <span class="field-label">目标价提醒（可选）</span>
+                    <div class="target-price-input-wrap">
+                      <select id="targetCurrencyInput" aria-label="目标价币种">
+                        <option value="CNY" selected>¥</option>
+                        <option value="USD">$</option>
+                      </select>
+                      <input id="targetPriceInput" name="target_price" type="number" min="1" max="1000000" step="1" aria-label="目标价金额" placeholder="如 1200，低于此价高亮" />
+                    </div>
+                  </div>
+
+                  <label class="span-2">
+                    航司偏好
+                    <input id="airlinesInput" name="preferred_airlines" placeholder="如 CA, MU, CZ；留空不限" />
+                  </label>
+                </div>
+
+                <fieldset class="route-group-fieldset">
+                  <legend>批量添加多条航线</legend>
+                  <label class="inline-toggle">
+                    <input id="routeGroupEnabled" type="checkbox" />
+                    <span>一次添加多条（出发地/目的地可填多个，用 / 或逗号分隔）</span>
+                  </label>
+                  <p id="routeGroupLockHint" class="muted route-group-lock-hint" hidden></p>
+                  <div id="routeGroupPanel" class="route-group-panel" hidden>
+                    <label>
+                      组名
+                      <input id="routeGroupLabelInput" placeholder="如 五一欧洲往返组合" />
+                    </label>
+                    <label data-single-route-field>
+                      多个出发地
+                      <input id="originOptionsInput" placeholder="如 首尔/釜山 或 SEL/PUS" />
+                    </label>
+                    <label data-single-route-field>
+                      多个目的地
+                      <input id="destinationOptionsInput" placeholder="如 罗马/雅典 或 FCO/ATH" />
+                    </label>
+                    <label>
+                      展开方式
+                      <select id="expansionModeSelect">
+                        <option value="cartesian">全部组合</option>
+                        <option value="paired">按顺序配对</option>
+                      </select>
+                    </label>
+                    <div id="routeExpansionPreview" class="route-expansion-preview"></div>
+                  </div>
+                </fieldset>
+              </div>
+            </details>
 
             <div class="span-2 form-actions">
               <button id="saveRouteBtn" type="submit" class="primary">保存航线</button>
@@ -166,11 +169,7 @@
 
         <div class="panel">
           <div class="panel-head">
-            <div>
-              <h2>已配置航线</h2>
-              <p class="muted">步骤：① 新增航线 → ② 浏览器档案登录 → ③ 开启 12h 自动或去查询任务。</p>
-            </div>
-            <span class="muted">支持整组错峰</span>
+            <h2>已配置航线</h2>
           </div>
           <div id="routeList" class="route-list"></div>
         </div>
@@ -178,10 +177,7 @@
 
       <section class="panel">
         <div class="panel-head task-panel-head">
-          <div>
-            <h2>任务与筛选</h2>
-            <p class="muted">普通航线监控查询、价格对比与导出。</p>
-          </div>
+          <h2>查询任务</h2>
           <div class="actions">
             <button id="runAllBtn" class="primary" type="button">立即查询全部</button>
             <button id="cancelRunBtn" class="ghost danger" type="button" hidden>停止查询</button>
@@ -197,29 +193,30 @@
           </div>
         </div>
         <div id="airchinaGateBanner" class="airchina-gate-banner" hidden></div>
-        <details id="dashboardOverviewDetails" class="dashboard-overview-details" open>
-          <summary id="dashboardOverviewSummary">本轮概况与统计</summary>
+        <details id="dashboardOverviewDetails" class="dashboard-overview-details" open hidden>
+          <summary id="dashboardOverviewSummary">本轮查询概况</summary>
           <div id="runProgressSummary" class="run-progress-summary"></div>
           <div id="resultChangeSummary" class="result-change-summary"></div>
-          <div class="task-summary" id="taskSummary"></div>
         </details>
-        <div class="filters">
-          <label>
-            平台
-            <select id="providerFilter">
-              <option value="">全部</option>
-            </select>
-          </label>
-          <label>
-            舱位
-            <select id="cabinFilter">
-              <option value="">全部</option>
-            </select>
-          </label>
-          <label class="filter-search">
-            航线关键词
-            <input id="routeSearchInput" placeholder="如 PEK、SHA、SIN、北京" />
-          </label>
+        <div class="task-summary-bar">
+          <div class="task-summary" id="taskSummary"></div>
+          <div class="filters">
+            <label class="inline-filter">
+              <span>平台</span>
+              <select id="providerFilter" aria-label="按平台筛选">
+                <option value="">全部</option>
+              </select>
+            </label>
+            <label class="inline-filter">
+              <span>舱位</span>
+              <select id="cabinFilter" aria-label="按舱位筛选">
+                <option value="">全部</option>
+              </select>
+            </label>
+            <label class="filter-search inline-filter">
+              <input id="routeSearchInput" type="search" placeholder="搜索城市 / 机场码 / 日期" aria-label="搜索航线关键词" />
+            </label>
+          </div>
         </div>
         <div class="table-wrap">
           <table>
@@ -282,11 +279,9 @@
       <section id="airchinaExperimentPanel" class="panel airchina-workspace">
         <header class="airchina-heading">
           <div>
-            <p class="eyebrow">国航实验</p>
-            <h2>国航查询工作台</h2>
-            <p>国航常规单程监控现已接入「航线配置 / 查询任务」。本页专用于准备登录态、手动过验证码、展开指定航班具体产品与网络诊断。</p>
+            <h2>国航官网查询</h2>
+            <p>日常单程监控可直接在「航线配置」勾选国航；本页用于首次登录验证、指定航班产品查看与排障。</p>
           </div>
-          <span id="airchinaCurrentStatus" class="status-badge idle">未开始</span>
         </header>
 
         <ol id="airchinaWorkflow" class="airchina-workflow" aria-label="国航查询流程">
@@ -301,9 +296,8 @@
             <h3>1. 准备登录态</h3>
             <span id="airchinaSessionBadge" class="status-badge idle">未准备</span>
           </div>
-          <p id="airchinaSessionNext" class="airchina-next-action">先准备登录态，再在项目 Chrome 中完成登录或验证。</p>
           <div class="actions airchina-primary-actions">
-            <button id="airchinaSessionPrepare" type="button" class="primary">准备登录态</button>
+            <button id="airchinaSessionPrepare" type="button" class="primary">打开浏览器登录</button>
             <button id="airchinaSessionReady" type="button" class="primary" hidden>我已完成登录和验证</button>
             <button id="airchinaSessionCancelPrepare" type="button" class="secondary" hidden>取消准备</button>
           </div>

@@ -33,7 +33,7 @@ function ensureWorkspaceTabs() {
       <button type="button" role="tab" id="workspaceTab-tail" data-workspace-tab="tail">甩尾发现 <span data-workspace-count="tail"></span></button>
       <button type="button" role="tab" id="workspaceTab-profiles" data-workspace-tab="profiles">浏览器档案 <span data-workspace-count="profiles"></span></button>
       <button type="button" role="tab" id="workspaceTab-insights" data-workspace-tab="insights">日志</button>
-      <button type="button" role="tab" id="workspaceTab-experiments" data-workspace-tab="experiments">国航实验</button>
+      <button type="button" role="tab" id="workspaceTab-experiments" data-workspace-tab="experiments">国航官网</button>
     </div>
     <label class="workspace-tab-select"><span>当前功能</span><select id="workspaceTabSelect" aria-label="当前功能">
       <option value="routes" data-workspace-option="routes">航线配置</option>
@@ -41,7 +41,7 @@ function ensureWorkspaceTabs() {
       <option value="tail" data-workspace-option="tail">甩尾发现</option>
       <option value="profiles" data-workspace-option="profiles">浏览器档案</option>
       <option value="insights" data-workspace-option="insights">日志</option>
-      <option value="experiments" data-workspace-option="experiments">国航实验</option>
+      <option value="experiments" data-workspace-option="experiments">国航官网</option>
     </select></label>
   `;
   anchor.insertAdjacentElement("afterend", tabs);
@@ -115,12 +115,14 @@ function updateWorkspaceTabs() {
   const routes = dashboardState.data.routes || [];
   const tasks = dashboardState.data.tasks || [];
   const tailRunning = tailState.job.items.some((job) => ACTIVE_TAIL_JOB_STATUSES.includes(job.status));
-  const profileWarnings = (browserProfileState.data.providers || []).filter((item) => item.chrome_profile && !item.chrome_profile.selected_ok).length;
+  const profiles = (browserProfileState.data.providers || []).map((item) => item.chrome_profile || {});
+  const lockedCount = profiles.filter((profile) => profile.locked).length;
+  const staleCount = profiles.filter((profile) => !profile.locked && profile.selected_exists && !profile.selected_ok).length;
   const counts = {
     routes: routes.length ? String(routes.length) : "",
     tasks: tasks.length ? String(tasks.length) : "",
     tail: tailRunning ? "运行中" : (tailState.results.items.length ? String(tailState.results.items.length) : ""),
-    profiles: profileWarnings ? `${profileWarnings} 待处理` : "",
+    profiles: lockedCount ? "窗口未关" : staleCount ? `${staleCount} 需重登` : "",
   };
   Object.entries(counts).forEach(([key, value]) => {
     const badge = tabs.querySelector(`[data-workspace-count="${key}"]`);

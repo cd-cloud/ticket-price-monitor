@@ -101,6 +101,7 @@ document.getElementById("originInput").addEventListener("input", syncProviderCap
 document.getElementById("originInput").addEventListener("change", syncProviderCapabilities);
 document.getElementById("destinationInput").addEventListener("input", syncProviderCapabilities);
 document.getElementById("destinationInput").addEventListener("change", syncProviderCapabilities);
+document.getElementById("providerCheckboxes")?.addEventListener("change", syncProviderCapabilities);
 document.getElementById("addSegmentBtn").addEventListener("click", () => addSegmentRow({}));
 document.getElementById("routeGroupEnabled").addEventListener("change", () => {
   syncRouteFormVisibility();
@@ -179,6 +180,10 @@ document.getElementById("taskTableBody").addEventListener("click", async (event)
   }
   if (action === "edit-route") {
     fillRouteForm(button.dataset.key);
+    return;
+  }
+  if (action === "edit-group") {
+    fillRouteGroupForm(button.dataset.groupId);
     return;
   }
   if (action === "toggle-auto") {

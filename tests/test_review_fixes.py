@@ -506,6 +506,49 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                 remaining_mc = [r for r in client.get("/api/dashboard").json()["routes"] if r.get("group_label") == "多程组"]
                 self.assertEqual(2, len(remaining_mc))
 
+    def test_null_group_fields_stay_null_and_legacy_none_strings_are_healed(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            _write_config(config_path)
+
+            with TestClient(create_app(str(config_path))) as client:
+                for origin, destination in [("PEK", "SHA"), ("PKX", "CAN")]:
+                    response = client.post(
+                        "/api/routes",
+                        json={
+                            "origin": origin,
+                            "destination": destination,
+                            "departure_date": "2099-08-01",
+                            "return_date": "2099-08-05",
+                            "group_id": None,
+                            "group_label": None,
+                            "auto_query_next_run_at": None,
+                            "providers": ["ctrip"],
+                        },
+                    )
+                    self.assertEqual(200, response.status_code)
+
+                saved = json.loads(config_path.read_text(encoding="utf-8"))["routes"]
+                self.assertEqual(2, len(saved))
+                for item in saved:
+                    self.assertIsNone(item["group_id"])
+                    self.assertIsNone(item["group_label"])
+                    self.assertIsNone(item["auto_query_next_run_at"])
+
+                saved[0]["group_id"] = "None"
+                saved[0]["group_label"] = "None"
+                saved[0]["auto_query_next_run_at"] = "None"
+                raw = json.loads(config_path.read_text(encoding="utf-8"))
+                raw["routes"] = saved
+                config_path.write_text(json.dumps(raw), encoding="utf-8")
+
+                routes = client.get("/api/dashboard").json()["routes"]
+                self.assertEqual(2, len(routes))
+                for item in routes:
+                    self.assertIsNone(item["group_id"])
+                    self.assertIsNone(item["group_label"])
+                    self.assertIsNone(item["auto_query_next_run_at"])
+
     def test_concurrent_run_once_dispatch_is_atomic(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"
