@@ -253,6 +253,90 @@ class SettingsServiceTests(unittest.TestCase):
                     bad = client.post("/api/settings/notifications", json={"webhook_url": "ftp://bad"})
                     self.assertEqual(400, bad.status_code)
 
+    def test_feizhu_api_key_encryption_masking_cli_path_and_api(self) -> None:
+        from providers.feizhu import flyai_adapter
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            config_path = tmp / "config.json"
+            write_config(config_path, tmp)
+            manager = ConfigManager(config_path=config_path, env_path=tmp / ".env")
+            service = SettingsService(
+                config_manager=manager,
+                notification_service=NotificationService(manager),
+                launch_agents_dir=tmp / "LaunchAgents",
+            )
+            old_key = os.environ.pop("FLIGHT_TRACKER_MASTER_KEY", None)
+            old_env_key = os.environ.pop("FLYAI_API_KEY", None)
+            try:
+                with self.assertRaisesRegex(ValueError, "主密钥"):
+                    service.save_feizhu_settings(api_key="fz_test_key_1234567890")
+
+                service.set_master_key("feizhu-master-key")
+                with self.assertRaisesRegex(ValueError, "格式无效"):
+                    service.save_feizhu_settings(api_key="bad key with spaces")
+
+                fake_cli = tmp / "bin" / "flyai"
+                fake_cli.parent.mkdir(parents=True, exist_ok=True)
+                fake_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                fake_cli.chmod(0o755)
+
+                with self.assertRaisesRegex(ValueError, "可执行文件"):
+                    service.save_feizhu_settings(cli_path=str(tmp / "missing-flyai"))
+
+                status = service.save_feizhu_settings(
+                    api_key="Bearer fz_live_KEY1234567890abcd",
+                    sign_secret="sign_SECRET_987654",
+                    cli_path=str(fake_cli),
+                )
+                feizhu = next(item for item in status if item["provider"] == "feizhu")
+                self.assertTrue(feizhu["configured"])
+                self.assertEqual("api_key", feizhu["kind"])
+                self.assertEqual("fz_l****abcd", feizhu["key_masked"])
+                self.assertTrue(feizhu["sign_secret_configured"])
+                self.assertTrue(feizhu["cli_installed"])
+                self.assertEqual(str(fake_cli), feizhu["cli_path"])
+
+                overview_text = json.dumps(service.overview())
+                self.assertNotIn("fz_live_KEY1234567890abcd", overview_text)
+                self.assertNotIn("sign_SECRET_987654", overview_text)
+                enc_bytes = manager.load().encrypted_credentials_path.read_bytes()
+                self.assertNotIn(b"fz_live_KEY1234567890abcd", enc_bytes)
+
+                flyai_adapter.configure_flyai_runtime(service.feizhu_runtime_settings)
+                runtime = flyai_adapter._resolve_flyai_settings()
+                self.assertEqual("fz_live_KEY1234567890abcd", runtime["api_key"])
+                self.assertEqual("sign_SECRET_987654", runtime["sign_secret"])
+                self.assertEqual([str(fake_cli)], flyai_adapter._find_flyai_executable())
+
+                # Partial update preserves stored API key when input is left blank.
+                service.save_feizhu_settings(sign_secret="rotated_SIGN_111")
+                runtime_after = flyai_adapter._resolve_flyai_settings()
+                self.assertEqual("fz_live_KEY1234567890abcd", runtime_after["api_key"])
+                self.assertEqual("rotated_SIGN_111", runtime_after["sign_secret"])
+
+                with patch.dict(os.environ, {"FLIGHT_TRACKER_UI_TOKEN": ""}):
+                    with TestClient(create_app(str(config_path))) as client:
+                        resp = client.post("/api/settings/feizhu", json={"api_key": "fz_via_API_9988776655", "clear_cli_path": True})
+                        self.assertEqual(200, resp.status_code)
+                        feizhu_api = next(item for item in resp.json()["credentials"] if item["provider"] == "feizhu")
+                        self.assertEqual("fz_v****6655", feizhu_api["key_masked"])
+                        self.assertEqual("", feizhu_api["cli_path"])
+                        self.assertNotIn("fz_via_API_9988776655", resp.text)
+
+                        deleted = client.delete("/api/settings/credentials/feizhu")
+                        self.assertEqual(200, deleted.status_code)
+                        feizhu_deleted = next(item for item in deleted.json()["credentials"] if item["provider"] == "feizhu")
+                        self.assertFalse(feizhu_deleted["configured"])
+            finally:
+                flyai_adapter.configure_flyai_runtime(None)
+                if old_key is None:
+                    os.environ.pop("FLIGHT_TRACKER_MASTER_KEY", None)
+                else:
+                    os.environ["FLIGHT_TRACKER_MASTER_KEY"] = old_key
+                if old_env_key is not None:
+                    os.environ["FLYAI_API_KEY"] = old_env_key
+
 
 if __name__ == "__main__":
     unittest.main()

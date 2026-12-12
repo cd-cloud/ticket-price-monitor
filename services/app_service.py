@@ -119,6 +119,8 @@ class FlightPriceApplication:
             config_manager=self.config_manager,
             notification_service=self.notification_service,
         )
+        from providers.feizhu.flyai_adapter import configure_flyai_runtime
+        configure_flyai_runtime(self.settings_service.feizhu_runtime_settings)
         self.query_service = QueryService(
             config_manager=self.config_manager,
             repository=self.repository,
@@ -181,6 +183,24 @@ class FlightPriceApplication:
 
     def delete_credential(self, provider: str) -> list[dict[str, Any]]:
         return self.settings_service.delete_credential(provider)
+
+    def save_feizhu_settings(
+        self,
+        *,
+        api_key: str = "",
+        sign_secret: str = "",
+        cli_path: str | None = None,
+        clear_cli_path: bool = False,
+    ) -> list[dict[str, Any]]:
+        result = self.settings_service.save_feizhu_settings(
+            api_key=api_key,
+            sign_secret=sign_secret,
+            cli_path=cli_path,
+            clear_cli_path=clear_cli_path,
+        )
+        if cli_path is not None or clear_cli_path:
+            self.refresh_config()
+        return result
 
     def save_notification_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self.notification_service.save_settings(payload)

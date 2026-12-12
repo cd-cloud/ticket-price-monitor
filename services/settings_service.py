@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import plistlib
@@ -11,7 +12,13 @@ from typing import Any
 
 from cryptography.fernet import Fernet
 
-from core.config_manager import ConfigManager, _atomic_write_bytes, _derive_key
+from core.config_manager import (
+    ConfigConflictError,
+    ConfigManager,
+    _atomic_write_bytes,
+    _derive_key,
+    _read_json_with_fingerprint,
+)
 from core.private_files import ensure_private_directory, interprocess_lock, make_file_private
 from domain.sanitization import sanitize_sensitive_text
 from services.notification_service import NotificationService
@@ -19,7 +26,7 @@ from services.notification_service import NotificationService
 
 LAUNCH_AGENT_LABEL = "com.flighttracker.monitor"
 CREDENTIAL_PROVIDERS = ("ctrip", "airchina", "priceline")
-PROVIDER_LABELS = {"ctrip": "携程", "airchina": "国航", "priceline": "Priceline", "feizhu": "飞猪"}
+PROVIDER_LABELS = {"ctrip": "携程", "airchina": "国航", "priceline": "Priceline", "feizhu": "飞猪 (FlyAI)"}
 
 
 def mask_username(value: str) -> str:
@@ -35,6 +42,17 @@ def mask_username(value: str) -> str:
     if len(text) <= 2:
         return text[:1] + "*"
     return f"{text[:2]}***{text[-1:]}"
+
+
+def mask_secret(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) <= 4:
+        return "****"
+    if len(text) <= 8:
+        return f"{text[:2]}****"
+    return f"{text[:4]}****{text[-4:]}"
 
 
 class SettingsService:
@@ -186,14 +204,125 @@ class SettingsService:
         except Exception:
             flyai_cmd = []
             flyai_installed = False
+        feizhu_entry = encrypted.get("feizhu") or env_creds.get("feizhu") or {}
+        feizhu_source = "encrypted" if "feizhu" in encrypted else ("env" if "feizhu" in env_creds else None)
+        api_key = str(feizhu_entry.get("api_key") or "")
+        feizhu_provider = config.providers.get("feizhu")
         result.append({
             "provider": "feizhu",
-            "label": "飞猪",
-            "configured": flyai_installed,
-            "kind": "cli",
-            "detail": "flyai-cli 已就绪，可直接查询" if flyai_installed else "需先在本机安装 @fly-ai/flyai-cli（无需账号密码）",
+            "label": PROVIDER_LABELS["feizhu"],
+            "configured": bool(api_key),
+            "kind": "api_key",
+            "key_masked": mask_secret(api_key),
+            "sign_secret_configured": bool(feizhu_entry.get("sign_secret")),
+            "source": feizhu_source,
+            "cli_installed": flyai_installed,
+            "cli_command": " ".join(flyai_cmd),
+            "cli_path": (feizhu_provider.cli_path if feizhu_provider else None) or "",
         })
         return result
+
+    def feizhu_runtime_settings(self) -> dict[str, str]:
+        try:
+            config = self.config_manager.load()
+        except Exception:
+            return {}
+        feizhu_provider = config.providers.get("feizhu")
+        cli_path = (feizhu_provider.cli_path if feizhu_provider else None) or ""
+        try:
+            stored = self.config_manager.load_credentials(allow_missing=True).get("feizhu") or {}
+        except Exception:
+            stored = {}
+        return {
+            "api_key": str(stored.get("api_key") or ""),
+            "sign_secret": str(stored.get("sign_secret") or ""),
+            "cli_path": cli_path,
+        }
+
+    def save_feizhu_settings(
+        self,
+        *,
+        api_key: str = "",
+        sign_secret: str = "",
+        cli_path: str | None = None,
+        clear_cli_path: bool = False,
+    ) -> list[dict[str, Any]]:
+        if type(clear_cli_path) is not bool:
+            raise ValueError("clear_cli_path 必须为布尔值。")
+        key = str(api_key or "").strip()
+        if key.lower().startswith("bearer "):
+            key = key[7:].strip()
+        secret = str(sign_secret or "").strip()
+        for value, label in ((key, "API Key"), (secret, "签名密钥")):
+            if value and (not 4 <= len(value) <= 256 or any(not 33 <= ord(ch) <= 126 for ch in value)):
+                raise ValueError(f"{label} 格式无效（4–256 位可见 ASCII 字符，不含空格）。")
+
+        if key or secret:
+            existing: dict[str, str] = {}
+            config = self.config_manager.load()
+            if config.encrypted_credentials_path.exists() and os.getenv("FLIGHT_TRACKER_MASTER_KEY"):
+                try:
+                    existing = dict(self.config_manager.load_credentials().get("feizhu") or {})
+                except Exception:
+                    existing = {}
+            updated = {
+                "api_key": key or str(existing.get("api_key") or ""),
+                "sign_secret": secret or str(existing.get("sign_secret") or ""),
+            }
+            try:
+                self.config_manager.save_provider_secrets("feizhu", updated)
+            except RuntimeError as exc:
+                if "FLIGHT_TRACKER_MASTER_KEY" in str(exc):
+                    raise ValueError("请先设置本机主密钥，再保存飞猪 API Key。") from exc
+                raise
+
+        if cli_path is not None or clear_cli_path:
+            self._save_feizhu_cli_path(cli_path or "", clear=clear_cli_path)
+        return self.credentials_status()
+
+    def _save_feizhu_cli_path(self, cli_path: str, *, clear: bool) -> None:
+        normalized_path = ""
+        if not clear:
+            raw_path = str(cli_path or "").strip()
+            if raw_path:
+                if len(raw_path) > 500 or any(ord(ch) < 32 for ch in raw_path):
+                    raise ValueError("CLI 路径无效。")
+                expanded = Path(os.path.expandvars(os.path.expanduser(raw_path)))
+                if not expanded.is_file() or not os.access(expanded, os.X_OK):
+                    raise ValueError("指定的 flyai 路径不存在或不是可执行文件。")
+                normalized_path = raw_path
+
+        with self.config_manager.lock:
+            for attempt in range(4):
+                stale = False
+                with interprocess_lock(self.config_manager._config_lock_path):
+                    raw, fingerprint = _read_json_with_fingerprint(self.config_manager.config_path)
+                    if (
+                        self.config_manager._loaded_fingerprint is not None
+                        and fingerprint != self.config_manager._loaded_fingerprint
+                    ):
+                        stale = True
+                    else:
+                        providers = raw.get("providers") if isinstance(raw.get("providers"), dict) else {}
+                        if normalized_path or "feizhu" in providers:
+                            feizhu_raw = providers.get("feizhu") if isinstance(providers.get("feizhu"), dict) else {}
+                            feizhu_updated = dict(feizhu_raw)
+                            if normalized_path:
+                                feizhu_updated["cli_path"] = normalized_path
+                            else:
+                                feizhu_updated.pop("cli_path", None)
+                            providers["feizhu"] = feizhu_updated
+                            raw["providers"] = providers
+                            encoded = json.dumps(raw, ensure_ascii=False, indent=2).encode("utf-8")
+                            _atomic_write_bytes(self.config_manager.config_path, encoded, mode=0o600)
+                            self.config_manager._loaded_fingerprint = hashlib.sha256(encoded).hexdigest()
+                            self.config_manager._config_cache = None
+                if not stale:
+                    break
+                if attempt == 3:
+                    raise ConfigConflictError("配置已被其他进程修改，请重试。")
+                self.config_manager._config_cache = None
+                self.config_manager.load()
 
     def save_credential(self, provider: str, username: str, password: str) -> list[dict[str, Any]]:
         normalized = str(provider or "").strip().lower()
@@ -215,7 +344,7 @@ class SettingsService:
 
     def delete_credential(self, provider: str) -> list[dict[str, Any]]:
         normalized = str(provider or "").strip().lower()
-        if normalized not in CREDENTIAL_PROVIDERS:
+        if normalized not in (*CREDENTIAL_PROVIDERS, "feizhu"):
             raise ValueError("不支持的平台。")
         with self.config_manager.lock:
             config = self.config_manager.load()

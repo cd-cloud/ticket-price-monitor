@@ -155,6 +155,7 @@ class ProviderConfig:
     browser_backend: str | None = None
     browser_backend_fallbacks: list[str] | None = None
     browser_environment: BrowserEnvironment | None = None
+    cli_path: str | None = None
 
 
 @dataclass(slots=True)

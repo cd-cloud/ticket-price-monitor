@@ -3934,6 +3934,7 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
 }
 
 .settings-field-meta code,
+.credential-info code,
 .runtime-info-list code {
   font-size: 11px;
   word-break: break-all;
@@ -4010,6 +4011,31 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
   display: grid;
   gap: 3px;
   min-width: 0;
+}
+
+.credential-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.credential-row .actions {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.credential-row .actions button {
+  white-space: nowrap;
+}
+
+.credential-cli-path {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
 }
 
 .credential-info span {

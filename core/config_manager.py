@@ -348,6 +348,7 @@ class ConfigManager:
                 browser_backend=str(provider_raw.get("browser_backend", "")).strip().lower() or None,
                 browser_backend_fallbacks=_parse_fallbacks(provider_raw.get("browser_backend_fallbacks")),
                 browser_environment=environment,
+                cli_path=str(provider_raw.get("cli_path") or "").strip() or None,
             )
 
         for provider in providers.values():
@@ -420,6 +421,9 @@ class ConfigManager:
         return Fernet(_derive_key(passphrase, salt))
 
     def save_credentials(self, provider: str, username: str, password: str) -> Path:
+        return self.save_provider_secrets(provider, {"username": username, "password": password})
+
+    def save_provider_secrets(self, provider: str, secrets: dict[str, str]) -> Path:
         with self.lock:
             app_config = self.load()
             fernet = self._build_fernet(app_config)
@@ -428,7 +432,7 @@ class ConfigManager:
             )
             with interprocess_lock(lock_path):
                 current = self.load_credentials(allow_missing=True)
-                current[provider] = {"username": username, "password": password}
+                current[provider] = {str(k): str(v) for k, v in secrets.items() if str(v)}
                 encrypted = fernet.encrypt(json.dumps(current, ensure_ascii=False).encode("utf-8"))
                 _atomic_write_bytes(app_config.encrypted_credentials_path, encrypted, mode=0o600)
             return app_config.encrypted_credentials_path
@@ -468,6 +472,12 @@ class ConfigManager:
             password = os.getenv(password_key)
             if username and password:
                 credentials[provider] = {"username": username, "password": password}
+        flyai_key = (os.getenv("FLYAI_API_KEY") or "").strip()
+        if flyai_key:
+            credentials["feizhu"] = {
+                "api_key": flyai_key,
+                "sign_secret": (os.getenv("FLYAI_SIGN_SECRET") or "").strip(),
+            }
         return credentials
 
     def export_example_config(self, destination: Path) -> Path:

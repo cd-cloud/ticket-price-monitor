@@ -1,7 +1,13 @@
 """Unit tests for feizhu_flyai_adapter."""
 
 import json
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from providers import feizhu_flyai_adapter as adapter
 
@@ -200,6 +206,76 @@ class BuildCliArgsTests(unittest.TestCase):
         )
         self.assertIn("--journey-type", args)
         self.assertIn("1", args)
+
+
+class FlyaiRuntimeSettingsTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        adapter.configure_flyai_runtime(None)
+
+    def test_run_command_injects_configured_api_key_and_sign_secret(self) -> None:
+        captured_env: dict[str, str] = {}
+
+        class FakeProcess:
+            returncode = 0
+            pid = 12345
+
+            def communicate(self, timeout=None):
+                return '{"data":{"itemList":[]}}', ""
+
+            def poll(self):
+                return 0
+
+        def fake_popen(_args, **kwargs):
+            captured_env.update(kwargs["env"])
+            return FakeProcess()
+
+        adapter.configure_flyai_runtime(lambda: {
+            "api_key": "fz_live_secret_key_123456",
+            "sign_secret": "sign_secret_abcdef",
+        })
+        with patch.object(adapter.subprocess, "Popen", side_effect=fake_popen):
+            result = adapter._run_flyai_command(["flyai", "search-flight"], 5)
+
+        self.assertEqual(0, result.returncode)
+        self.assertEqual("fz_live_secret_key_123456", captured_env["FLYAI_API_KEY"])
+        self.assertEqual("fz_live_secret_key_123456", captured_env["FLYCLAW_FLIGGY_API_KEY"])
+        self.assertEqual("sign_secret_abcdef", captured_env["FLYAI_SIGN_SECRET"])
+
+    def test_broken_runtime_provider_falls_back_to_environment(self) -> None:
+        def broken():
+            raise RuntimeError("cannot decrypt")
+
+        captured_env: dict[str, str] = {}
+
+        class FakeProcess:
+            returncode = 0
+            pid = 12345
+
+            def communicate(self, timeout=None):
+                return "{}", ""
+
+            def poll(self):
+                return 0
+
+        adapter.configure_flyai_runtime(broken)
+        with patch.dict(os.environ, {"FLYAI_API_KEY": "env_fallback_key_123"}), \
+             patch.object(adapter.subprocess, "Popen", side_effect=lambda _a, **kw: (captured_env.update(kw["env"]), FakeProcess())[1]):
+            adapter._run_flyai_command(["flyai"], 5)
+        self.assertEqual("env_fallback_key_123", captured_env["FLYAI_API_KEY"])
+
+    def test_custom_cli_path_and_local_tools_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            fake_cli = Path(tmp_dir) / "flyai"
+            fake_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_cli.chmod(0o755)
+            with patch.dict(os.environ, {"FLYAI_CLI_PATH": str(fake_cli)}):
+                self.assertEqual([str(fake_cli)], adapter._find_flyai_executable())
+
+        with patch.dict(os.environ, {"FLYAI_CLI_PATH": ""}), \
+             patch.object(adapter.shutil, "which", return_value=None), \
+             patch.object(adapter, "_candidate_flyai_paths", return_value=[Path("/nonexistent/flyai")]), \
+             patch.object(adapter, "PROJECT_ROOT", Path("/nonexistent-root")):
+            self.assertEqual([], adapter._find_flyai_executable())
 
 
 if __name__ == "__main__":

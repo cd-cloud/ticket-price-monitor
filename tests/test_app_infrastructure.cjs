@@ -688,7 +688,11 @@ test('settings page masks configured endpoints, preserves secrets on save and ne
     },
     credentials: [
       {provider: 'ctrip', label: '携程', configured: true, username_masked: '138****8000', source: 'encrypted', kind: 'password'},
-      {provider: 'feizhu', label: '飞猪', configured: false, kind: 'cli', detail: '未安装'},
+      {
+        provider: 'feizhu', label: '飞猪 (FlyAI)', configured: true, kind: 'api_key',
+        key_masked: 'fz_l****abcd', sign_secret_configured: false, source: 'encrypted',
+        cli_installed: true, cli_command: '/tools/flyai/bin/flyai', cli_path: '',
+      },
     ],
     runtime: {scheduler_running: true, timezone: 'Asia/Shanghai', config_path: '/tmp/config.json', database_path: '/tmp/db.sqlite'},
     autostart: {supported: true, installed: false, running: false},
@@ -697,6 +701,10 @@ test('settings page masks configured endpoints, preserves secrets on save and ne
   assert.match(elements.notifyBarkStatus.innerHTML, /••••/);
   assert.match(elements.credentialList.innerHTML, /138\*\*\*\*8000/);
   assert.doesNotMatch(elements.credentialList.innerHTML, /13800138000/);
+  assert.match(elements.credentialList.innerHTML, /fz_l\*\*\*\*abcd/);
+  assert.match(elements.credentialList.innerHTML, /CLI 已就绪/);
+  assert.match(elements.credentialList.innerHTML, /\/tools\/flyai\/bin\/flyai/);
+  assert.match(elements.credentialList.innerHTML, /data-credential-action="edit" data-provider="feizhu"/);
   assert.equal(elements.notifyBarkInput.value, '');
 
   const payload = vm.runInContext('buildNotificationPayload()', ctx);

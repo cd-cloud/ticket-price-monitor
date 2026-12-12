@@ -209,6 +209,7 @@ function renderCredentials(credentials) {
   const list = document.getElementById("credentialList");
   if (!list) return;
   list.innerHTML = credentials.map((item) => {
+    const editing = editingCredentialProvider === item.provider;
     if (item.kind === "cli") {
       return `
         <div class="credential-row">
@@ -220,7 +221,48 @@ function renderCredentials(credentials) {
         </div>
       `;
     }
-    const editing = editingCredentialProvider === item.provider;
+    if (item.kind === "api_key") {
+      const keyText = item.configured
+        ? `API Key ${item.key_masked}${item.sign_secret_configured ? " · 含签名密钥" : ""}${item.source === "env" ? "（来自环境变量）" : ""}`
+        : item.cli_installed
+          ? "未配置 API Key，当前为体验模式（返回条数受限）"
+          : "未配置 API Key，且未找到 flyai-cli";
+      const cliText = item.cli_installed
+        ? `<span class="credential-cli-path" title="${escapeHtml(item.cli_command || "")}"><code>${escapeHtml(item.cli_command || "")}</code></span>`
+        : `<span class="muted">可安装 @fly-ai/flyai-cli，或在下方指定可执行文件路径</span>`;
+      return `
+        <div class="credential-row">
+          <div class="credential-info">
+            <div class="credential-title-line">
+              <strong>${escapeHtml(item.label)}</strong>
+              <span class="status-badge ${item.cli_installed ? "ok" : "warning"}">${item.cli_installed ? "CLI 已就绪" : "CLI 未安装"}</span>
+            </div>
+            <span class="muted">${escapeHtml(keyText)}</span>
+            ${cliText}
+          </div>
+          <div class="actions">
+            <button type="button" class="ghost compact" data-credential-action="edit" data-provider="${escapeHtml(item.provider)}">${item.configured ? "更新" : "填写 Key"}</button>
+            ${item.configured && item.source !== "env" ? `<button type="button" class="ghost compact danger subtle-action" data-credential-action="delete" data-provider="${escapeHtml(item.provider)}">删除</button>` : ""}
+          </div>
+        </div>
+        ${editing ? `
+          <form class="credential-edit-form" data-provider="${escapeHtml(item.provider)}" data-kind="api_key">
+            <input name="api_key" type="password" placeholder="${item.configured ? `已保存 ${escapeHtml(item.key_masked)}，输入新 Key 可替换` : "粘贴飞猪开放平台 FLYAI_API_KEY"}" maxlength="256" autocomplete="off" />
+            <input name="sign_secret" type="password" placeholder="${item.sign_secret_configured ? "签名密钥已保存，输入新值可替换（可选）" : "签名密钥 FLYAI_SIGN_SECRET（可选，一般留空）"}" maxlength="256" autocomplete="off" />
+            <details class="settings-secondary">
+              <summary>CLI 路径（${item.cli_installed ? "已自动识别" : "未识别，可手动指定"}）</summary>
+              <p class="muted">默认自动查找 flyai 命令；若未识别，可填写 flyai 可执行文件的完整路径。</p>
+              <input name="cli_path" type="text" value="${escapeHtml(item.cli_path || "")}" placeholder="例如 /usr/local/bin/flyai（留空自动查找）" maxlength="500" autocomplete="off" />
+              <label class="inline-toggle settings-clear-toggle"><input type="checkbox" name="clear_cli_path" />清除自定义路径，恢复自动查找</label>
+            </details>
+            <div class="actions">
+              <button type="submit" class="primary compact">加密保存</button>
+              <button type="button" class="ghost compact" data-credential-action="cancel">取消</button>
+            </div>
+          </form>
+        ` : ""}
+      `;
+    }
     const sourceText = item.source === "env" ? "来自 .env 环境变量" : item.username_masked ? `账号 ${item.username_masked}` : "未保存账号密码";
     return `
       <div class="credential-row">
@@ -373,7 +415,8 @@ async function handleSettingsClick(event) {
     renderCredentials(settingsData?.credentials || []);
   } else if (action === "delete") {
     const provider = button.dataset.provider || "";
-    const ok = await confirmAction(`确定删除已保存的 ${provider} 平台凭据？`, {
+    const label = (settingsData?.credentials || []).find((item) => item.provider === provider)?.label || provider;
+    const ok = await confirmAction(`确定删除已保存的 ${label} 凭据？`, {
       title: "删除平台凭据",
       confirmText: "确认删除",
       danger: true,
@@ -412,6 +455,37 @@ async function handleSettingsSubmit(event) {
     return;
   }
   const provider = form.dataset?.provider;
+  if (provider && form.classList.contains("credential-edit-form") && form.dataset.kind === "api_key") {
+    const apiKey = form.querySelector("[name='api_key']")?.value?.trim() || "";
+    const signSecret = form.querySelector("[name='sign_secret']")?.value?.trim() || "";
+    const cliPathInput = form.querySelector("[name='cli_path']");
+    const cliPath = cliPathInput ? cliPathInput.value.trim() : null;
+    const clearCliPath = Boolean(form.querySelector("[name='clear_cli_path']")?.checked);
+    const currentCliPath = ((settingsData?.credentials || []).find((item) => item.provider === provider)?.cli_path) || "";
+    const cliPathUnchanged = (cliPath || "") === currentCliPath;
+    if (!apiKey && !signSecret && !clearCliPath && cliPathUnchanged) {
+      notifyComplete("请粘贴 API Key 或修改配置后再保存", { kind: "warning", durationMs: 3600 });
+      return;
+    }
+    const submitBtn = form.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const response = await fetchApi("/api/settings/feizhu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: apiKey, sign_secret: signSecret, cli_path: cliPath, clear_cli_path: clearCliPath }),
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, "保存飞猪 API 配置失败"));
+      const data = await response.json();
+      editingCredentialProvider = "";
+      if (settingsData) settingsData.credentials = data.credentials;
+      renderCredentials(data.credentials);
+      notifyComplete("飞猪 API 配置已加密保存");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+    return;
+  }
   if (provider && form.classList.contains("credential-edit-form")) {
     const username = form.querySelector("[name='username']")?.value?.trim() || "";
     const password = form.querySelector("[name='password']")?.value || "";

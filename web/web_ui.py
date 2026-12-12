@@ -66,6 +66,13 @@ class CredentialPayload(BaseModel):
     password: StrictStr = Field(min_length=1, max_length=200)
 
 
+class FeizhuSettingsPayload(BaseModel):
+    api_key: StrictStr = Field(default="", max_length=256)
+    sign_secret: StrictStr = Field(default="", max_length=256)
+    cli_path: StrictStr | None = Field(default=None, max_length=500)
+    clear_cli_path: StrictBool = False
+
+
 def _origin_parts(value: str | None) -> tuple[str, str, int] | None:
     if not value:
         return None
@@ -754,6 +761,22 @@ def create_app(config_path: str | None = None) -> FastAPI:
     async def delete_credential(provider: str) -> dict:
         try:
             return {"credentials": await asyncio.to_thread(service.delete_credential, provider)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/settings/feizhu")
+    async def save_feizhu_settings(payload: FeizhuSettingsPayload) -> dict:
+        try:
+            return {"credentials": await asyncio.to_thread(
+                lambda: service.save_feizhu_settings(
+                    api_key=payload.api_key,
+                    sign_secret=payload.sign_secret,
+                    cli_path=payload.cli_path,
+                    clear_cli_path=payload.clear_cli_path,
+                )
+            )}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         except RuntimeError as exc:

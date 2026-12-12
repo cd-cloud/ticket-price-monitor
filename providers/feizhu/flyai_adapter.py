@@ -18,12 +18,45 @@ import subprocess
 import sys
 import signal
 import threading
+from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import Any, Callable
 
 from providers.response_capture import sanitize_url
 
 logger = logging.getLogger(__name__)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+_runtime_settings_provider: Callable[[], dict[str, str]] | None = None
+_runtime_settings_lock = threading.Lock()
+
+
+def configure_flyai_runtime(provider: Callable[[], dict[str, str]] | None) -> None:
+    global _runtime_settings_provider
+    with _runtime_settings_lock:
+        _runtime_settings_provider = provider
+
+
+def _resolve_flyai_settings() -> dict[str, str]:
+    with _runtime_settings_lock:
+        provider = _runtime_settings_provider
+    settings: dict[str, str] = {}
+    if provider is not None:
+        try:
+            loaded = provider() or {}
+            for key in ("api_key", "sign_secret", "cli_path"):
+                value = str(loaded.get(key) or "").strip()
+                if value:
+                    settings[key] = value
+        except Exception:
+            pass
+    if "api_key" not in settings and (env_key := (os.getenv("FLYAI_API_KEY") or "").strip()):
+        settings["api_key"] = env_key
+    if "sign_secret" not in settings and (env_sign := (os.getenv("FLYAI_SIGN_SECRET") or "").strip()):
+        settings["sign_secret"] = env_sign
+    if "cli_path" not in settings and (env_cli := (os.getenv("FLYAI_CLI_PATH") or "").strip()):
+        settings["cli_path"] = env_cli
+    return settings
 
 
 class FlightSearchResults(list):
@@ -462,6 +495,13 @@ def _run_flyai_command(
     args: list[str], timeout_seconds: int, cancelled: threading.Event | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
+    flyai_settings = _resolve_flyai_settings()
+    if flyai_settings.get("api_key"):
+        env["FLYAI_API_KEY"] = flyai_settings["api_key"]
+        env["FLYCLAW_FLIGGY_API_KEY"] = flyai_settings["api_key"]
+    if flyai_settings.get("sign_secret"):
+        env["FLYAI_SIGN_SECRET"] = flyai_settings["sign_secret"]
+        env["FLYCLAW_FLIGGY_SIGN_SECRET"] = flyai_settings["sign_secret"]
     if sys.platform == "win32":
         env["PATHEXT"] = env.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD"
     deadline = monotonic() + timeout_seconds
@@ -495,32 +535,63 @@ def _run_flyai_command(
             process.communicate()
 
 
+def _is_executable_file(path: Path) -> bool:
+    try:
+        return path.is_file() and os.access(path, os.X_OK)
+    except OSError:
+        return False
+
+
+def _candidate_flyai_paths() -> list[Path]:
+    home = Path.home()
+    candidates: list[Path] = []
+    for tools in (PROJECT_ROOT / ".tools", PROJECT_ROOT.parent / ".tools"):
+        candidates.append(tools / "flyai" / "bin" / "flyai")
+        candidates.append(tools / "flyai" / "node_modules" / ".bin" / "flyai")
+    candidates.extend([
+        Path("/opt/homebrew/bin/flyai"),
+        Path("/usr/local/bin/flyai"),
+        home / ".npm-global" / "bin" / "flyai",
+    ])
+    nvm_dir = Path(os.getenv("NVM_DIR") or (home / ".nvm")) / "versions" / "node"
+    if nvm_dir.is_dir():
+        try:
+            for version_dir in sorted(nvm_dir.iterdir(), reverse=True):
+                candidates.append(version_dir / "bin" / "flyai")
+        except OSError:
+            pass
+    return candidates
+
+
 def _find_flyai_executable() -> list[str]:
     """Return the command list to invoke flyai-cli."""
+    custom_cli = _resolve_flyai_settings().get("cli_path", "")
+    if custom_cli:
+        expanded = Path(os.path.expandvars(os.path.expanduser(custom_cli)))
+        if _is_executable_file(expanded):
+            return [str(expanded)]
+
     if sys.platform == "win32":
         flyai_cmd = shutil.which("flyai.cmd")
         if flyai_cmd:
             bin_dir = os.path.dirname(flyai_cmd)
             node_path = os.path.join(bin_dir, "node.exe")
             bundle_path = os.path.join(
-                bin_dir,
-                "node_modules",
-                "@fly-ai",
-                "flyai-cli",
-                "dist",
-                "flyai-bundle.cjs",
+                bin_dir, "node_modules", "@fly-ai", "flyai-cli", "dist", "flyai-bundle.cjs",
             )
             if os.path.exists(node_path) and os.path.exists(bundle_path):
                 return [node_path, bundle_path]
             return [flyai_cmd]
+    elif bin_path := shutil.which("flyai"):
+        return [bin_path]
 
     if sys.platform != "win32":
-        bin_path = shutil.which("flyai")
-        if bin_path:
-            return [bin_path]
-
-    npx_path = shutil.which("npx.cmd" if sys.platform == "win32" else "npx")
-    if npx_path:
-        return [npx_path, "--no-install", "flyai"]
-
+        for candidate in _candidate_flyai_paths():
+            if _is_executable_file(candidate):
+                return [str(candidate)]
+        for tools in (PROJECT_ROOT / ".tools", PROJECT_ROOT.parent / ".tools"):
+            bundle = tools / "flyai" / "node_modules" / "@fly-ai" / "flyai-cli" / "dist" / "flyai-bundle.cjs"
+            for node_bin in (shutil.which("node"), str(tools / "node24" / "bin" / "node")):
+                if bundle.is_file() and node_bin and _is_executable_file(Path(node_bin)):
+                    return [node_bin, str(bundle)]
     return []
