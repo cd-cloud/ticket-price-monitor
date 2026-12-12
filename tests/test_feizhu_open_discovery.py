@@ -163,9 +163,9 @@ class OpenExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.save_job(result)
         manager = TailDiscoveryManager(config=self.config, config_manager=self.config_manager,
             repository=self.repo, run_lock=self.lock, safe_batch_size=3)
-        def sync_submit(p):
-            if p.get("_run_lock_claimed"):
-                manager.run_lock.release()
+        def sync_submit(p, *, lease=None, **_kwargs):
+            if lease is not None:
+                lease.release()
             return p
 
         manager.job_manager = SimpleNamespace(get=lambda _: {"status": "finished", "payload": payload(),

@@ -13,6 +13,7 @@ from core.config_manager import AppConfig, ConfigManager, RouteQuery
 from core.data_storage import PriceRepository, PriceSnapshot
 from providers.registry import provider_definition
 from providers.response_capture import sanitize_payload_urls, sanitize_sensitive_text
+from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
 from services.run_summary import RunSummaryStore
 
 
@@ -70,10 +71,12 @@ class QueryService:
         update_summary: SummaryCallback | None = None,
         automation_factory: AutomationFactory | None = None,
         provider_query_timeout_seconds: float | None = None,
+        airchina_session_release: Callable[[], None] | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.repository = repository
-        self.run_lock = run_lock
+        self.coordinator = ExecutionCoordinator.wrap(run_lock)
+        self.run_lock = self.coordinator.lock
         self.get_config = get_config
         self.refresh_config = refresh_config
         self.summary_store = summary_store or RunSummaryStore()
@@ -82,10 +85,11 @@ class QueryService:
         self.provider_query_timeout_seconds = provider_query_timeout_seconds
         self.last_run_summary: dict[str, Any] = self.summary_store.get()
         self._cancel_event = threading.Event()
+        self.airchina_session_release = airchina_session_release
         self.before_airchina_fresh_query = None
 
     def request_cancel(self) -> bool:
-        if not self.run_lock.locked():
+        if not self.coordinator.locked():
             return False
         self._cancel_event.set()
         return True
@@ -123,28 +127,25 @@ class QueryService:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
-        if not _lock_held and not self.run_lock.acquire(blocking=False):
-            return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
-
-        try:
-            self.refresh_config()
-            config = self.get_config()
-            if provider_filter and not self._provider_has_handler(provider_filter):
-                return {"running": False, "saved": 0, "errors": [f"Unknown provider: {provider_filter}"]}
-            self._set_summary({"running": True, "saved": 0, "errors": []})
-            return await self._query_routes(
-                config.routes,
-                provider_filter=provider_filter,
-                backend_override=backend_override,
-            )
-        except Exception as exc:
-            self._finish_with_setup_error(exc)
-            raise
-        finally:
-            if not _lock_held:
-                self.run_lock.release()
+        with self.coordinator.admit("query", lease=lease) as admission:
+            if admission is None:
+                return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
+            try:
+                self.refresh_config()
+                config = self.get_config()
+                if provider_filter and not self._provider_has_handler(provider_filter):
+                    return {"running": False, "saved": 0, "errors": [f"Unknown provider: {provider_filter}"]}
+                self._set_summary({"running": True, "saved": 0, "errors": []})
+                return await self._query_routes(
+                    config.routes,
+                    provider_filter=provider_filter,
+                    backend_override=backend_override,
+                )
+            except Exception as exc:
+                self._finish_with_setup_error(exc)
+                raise
 
     async def inspect_airchina_experiment(
         self, route, *, flight_no, progress, manual_handler, cancel_event,
@@ -319,31 +320,28 @@ class QueryService:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
-        if not _lock_held and not self.run_lock.acquire(blocking=False):
-            return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
-
-        try:
-            self.refresh_config()
-            config = self.get_config()
-            if provider_filter and not self._provider_has_handler(provider_filter):
-                return {"running": False, "saved": 0, "errors": [f"Unknown provider: {provider_filter}"]}
-            route = next((item for item in config.routes if item.route_key == route_key), None)
-            if route is None:
-                return {"running": False, "saved": 0, "errors": [f"Route not found: {route_key}"]}
-            self._set_summary({"running": True, "saved": 0, "errors": []})
-            return await self._query_routes(
-                [route],
-                provider_filter=provider_filter,
-                backend_override=backend_override,
-            )
-        except Exception as exc:
-            self._finish_with_setup_error(exc)
-            raise
-        finally:
-            if not _lock_held:
-                self.run_lock.release()
+        with self.coordinator.admit("route_query", lease=lease) as admission:
+            if admission is None:
+                return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
+            try:
+                self.refresh_config()
+                config = self.get_config()
+                if provider_filter and not self._provider_has_handler(provider_filter):
+                    return {"running": False, "saved": 0, "errors": [f"Unknown provider: {provider_filter}"]}
+                route = next((item for item in config.routes if item.route_key == route_key), None)
+                if route is None:
+                    return {"running": False, "saved": 0, "errors": [f"Route not found: {route_key}"]}
+                self._set_summary({"running": True, "saved": 0, "errors": []})
+                return await self._query_routes(
+                    [route],
+                    provider_filter=provider_filter,
+                    backend_override=backend_override,
+                )
+            except Exception as exc:
+                self._finish_with_setup_error(exc)
+                raise
 
     async def run_route_group_once(
         self,
@@ -351,43 +349,40 @@ class QueryService:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
-        if not _lock_held and not self.run_lock.acquire(blocking=False):
-            return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
-
-        try:
-            self.refresh_config()
-            config = self.get_config()
-            if provider_filter and not self._provider_has_handler(provider_filter):
-                return {"running": False, "saved": 0, "errors": [f"Unknown provider: {provider_filter}"]}
-            routes = [route for route in config.routes if route.group_id == group_id]
-            if not routes:
-                return {"running": False, "saved": 0, "errors": [f"Route group not found: {group_id}"]}
-            self._set_summary({"running": True, "saved": 0, "errors": []})
-            return await self._query_routes(
-                routes,
-                provider_filter=provider_filter,
-                backend_override=backend_override,
-            )
-        except Exception as exc:
-            self._finish_with_setup_error(exc)
-            raise
-        finally:
-            if not _lock_held:
-                self.run_lock.release()
+        with self.coordinator.admit("route_group_query", lease=lease) as admission:
+            if admission is None:
+                return {"running": True, "saved": 0, "errors": ["A query run is already in progress."]}
+            try:
+                self.refresh_config()
+                config = self.get_config()
+                if provider_filter and not self._provider_has_handler(provider_filter):
+                    return {"running": False, "saved": 0, "errors": [f"Unknown provider: {provider_filter}"]}
+                routes = [route for route in config.routes if route.group_id == group_id]
+                if not routes:
+                    return {"running": False, "saved": 0, "errors": [f"Route group not found: {group_id}"]}
+                self._set_summary({"running": True, "saved": 0, "errors": []})
+                return await self._query_routes(
+                    routes,
+                    provider_filter=provider_filter,
+                    backend_override=backend_override,
+                )
+            except Exception as exc:
+                self._finish_with_setup_error(exc)
+                raise
 
     def run_once_blocking(
         self,
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         return asyncio.run(self.run_once(
             provider_filter=provider_filter,
             backend_override=backend_override,
-            _lock_held=_lock_held,
+            lease=lease,
         ))
 
     def run_route_once_blocking(
@@ -396,14 +391,14 @@ class QueryService:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         return asyncio.run(
             self.run_route_once(
                 route_key=route_key,
                 provider_filter=provider_filter,
                 backend_override=backend_override,
-                _lock_held=_lock_held,
+                lease=lease,
             )
         )
 
@@ -413,14 +408,14 @@ class QueryService:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         return asyncio.run(
             self.run_route_group_once(
                 group_id=group_id,
                 provider_filter=provider_filter,
                 backend_override=backend_override,
-                _lock_held=_lock_held,
+                lease=lease,
             )
         )
 
@@ -695,8 +690,9 @@ class QueryService:
                     120.0,
                     min(240.0, self._provider_query_timeout_seconds(config, provider_cfg, backend_override="chrome")),
                 )
-                if callable(self.before_airchina_fresh_query):
-                    await asyncio.to_thread(self.before_airchina_fresh_query)
+                release_session = self.airchina_session_release or self.before_airchina_fresh_query
+                if callable(release_session):
+                    await asyncio.to_thread(release_session)
                 report = await self.inspect_airchina_experiment(
                     route,
                     flight_no=None,

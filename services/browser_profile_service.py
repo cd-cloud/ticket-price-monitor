@@ -3,7 +3,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from core.config_manager import AppConfig
 from core.data_storage import PriceRepository
@@ -11,10 +11,16 @@ from core.private_files import ensure_private_directory
 
 
 class BrowserProfileService:
-    def __init__(self, *, config: AppConfig, repository: PriceRepository) -> None:
+    def __init__(
+        self,
+        *,
+        config: AppConfig,
+        repository: PriceRepository,
+        airchina_session_active: Callable[[], bool] | None = None,
+    ) -> None:
         self.config = config
         self.repository = repository
-        self.airchina_session_active = None
+        self.airchina_session_active = airchina_session_active
 
     def refresh_config(self, config: AppConfig) -> None:
         self.config = config

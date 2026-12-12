@@ -357,6 +357,17 @@ class ExperimentalQueryService:
     def session_status(self):
         return self.experimental_sessions.status()
 
+    def release_idle_browser_session(self) -> None:
+        self._session_runner.close_idle()
+        self.experimental_sessions.mark_closed()
+
+    def has_active_browser_session(self) -> bool:
+        try:
+            state = str(self._session_runner.snapshot().get("state") or "")
+            return state in {"opening", "in_use", "retained", "ready"}
+        except Exception:
+            return False
+
     def prepare_browser_session(self, *, restore=False):
         return self.experimental_sessions.prepare(restore=restore)
 

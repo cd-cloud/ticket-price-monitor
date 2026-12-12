@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from services.browser_profile_service import BrowserProfileService
+from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
 from core.config_manager import ConfigManager
 from web.dashboard_builder import build_dashboard_payload, parse_json_field, safe_float
 from core.data_storage import PriceRepository
@@ -102,36 +103,26 @@ class FlightPriceApplication:
         self.repository = PriceRepository(self.config.database_path)
         self.repository.initialize()
         self.report_service = ReportService(config=self.config, repository=self.repository)
-        self.browser_profile_service = BrowserProfileService(config=self.config, repository=self.repository)
-        self._run_lock = threading.Lock()
-        self._background_dispatch_lock = threading.Lock()
-        self._background_query_active = False
+        self.coordinator = ExecutionCoordinator()
+        self._run_lock = self.coordinator.lock
+        self.browser_profile_service = BrowserProfileService(
+            config=self.config,
+            repository=self.repository,
+            airchina_session_active=lambda: self.experimental_queries.has_active_browser_session(),
+        )
         self.run_summary = RunSummaryStore()
         self.query_service = QueryService(
             config_manager=self.config_manager,
             repository=self.repository,
-            run_lock=self._run_lock,
+            run_lock=self.coordinator,
             get_config=lambda: self.config,
             refresh_config=self.refresh_config,
             summary_store=self.run_summary,
+            airchina_session_release=lambda: self.experimental_queries.release_idle_browser_session(),
         )
         self.experimental_queries = ExperimentalQueryService(
-            query_service=self.query_service, repository=self.repository, run_lock=self._run_lock,
+            query_service=self.query_service, repository=self.repository, run_lock=self.coordinator,
         )
-
-        def _release_idle_airchina_session() -> None:
-            self.experimental_queries._session_runner.close_idle()
-            self.experimental_queries.experimental_sessions.mark_closed()
-
-        def _airchina_session_active() -> bool:
-            try:
-                state = str(self.experimental_queries._session_runner.snapshot().get("state") or "")
-                return state in {"opening", "in_use", "retained", "ready"}
-            except Exception:
-                return False
-
-        self.query_service.before_airchina_fresh_query = _release_idle_airchina_session
-        self.browser_profile_service.airchina_session_active = _airchina_session_active
         self.auto_query_worker = AutoQueryWorker(
             self,
             interval_hours=self.AUTO_QUERY_INTERVAL_HOURS,
@@ -149,7 +140,7 @@ class FlightPriceApplication:
             config=self.config,
             config_manager=self.config_manager,
             repository=self.repository,
-            run_lock=self._run_lock,
+            run_lock=self.coordinator,
             safe_batch_size=self.TAIL_DISCOVERY_SAFE_BATCH_SIZE,
             on_finished=self._mark_run_summary_finished,
         )
@@ -250,12 +241,12 @@ class FlightPriceApplication:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         return self.query_service.run_once_blocking(
             provider_filter=provider_filter,
             backend_override=backend_override,
-            _lock_held=_lock_held,
+            lease=lease,
         )
 
     def run_route_once_blocking(
@@ -264,13 +255,13 @@ class FlightPriceApplication:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         return self.query_service.run_route_once_blocking(
             route_key=route_key,
             provider_filter=provider_filter,
             backend_override=backend_override,
-            _lock_held=_lock_held,
+            lease=lease,
         )
 
     def run_route_group_once_blocking(
@@ -279,13 +270,13 @@ class FlightPriceApplication:
         provider_filter: str | None = None,
         backend_override: str | None = None,
         *,
-        _lock_held: bool = False,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         return self.query_service.run_route_group_once_blocking(
             group_id=group_id,
             provider_filter=provider_filter,
             backend_override=backend_override,
-            _lock_held=_lock_held,
+            lease=lease,
         )
 
     async def run_tail_discovery(
@@ -536,33 +527,26 @@ class FlightPriceApplication:
         return self.query_service.request_cancel()
 
     def is_query_busy(self) -> bool:
-        return self._background_query_active or self._run_lock.locked()
+        return self.coordinator.is_busy()
 
-    def try_claim_background_query(self) -> bool:
-        with self._background_dispatch_lock:
-            if self.is_query_busy() or not self._run_lock.acquire(blocking=False):
-                return False
-            self._background_query_active = True
-            self._background_lock_claimed = True
-            return True
+    def try_claim_background_query(self, owner: str = "background_query") -> ExecutionLease | None:
+        if self.is_query_busy():
+            return None
+        return self.coordinator.try_acquire(owner)
 
-    def release_background_query(self) -> None:
-        with self._background_dispatch_lock:
-            claimed = getattr(self, "_background_lock_claimed", False)
-            self._background_lock_claimed = False
-            self._background_query_active = False
-            if claimed and self._run_lock.locked():
-                self._run_lock.release()
+    def release_background_query(self, lease: ExecutionLease | None = None) -> None:
+        if lease is not None:
+            lease.release()
+        else:
+            self.coordinator.release_current_lease()
 
     def _profile_maintenance(self, provider_name: str, operation) -> dict[str, Any]:
         if provider_name == "airchina":
             return self.experimental_queries.without_browser_session(operation)
-        if not self._run_lock.acquire(blocking=False):
-            raise RuntimeError("已有查询正在运行，请先结束任务。")
-        try:
+        with self.coordinator.admit("profile_maintenance") as admission:
+            if admission is None:
+                raise RuntimeError("已有查询正在运行，请先结束任务。")
             return operation()
-        finally:
-            self._run_lock.release()
 
     def open_browser_profile(self, provider_name: str, *, profile: str | None = None) -> dict[str, Any]:
         return self._profile_maintenance(

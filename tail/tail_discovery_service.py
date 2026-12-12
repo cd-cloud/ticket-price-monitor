@@ -13,6 +13,7 @@ from typing import Any, AsyncIterator, Callable
 
 from core.config_manager import AppConfig, ConfigManager
 from core.data_storage import PriceRepository
+from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
 from tail.tail_service import (
     OPEN_DESTINATION,
     build_tail_request_queue,
@@ -54,22 +55,18 @@ class TailDiscoveryService:
         self.config = config
         self.config_manager = config_manager
         self.repository = repository
-        self.run_lock = run_lock
+        self.coordinator = ExecutionCoordinator.wrap(run_lock)
+        self.run_lock = self.coordinator.lock
         self.queue_file = queue_file
         self.safe_batch_size = safe_batch_size
 
     async def run(self, payload: dict[str, Any], progress_callback=None, cancel_checker=None,
-                  verification_continue_checker=None) -> dict[str, Any]:
-        # Validate before acquiring the lock; every acquired lock has a finally.
+                  verification_continue_checker=None, *, lease: ExecutionLease | None = None) -> dict[str, Any]:
         request = normalize_tail_discovery_request(payload)
-        lock_claimed = bool(payload.get("_run_lock_claimed"))
-        if not lock_claimed and not self.run_lock.acquire(blocking=False):
-            raise RuntimeError("A query run is already in progress.")
-        try:
+        with self.coordinator.admit("tail_discovery", lease=lease) as admission:
+            if admission is None:
+                raise RuntimeError("A query run is already in progress.")
             return await self._run(request, payload, progress_callback, cancel_checker, verification_continue_checker)
-        finally:
-            if not lock_claimed:
-                self.run_lock.release()
 
     async def _run(self, request, payload, progress_callback, cancel_checker, verification_continue_checker):
         started = monotonic()

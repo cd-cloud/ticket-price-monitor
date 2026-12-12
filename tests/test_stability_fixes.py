@@ -24,6 +24,7 @@ from providers import ctrip, ctrip_itinerary, ctrip_network_parser
 from providers.ctrip_tail_runner import CtripTailDiscoveryRunner, _TailUserCancelled
 from scheduling.auto_worker import AutoQueryWorker
 from services.app_service import FlightPriceApplication, PrivateRotatingFileHandler, configure_logging
+from services.execution_coordinator import ExecutionCoordinator
 from services.query_service import QueryService, _RunCancelled
 from services.report_service import ReportService
 from tail.tail_jobs import TailDiscoveryJobManager
@@ -775,6 +776,58 @@ class LogAndReportHardeningTests(unittest.TestCase):
             markdown = Path(paths["markdown_path"]).read_text(encoding="utf-8")
             self.assertIn(route_a.route_key, markdown)
             self.assertNotIn(route_b.route_key, markdown)
+
+
+class ExecutionCoordinatorTests(unittest.TestCase):
+    def test_cross_thread_lease_handoff_is_idempotent_and_tracks_owner(self) -> None:
+        coordinator = ExecutionCoordinator()
+        lease = coordinator.try_acquire("dispatcher")
+        self.assertIsNotNone(lease)
+        self.assertTrue(coordinator.is_busy())
+        self.assertEqual("dispatcher", coordinator.active_owner())
+        self.assertIsNone(coordinator.try_acquire("competitor"))
+
+        observed: list[str] = []
+
+        def worker():
+            with lease:
+                with coordinator.admit("worker", lease=lease) as admission:
+                    self.assertIs(admission, lease)
+                    observed.append(coordinator.active_owner())
+                lease.release()  # second release must be a safe no-op
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(timeout=3)
+        self.assertEqual(["dispatcher"], observed)
+        self.assertFalse(coordinator.is_busy())
+        self.assertIsNone(coordinator.active_owner())
+        self.assertIsNotNone(coordinator.try_acquire("next"))
+
+    def test_tail_submit_payload_stays_pure_json_without_lock_flags(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_app_config(config_path, Path(tmp_dir))
+            app = FlightPriceApplication(ConfigManager(config_path=config_path))
+            gate = threading.Event()
+
+            async def fake_run(_service, _request, _payload, *_args, **_kwargs):
+                await asyncio.to_thread(gate.wait, 2)
+                return {"running": False, "saved": 0, "errors": [], "results": []}
+
+            with patch("tail.tail_discovery_service.TailDiscoveryService._run", new=fake_run):
+                job = app.submit_tail_discovery({
+                    "provider": "ctrip", "origin": "SHA", "transfer": "PEK",
+                    "departure_date": FUTURE_DATE, "candidates": ["KMG"],
+                })
+                self.assertNotIn("_run_lock_claimed", job["payload"])
+                self.assertEqual("tail_discovery", app.coordinator.active_owner())
+                gate.set()
+                for _ in range(50):
+                    if app.tail_discovery_job(job["job_id"])["status"] == "finished":
+                        break
+                    time.sleep(0.02)
+            self.assertFalse(app.is_query_busy())
 
 
 if __name__ == "__main__":

@@ -395,23 +395,23 @@ def create_app(config_path: str | None = None) -> FastAPI:
             routes = service.list_routes()
             if provider and not any(provider in (route.get("providers") or []) for route in routes):
                 raise HTTPException(status_code=404, detail="Provider not found in routes")
-            if not service.try_claim_background_query():
+            lease = service.try_claim_background_query("run_once")
+            if lease is None:
                 raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
 
             def run_and_report() -> None:
-                try:
-                    result = service.run_once_blocking(provider, _lock_held=True)
-                    if not (isinstance(result, dict) and result.get("running")):
-                        service.report()
-                except Exception:
-                    LOGGER.exception("background run-once query failed: provider=%s", provider)
-                finally:
-                    service.release_background_query()
+                with lease:
+                    try:
+                        result = service.run_once_blocking(provider, lease=lease)
+                        if not (isinstance(result, dict) and result.get("running")):
+                            service.report()
+                    except Exception:
+                        LOGGER.exception("background run-once query failed: provider=%s", provider)
 
             try:
                 asyncio.create_task(asyncio.to_thread(run_and_report))
             except Exception:
-                service.release_background_query()
+                lease.release()
                 raise
             return {"running": True, "saved": 0, "errors": [], "provider": provider}
         except HTTPException:
@@ -427,23 +427,23 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="Route not found")
             if provider and provider not in (route.get("providers") or []):
                 raise HTTPException(status_code=404, detail="Provider not found in route")
-            if not service.try_claim_background_query():
+            lease = service.try_claim_background_query("run_route_once")
+            if lease is None:
                 raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
 
             def run_and_report() -> None:
-                try:
-                    result = service.run_route_once_blocking(route_key, provider, _lock_held=True)
-                    if not (isinstance(result, dict) and result.get("running")):
-                        service.report()
-                except Exception:
-                    LOGGER.exception("background route query failed: route_key=%s provider=%s", route_key, provider)
-                finally:
-                    service.release_background_query()
+                with lease:
+                    try:
+                        result = service.run_route_once_blocking(route_key, provider, lease=lease)
+                        if not (isinstance(result, dict) and result.get("running")):
+                            service.report()
+                    except Exception:
+                        LOGGER.exception("background route query failed: route_key=%s provider=%s", route_key, provider)
 
             try:
                 asyncio.create_task(asyncio.to_thread(run_and_report))
             except Exception:
-                service.release_background_query()
+                lease.release()
                 raise
             return {"running": True, "saved": 0, "errors": [], "route_key": route_key, "provider": provider}
         except HTTPException:
@@ -459,27 +459,27 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="Route group not found")
             if provider and not any(provider in (route.get("providers") or []) for route in routes):
                 raise HTTPException(status_code=404, detail="Provider not found in route group")
-            if not service.try_claim_background_query():
+            lease = service.try_claim_background_query("run_route_group_once")
+            if lease is None:
                 raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
 
             def run_and_report() -> None:
-                try:
-                    result = service.run_route_group_once_blocking(group_id, provider, _lock_held=True)
-                    if not (isinstance(result, dict) and result.get("running")):
-                        service.report()
-                except Exception:
-                    LOGGER.exception(
-                        "background route group query failed: group_id=%s provider=%s",
-                        group_id,
-                        provider,
-                    )
-                finally:
-                    service.release_background_query()
+                with lease:
+                    try:
+                        result = service.run_route_group_once_blocking(group_id, provider, lease=lease)
+                        if not (isinstance(result, dict) and result.get("running")):
+                            service.report()
+                    except Exception:
+                        LOGGER.exception(
+                            "background route group query failed: group_id=%s provider=%s",
+                            group_id,
+                            provider,
+                        )
 
             try:
                 asyncio.create_task(asyncio.to_thread(run_and_report))
             except Exception:
-                service.release_background_query()
+                lease.release()
                 raise
             return {
                 "running": True,

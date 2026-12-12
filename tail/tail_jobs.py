@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from core.data_storage import PriceRepository
 from providers.response_capture import sanitize_payload_urls, sanitize_sensitive_text
+from services.execution_coordinator import ExecutionLease
 
 
 LOGGER = logging.getLogger(__name__)
@@ -79,7 +80,7 @@ class TailDiscoveryJobManager:
     def _safe_job(job: dict[str, Any] | None) -> dict[str, Any] | None:
         return sanitize_payload_urls(deepcopy(job)) if job else job
 
-    def submit(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def submit(self, payload: dict[str, Any], *, lease: ExecutionLease | None = None) -> dict[str, Any]:
         payload = sanitize_payload_urls(dict(payload))
         job_id = uuid.uuid4().hex[:12]
         job = {
@@ -113,8 +114,13 @@ class TailDiscoveryJobManager:
                 self._jobs.pop(job_id, None)
                 raise
 
-        worker = threading.Thread(target=self._run_job, args=(job_id, payload), daemon=True)
-        worker.start()
+        worker = threading.Thread(target=self._run_job, args=(job_id, payload, lease), daemon=True)
+        try:
+            worker.start()
+        except BaseException:
+            if lease is not None:
+                lease.release()
+            raise
         return self.get(job_id)
 
     def get(self, job_id: str) -> dict[str, Any]:
@@ -293,7 +299,7 @@ class TailDiscoveryJobManager:
             self._persist(job)
             return True
 
-    def _run_job(self, job_id: str, payload: dict[str, Any]) -> None:
+    def _run_job(self, job_id: str, payload: dict[str, Any], lease: ExecutionLease | None = None) -> None:
         self._update(
             job_id,
             status="running",
@@ -317,13 +323,24 @@ class TailDiscoveryJobManager:
                 lambda: self._is_cancel_requested(job_id),
                 lambda: self._consume_continue_requested(job_id),
             ]
+            runner_kwargs: dict[str, Any] = {}
             try:
-                parameters = inspect.signature(self._runner).parameters.values()
+                signature = inspect.signature(self._runner)
+                parameters = list(signature.parameters.values())
                 accepts_varargs = any(item.kind == inspect.Parameter.VAR_POSITIONAL for item in parameters)
-                max_args = 4 if accepts_varargs else len(inspect.signature(self._runner).parameters)
+                positional = [
+                    item for item in parameters
+                    if item.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                max_args = 4 if accepts_varargs else len(positional)
+                if lease is not None and (
+                    "lease" in signature.parameters
+                    or any(item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters)
+                ):
+                    runner_kwargs["lease"] = lease
             except Exception:
                 max_args = 4
-            result = self._runner(*runner_args[:max_args])
+            result = self._runner(*runner_args[:max_args], **runner_kwargs)
             progress = result.get("progress") or result.get("report") or {
                 "stage": "finished",
                 "message": "任务结束。",
@@ -370,3 +387,6 @@ class TailDiscoveryJobManager:
                     "message": safe_error,
                 },
             )
+        finally:
+            if lease is not None:
+                lease.release()

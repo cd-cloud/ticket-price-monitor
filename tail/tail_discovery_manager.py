@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from core.config_manager import AppConfig, ConfigManager
 from core.data_storage import PriceRepository
+from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
 from tail.tail_discovery import (
     AIRLINE_TAIL_DEFAULTS,
     ALL_DOMESTIC_TAIL_CODES,
@@ -35,7 +36,8 @@ class TailDiscoveryManager:
         self.config = config
         self.config_manager = config_manager
         self.repository = repository
-        self.run_lock = run_lock
+        self.coordinator = ExecutionCoordinator.wrap(run_lock)
+        self.run_lock = self.coordinator.lock
         self.safe_batch_size = safe_batch_size
         self.on_finished = on_finished
         self.tail_queue_file = self.config.runtime_dir / "tail_discovery_queue.json"
@@ -47,17 +49,16 @@ class TailDiscoveryManager:
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
         cancel_checker: Callable[[], bool] | None = None,
         verification_continue_checker: Callable[[], bool] | None = None,
+        *,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
-        try:
-            return self.run_tail_discovery_blocking(
-                payload,
-                progress_callback=progress_callback,
-                cancel_checker=cancel_checker,
-                verification_continue_checker=verification_continue_checker,
-            )
-        finally:
-            if payload.get("_run_lock_claimed"):
-                self.run_lock.release()
+        return self.run_tail_discovery_blocking(
+            payload,
+            progress_callback=progress_callback,
+            cancel_checker=cancel_checker,
+            verification_continue_checker=verification_continue_checker,
+            lease=lease,
+        )
 
     def refresh_config(self, config: AppConfig) -> None:
         self.config = config
@@ -76,6 +77,8 @@ class TailDiscoveryManager:
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
         cancel_checker: Callable[[], bool] | None = None,
         verification_continue_checker: Callable[[], bool] | None = None,
+        *,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         service = TailBatchRunner(self) if payload.get("provider") == "both" else self.make_service()
         summary = await service.run(
@@ -83,6 +86,7 @@ class TailDiscoveryManager:
             progress_callback=progress_callback,
             cancel_checker=cancel_checker,
             verification_continue_checker=verification_continue_checker,
+            lease=lease,
         )
         if not summary.get("running") and self.on_finished:
             self.on_finished(int(summary.get("saved", 0) or 0), list(summary.get("errors") or []))
@@ -94,6 +98,8 @@ class TailDiscoveryManager:
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
         cancel_checker: Callable[[], bool] | None = None,
         verification_continue_checker: Callable[[], bool] | None = None,
+        *,
+        lease: ExecutionLease | None = None,
     ) -> dict[str, Any]:
         return asyncio.run(
             self.run_tail_discovery(
@@ -101,6 +107,7 @@ class TailDiscoveryManager:
                 progress_callback=progress_callback,
                 cancel_checker=cancel_checker,
                 verification_continue_checker=verification_continue_checker,
+                lease=lease,
             )
         )
 
@@ -141,12 +148,13 @@ class TailDiscoveryManager:
         return self._submit_with_run_lock(payload)
 
     def _submit_with_run_lock(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if not self.run_lock.acquire(blocking=False):
+        lease = self.coordinator.try_acquire("tail_discovery")
+        if lease is None:
             raise RuntimeError("已有查询正在运行，请稍后再试。")
         try:
-            return self.job_manager.submit({**payload, "_run_lock_claimed": True})
+            return self.job_manager.submit(payload, lease=lease)
         except BaseException:
-            self.run_lock.release()
+            lease.release()
             raise
 
     def _submit_batch(self, payload, *, source=None, action=None):

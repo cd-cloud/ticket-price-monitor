@@ -4,6 +4,7 @@ import threading
 from copy import deepcopy
 
 from tail.tail_jobs import now_iso, TailDiscoveryJobManager
+from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
 
 
 PROVIDERS = ("ctrip", "feizhu")
@@ -33,13 +34,19 @@ class TailBatchRunner:
         self.repo = manager.repository
 
     async def run(self, payload, progress_callback=None, cancel_checker=None,
-                  verification_continue_checker=None):
+                  verification_continue_checker=None, *, lease: ExecutionLease | None = None):
         plans = payload.get("_batch_children")
         if not payload.get("_job_id") or not isinstance(plans, list) or len(plans) != 2:
             raise ValueError("联合查询需要通过 submit_tail_discovery 创建父任务。")
-        lock_claimed = bool(payload.get("_run_lock_claimed"))
-        if not lock_claimed and not self.manager.run_lock.acquire(blocking=False):
-            raise RuntimeError("已有查询正在运行，请稍后再试。")
+        admission_context = ExecutionCoordinator.wrap(self.manager.run_lock).admit("tail_batch", lease=lease)
+        with admission_context as admission:
+            if admission is None:
+                raise RuntimeError("已有查询正在运行，请稍后再试。")
+            return await self._run_admitted(payload, progress_callback, cancel_checker, verification_continue_checker)
+
+    async def _run_admitted(self, payload, progress_callback=None, cancel_checker=None,
+                            verification_continue_checker=None):
+        plans = payload["_batch_children"]
         children = {}
 
         def snapshot(child):
@@ -179,5 +186,3 @@ class TailBatchRunner:
                     task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
-            if not lock_claimed:
-                self.manager.run_lock.release()
