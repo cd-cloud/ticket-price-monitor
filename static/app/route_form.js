@@ -279,6 +279,89 @@ export function syncRouteResetButton() {
   resetBtn.hidden = !editing && !hasInput;
 }
 
+let activeTripMode = "one_way";
+
+export function currentTripMode() {
+  const routeType = document.getElementById("routeTypeSelect")?.value || "one_way";
+  if (routeType === "multi_city") return "multi_city";
+  const returnValue = document.getElementById("returnDateInput")?.value || "";
+  if (returnValue) {
+    activeTripMode = "round_trip";
+    return "round_trip";
+  }
+  return activeTripMode === "round_trip" ? "round_trip" : "one_way";
+}
+
+export function syncTripModeUI() {
+  const mode = currentTripMode();
+  const typeSelect = document.getElementById("routeTypeSelect");
+  const returnField = document.getElementById("returnDateField");
+  const returnInput = document.getElementById("returnDateInput");
+  if (returnField) returnField.hidden = mode !== "round_trip";
+  if (returnInput) returnInput.required = mode === "round_trip";
+  document.querySelectorAll("[data-trip-mode]").forEach((btn) => {
+    const active = btn.dataset.tripMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+    if (btn.dataset.tripMode === "multi_city") btn.disabled = Boolean(typeSelect?.disabled);
+  });
+}
+
+export function setTripMode(mode) {
+  const typeSelect = document.getElementById("routeTypeSelect");
+  if (!typeSelect || typeSelect.disabled) return;
+  const returnInput = document.getElementById("returnDateInput");
+  if (mode === "multi_city") {
+    typeSelect.value = "multi_city";
+  } else {
+    activeTripMode = mode === "round_trip" ? "round_trip" : "one_way";
+    typeSelect.value = "one_way";
+    if (mode === "one_way" && returnInput) returnInput.value = "";
+  }
+  syncRouteTypeMode();
+  if (mode === "round_trip" && returnInput) {
+    const departure = document.getElementById("departureDateInput");
+    if (departure?.value && !returnInput.value) {
+      returnInput.value = shiftDateInputValue(departure.value, 3);
+      syncRoundTripDateBounds("return");
+      syncProviderCapabilities();
+    }
+  }
+}
+
+export function applyQuickDepartureDate(offsetDays) {
+  const departure = document.getElementById("departureDateInput");
+  if (!departure) return;
+  const base = new Date();
+  base.setDate(base.getDate() + Number(offsetDays || 1));
+  departure.value = formatDateInputValue(base);
+  if (currentTripMode() === "round_trip") {
+    const returnInput = document.getElementById("returnDateInput");
+    if (returnInput) {
+      const minReturn = shiftDateInputValue(departure.value, 1);
+      if (!returnInput.value || returnInput.value < minReturn) {
+        returnInput.value = shiftDateInputValue(departure.value, 3);
+      }
+    }
+  }
+  syncRoundTripDateBounds("departure");
+  syncRouteResetButton();
+  syncProviderCapabilities();
+}
+
+export function swapRouteAirports() {
+  const origin = document.getElementById("originInput");
+  const destination = document.getElementById("destinationInput");
+  if (!origin || !destination || origin.disabled || destination.disabled) return;
+  const previousOrigin = origin.value;
+  origin.value = destination.value;
+  destination.value = previousOrigin;
+  origin.dispatchEvent(new Event("input", { bubbles: true }));
+  destination.dispatchEvent(new Event("input", { bubbles: true }));
+  syncAirportInputDisplays();
+  syncRouteResetButton();
+}
+
 export function syncRouteTypeMode() {
   const isMultiCity = document.getElementById("routeTypeSelect").value === "multi_city";
   const groupFieldset = document.querySelector(".route-group-fieldset");
@@ -312,6 +395,7 @@ export function syncRouteTypeMode() {
   syncProviderCapabilities();
   renderRouteExpansionPreview();
   syncRouteResetButton();
+  syncTripModeUI();
 }
 
 export function syncRouteGroupToggleState() {
@@ -352,7 +436,6 @@ export function updateRouteFormEditingBanner(label = "") {
 export function showSavedRouteNextSteps() {
   const nextSteps = document.getElementById("routeSavedNextSteps");
   if (nextSteps) nextSteps.hidden = false;
-  notifyComplete("航线已保存，可前往查询任务获取首次报价");
 }
 
 export function syncAirportInputDisplays() {
@@ -365,6 +448,7 @@ export function syncAirportInputDisplays() {
 }
 
 export function resetRouteForm() {
+  activeTripMode = "one_way";
   document.getElementById("routeForm").reset();
   document.getElementById("previousRouteKey").value = "";
   document.getElementById("previousGroupId").value = "";

@@ -42,31 +42,44 @@
             <input type="hidden" id="previousGroupId" />
             <input type="hidden" id="singleMemberGroupId" />
 
-            <label>
-              行程类型
-              <select id="routeTypeSelect" name="route_type">
+            <div class="span-2 trip-mode-bar" role="group" aria-label="行程类型">
+              <div class="trip-mode-segments">
+                <button type="button" class="trip-mode-btn active" data-trip-mode="one_way" aria-pressed="true">单程</button>
+                <button type="button" class="trip-mode-btn" data-trip-mode="round_trip" aria-pressed="false">往返</button>
+                <button type="button" class="trip-mode-btn" data-trip-mode="multi_city" aria-pressed="false">多程</button>
+              </div>
+              <select id="routeTypeSelect" name="route_type" class="sr-only" aria-label="行程类型">
                 <option value="one_way">单程/往返</option>
                 <option value="multi_city">多程</option>
               </select>
-            </label>
+            </div>
 
-            <label data-single-route-field data-base-location-field>
-              出发地
-              <input id="originInput" name="origin" data-airport-input placeholder="如 北京 / PEK" autocomplete="off" required />
-            </label>
+            <div class="span-2 airport-pair-row" data-single-route-field>
+              <label data-base-location-field>
+                出发地
+                <input id="originInput" name="origin" data-airport-input placeholder="如 北京 / PEK" autocomplete="off" required />
+              </label>
+              <button id="swapAirportsBtn" class="airport-swap-btn" type="button" title="交换出发地和目的地" aria-label="交换出发地和目的地">⇄</button>
+              <label data-base-location-field>
+                目的地
+                <input id="destinationInput" name="destination" data-airport-input placeholder="如 上海 / SHA" autocomplete="off" required />
+              </label>
+            </div>
 
-            <label data-single-route-field data-base-location-field>
-              目的地
-              <input id="destinationInput" name="destination" data-airport-input placeholder="如 上海 / SHA" autocomplete="off" required />
-            </label>
+            <div class="date-field-group" data-single-route-field>
+              <label>
+                出发日期
+                <input id="departureDateInput" name="departure_date" type="date" required />
+              </label>
+              <div class="quick-date-chips" role="group" aria-label="快捷选择出发日期">
+                <button type="button" class="quick-date-chip" data-date-offset="1">明天</button>
+                <button type="button" class="quick-date-chip" data-date-offset="7">下周</button>
+                <button type="button" class="quick-date-chip" data-date-offset="30">30天后</button>
+              </div>
+            </div>
 
-            <label data-single-route-field>
-              出发日期
-              <input id="departureDateInput" name="departure_date" type="date" required />
-            </label>
-
-            <label data-single-route-field>
-              返回日期（单程留空）
+            <label id="returnDateField" data-single-route-field hidden>
+              返回日期
               <input id="returnDateInput" name="return_date" type="date" />
             </label>
 
@@ -192,6 +205,7 @@
             </details>
           </div>
         </div>
+        <div id="monitorMetrics" class="monitor-metrics" hidden></div>
         <div id="airchinaGateBanner" class="airchina-gate-banner" hidden></div>
         <details id="dashboardOverviewDetails" class="dashboard-overview-details" open hidden>
           <summary id="dashboardOverviewSummary">本轮查询概况</summary>
@@ -222,15 +236,15 @@
           <table>
             <thead>
               <tr>
-                <th>状态</th>
-                <th>平台</th>
-                <th>航线与条件</th>
-                <th>日期</th>
-                <th>最新价格</th>
-                <th>最新查询时间</th>
-                <th>最低价航班</th>
-                <th>自动查询</th>
-                <th>操作</th>
+                <th class="col-status">状态</th>
+                <th class="col-provider">平台</th>
+                <th class="col-route">航线与条件</th>
+                <th class="col-date">日期</th>
+                <th class="col-price">最新价格</th>
+                <th class="col-time">最新查询时间</th>
+                <th class="col-flight">最低价航班</th>
+                <th class="col-auto">自动查询</th>
+                <th class="col-actions">操作</th>
               </tr>
             </thead>
             <tbody id="taskTableBody"></tbody>

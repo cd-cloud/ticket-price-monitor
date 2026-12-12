@@ -542,3 +542,104 @@ test('route form locks batch toggle while editing and submits distinct group pay
   assert.equal(sent[3].group_id, 'grp-1');
   assert.ok(!('dissolve_group' in sent[3]));
 });
+
+test('segmented trip mode toggles return field, quick dates adjust return and swap exchanges airports', async () => {
+  const makeInput = (extra = {}) => ({
+    value: '', checked: false, disabled: false, hidden: false, required: false,
+    dataset: {}, attrs: {},
+    classList: {toggle() {}, add() {}, remove() {}},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    dispatchEvent() {},
+    ...extra,
+  });
+  const elements = {
+    routeTypeSelect: makeInput({value: 'one_way'}),
+    returnDateField: makeInput({hidden: true}),
+    returnDateInput: makeInput({min: '', max: ''}),
+    departureDateInput: makeInput({min: '', max: ''}),
+    originInput: makeInput({value: 'PEK'}),
+    destinationInput: makeInput({value: 'SHA'}),
+    originOptionsInput: makeInput(),
+    destinationOptionsInput: makeInput(),
+    multiCityBuilder: makeInput({hidden: true}),
+  };
+  const modeBtns = ['one_way', 'round_trip', 'multi_city'].map(mode => makeInput({dataset: {tripMode: mode}}));
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
+    document: {
+      getElementById: id => elements[id] || null,
+      querySelectorAll: sel => sel === '[data-trip-mode]' ? modeBtns : [],
+      querySelector: () => null,
+    },
+  }, ['app/store.js', 'app/route_form.js']);
+
+  vm.runInContext('setTripMode("one_way")', ctx);
+  assert.equal(elements.returnDateField.hidden, true);
+  assert.equal(elements.returnDateInput.required, false);
+  assert.equal(modeBtns[0].attrs['aria-pressed'], 'true');
+
+  vm.runInContext('applyQuickDepartureDate(7)', ctx);
+  assert.match(elements.departureDateInput.value, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(elements.returnDateInput.value, '');
+
+  vm.runInContext('setTripMode("round_trip")', ctx);
+  assert.equal(elements.returnDateField.hidden, false);
+  assert.equal(elements.returnDateInput.required, true);
+  assert.ok(elements.returnDateInput.value > elements.departureDateInput.value);
+
+  vm.runInContext('swapRouteAirports()', ctx);
+  assert.equal(elements.originInput.value, 'SHA');
+  assert.equal(elements.destinationInput.value, 'PEK');
+
+  elements.routeTypeSelect.disabled = false;
+  vm.runInContext('setTripMode("one_way")', ctx);
+  assert.equal(elements.returnDateInput.value, '');
+  assert.equal(elements.returnDateField.hidden, true);
+});
+
+test('monitor metrics and task rows surface prominent price, inline sparkline and auto switch', async () => {
+  const metricsEl = {hidden: true, innerHTML: ''};
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
+    document: {
+      getElementById: id => id === 'monitorMetrics' ? metricsEl : null,
+      createElement: () => ({className: '', innerHTML: '', classList: {add() {}}, setAttribute() {}}),
+    },
+  }, ['app/store.js', 'app/common.js', 'app/dashboard.js']);
+  ctx.airportCodeDisplayText = code => String(code || '');
+
+  const tasks = [
+    {
+      status: 'ok', provider: 'ctrip', route_key: 'PEK|SHA|2099-06-01||economy|any|1',
+      route_type: 'one_way', origin: 'PEK', destination: 'SHA', departure_date: '2099-06-01',
+      cabin: 'economy', transfer_policy: 'any', preferred_airlines: [],
+      latest_price: 520, currency: 'CNY', latest_price_delta_direction: 'down', latest_price_delta_amount: -40,
+      target_price: 600, target_price_hit: true, auto_query_enabled: true,
+    },
+    {
+      status: 'ok', provider: 'ctrip', route_key: 'CAN|CTU|2099-06-03||economy|any|1',
+      route_type: 'one_way', origin: 'CAN', destination: 'CTU', departure_date: '2099-06-03',
+      cabin: 'economy', transfer_policy: 'any', preferred_airlines: [],
+      latest_price: 780, currency: 'CNY', auto_query_enabled: false,
+    },
+  ];
+  vm.runInContext(`dashboardState.data.snapshots = ${JSON.stringify([
+    {provider: 'ctrip', route_key: tasks[0].route_key, price: 600, observed_at: '2026-12-10T00:00:00Z'},
+    {provider: 'ctrip', route_key: tasks[0].route_key, price: 560, observed_at: '2026-12-11T00:00:00Z'},
+    {provider: 'ctrip', route_key: tasks[0].route_key, price: 520, observed_at: '2026-12-12T00:00:00Z'},
+  ])}`, ctx);
+
+  vm.runInContext(`renderMonitorMetrics(${JSON.stringify(tasks)})`, ctx);
+  assert.equal(metricsEl.hidden, false);
+  assert.match(metricsEl.innerHTML, /监控航线/);
+  assert.match(metricsEl.innerHTML, /¥520/);
+  assert.match(metricsEl.innerHTML, /目标价达标/);
+
+  const row = vm.runInContext(`renderTaskRow(${JSON.stringify(tasks[0])})`, ctx);
+  assert.match(row.innerHTML, /task-price-amount/);
+  assert.match(row.innerHTML, /task-sparkline down/);
+  assert.match(row.innerHTML, /role="switch" aria-checked="true"/);
+  assert.match(row.innerHTML, /data-task-action="toggle-auto"/);
+});

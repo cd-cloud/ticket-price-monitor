@@ -898,12 +898,87 @@ export function renderTaskErrorSnippet(task) {
 
 export function renderTaskAutoCell(task) {
   if (task.is_expired) return formatAutoQueryStatus(task);
+  const enabled = Boolean(task.auto_query_enabled);
+  const nextText = enabled && task.auto_query_next_run_at
+    ? `<small class="auto-next-time muted" title="${escapeHtml(formatQueryTime(task.auto_query_next_run_at))}">${escapeHtml(formatTimeUntil(task.auto_query_next_run_at))}</small>`
+    : "";
   return `
     <div class="task-auto-cell">
-      ${formatAutoQueryStatus(task)}
-      <button class="ghost compact task-auto-toggle" type="button" data-task-action="toggle-auto" data-key="${escapeHtml(task.route_key)}" data-enabled="${task.auto_query_enabled ? "true" : "false"}">
-        ${task.auto_query_enabled ? "关闭" : "开启"}
+      <button class="auto-switch${enabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${enabled ? "true" : "false"}" aria-label="12小时自动查询" data-task-action="toggle-auto" data-key="${escapeHtml(task.route_key)}" data-enabled="${enabled ? "true" : "false"}">
+        <span class="auto-switch-track" aria-hidden="true"><span class="auto-switch-thumb"></span></span>
+        <span class="auto-switch-label">12h 自动</span>
       </button>
+      ${nextText}
+    </div>
+  `;
+}
+
+export function renderMiniSparkline(task) {
+  const rows = (dashboardState.data.snapshots || []).filter((row) => (
+    row && row.provider === task.provider && row.route_key === task.route_key
+    && row.price !== null && row.price !== undefined && Number.isFinite(Number(row.price))
+  )).sort((a, b) => String(a.observed_at || "").localeCompare(String(b.observed_at || "")));
+  if (rows.length < 2) return "";
+  const prices = rows.map((row) => Number(row.price));
+  const minVal = Math.min(...prices);
+  const maxVal = Math.max(...prices);
+  const span = maxVal - minVal;
+  const points = prices.map((price, idx) => {
+    const x = 3 + (idx / (prices.length - 1)) * 90;
+    const y = span === 0 ? 14 : 24 - ((price - minVal) / span) * 20;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  const lastPoint = points.split(" ").pop();
+  const [lastX, lastY] = lastPoint.split(",");
+  const tone = prices[prices.length - 1] > prices[0] ? "up" : "down";
+  return `
+    <button type="button" class="sparkline-btn" data-task-action="show-detail" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}" title="查看历史价格走势（${rows.length} 次记录）" aria-label="查看历史价格走势">
+      <svg class="task-sparkline ${tone}" viewBox="0 0 96 28" width="96" height="28" aria-hidden="true">
+        <polyline points="${points}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="${lastX}" cy="${lastY}" r="2.6" fill="currentColor" />
+      </svg>
+    </button>
+  `;
+}
+
+export function renderMonitorMetrics(tasks = []) {
+  const container = document.getElementById("monitorMetrics");
+  if (!container) return;
+  const active = (tasks || []).filter((task) => !task.is_expired);
+  if (!tasks.length) {
+    container.hidden = true;
+    container.innerHTML = "";
+    return;
+  }
+  const routeCount = new Set(tasks.map((task) => task.route_key)).size;
+  const autoCount = active.filter((task) => task.auto_query_enabled).length;
+  const priced = active.filter((task) => task.latest_price && String(task.currency || "CNY").toUpperCase() === "CNY");
+  const lowest = priced.length
+    ? priced.reduce((best, task) => Number(task.latest_price) < Number(best.latest_price) ? task : best)
+    : null;
+  const downCount = active.filter((task) => task.latest_price_delta_direction === "down").length;
+  const hitCount = active.filter((task) => task.target_price_hit).length;
+  container.hidden = false;
+  container.innerHTML = `
+    <div class="metric-card">
+      <span class="metric-label">监控航线</span>
+      <strong class="metric-value">${routeCount}</strong>
+      <span class="metric-sub">${autoCount ? `${autoCount} 项已开 12h 自动` : "手动查询模式"}</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-label">当前最低</span>
+      <strong class="metric-value">${lowest ? escapeHtml(formatCurrencyAmount("CNY", lowest.latest_price)) : "—"}</strong>
+      <span class="metric-sub">${lowest ? escapeHtml(taskRouteDisplay(lowest)) : "暂无报价"}</span>
+    </div>
+    <div class="metric-card${downCount ? " metric-positive" : ""}">
+      <span class="metric-label">较上次降价</span>
+      <strong class="metric-value">${downCount}</strong>
+      <span class="metric-sub">${downCount ? "条航线出现下调" : "价格暂无下调"}</span>
+    </div>
+    <div class="metric-card${hitCount ? " metric-positive" : ""}">
+      <span class="metric-label">目标价达标</span>
+      <strong class="metric-value">${hitCount}</strong>
+      <span class="metric-sub">${hitCount ? "已低于设定目标价" : "未设或未达目标价"}</span>
     </div>
   `;
 }
@@ -911,50 +986,56 @@ export function renderTaskAutoCell(task) {
 export function renderTaskRow(task) {
   const row = document.createElement("tr");
   row.setAttribute("role", "row");
-  if (task.target_price_hit) row.className = "target-hit-row";
+  row.className = "task-row";
+  if (task.target_price_hit) row.classList.add("target-hit-row");
   if (task.is_expired) row.classList.add("is-expired");
   const transferPolicy = transferPolicyLabel(task.transfer_policy || "any");
   const airlines = task.preferred_airlines?.length ? task.preferred_airlines.join(", ") : "不限";
   const dateText = taskDateText(task);
   const runDisabled = task.is_expired ? "disabled" : "";
   const runTitle = task.is_expired ? 'title="行程日期已过，请编辑更新日期"' : "";
-  const deleteAction = `<button class="ghost compact danger" type="button" data-task-action="delete-route" data-key="${escapeHtml(task.route_key)}">删除</button>`;
+  const deleteAction = `<button class="ghost compact danger subtle-action" type="button" data-task-action="delete-route" data-key="${escapeHtml(task.route_key)}">删除</button>`;
   const priceContent = task.latest_price
-    ? `<strong>${escapeHtml(formatCurrencyAmount(task.currency, task.latest_price))}</strong>`
+    ? `<strong class="task-price-amount">${escapeHtml(formatCurrencyAmount(task.currency, task.latest_price))}</strong>`
     : (task.last_error && task.stale_latest_price
       ? `<strong class="muted">本次失败</strong><span class="muted stale-price-hint">上次：${escapeHtml(formatCurrencyAmount(task.currency, task.stale_latest_price))}</span>`
-      : "<strong>暂无</strong>");
+      : '<strong class="task-price-amount muted">暂无</strong>');
   row.innerHTML = `
-    <td data-label="状态">${statusBadge(task.status)}</td>
-    <td data-label="平台">${escapeHtml(providerLabel(task.provider))}</td>
-    <td data-label="航线与条件">
+    <td data-label="状态" class="cell-status">${statusBadge(task.status)}</td>
+    <td data-label="平台" class="cell-provider"><span class="provider-tag">${escapeHtml(providerLabel(task.provider))}</span></td>
+    <td data-label="航线与条件" class="cell-route">
       <div class="task-route-main">
         <strong title="${escapeHtml(taskRouteFullDisplay(task))}">${escapeHtml(taskRouteDisplay(task))}</strong>
         <span class="muted task-route-meta">${escapeHtml(taskTripTypeLabel(task))} · ${escapeHtml(cabinLabel(task.cabin))} · ${escapeHtml(transferPolicy)}${airlines !== "不限" ? ` · ${escapeHtml(airlines)}` : ""}${task.group_label ? ` · ${escapeHtml(task.group_label)}` : ""}</span>
         ${renderTaskErrorSnippet(task)}
       </div>
     </td>
-    <td data-label="日期">${escapeHtml(dateText)}</td>
-    <td data-label="最新价格">
+    <td data-label="日期" class="cell-date">${escapeHtml(dateText)}</td>
+    <td data-label="最新价格" class="cell-price">
       <div class="price-cell">
-        ${priceContent}
-        ${renderTaxScopePill(task)}
-        ${renderPriceChangePill(task)}
-        ${renderTargetPricePill(task)}
+        <div class="task-price-main">
+          ${priceContent}
+          ${renderMiniSparkline(task)}
+        </div>
+        <div class="task-price-pills">
+          ${renderTaxScopePill(task)}
+          ${renderPriceChangePill(task)}
+          ${renderTargetPricePill(task)}
+        </div>
       </div>
     </td>
-    <td data-label="最新查询时间">${escapeHtml(formatQueryTime(task.last_query_time))}</td>
-    <td data-label="最低价航班">
+    <td data-label="最新查询时间" class="cell-time">${escapeHtml(formatQueryTime(task.last_query_time))}</td>
+    <td data-label="最低价航班" class="cell-flight">
       <div class="task-flight-mini">
         <span>${escapeHtml(taskFlightSummary(task))}</span>
         ${detailButton(task)}
       </div>
     </td>
-    <td data-label="自动查询">${renderTaskAutoCell(task)}</td>
-    <td data-label="操作">
+    <td data-label="自动查询" class="cell-auto">${renderTaskAutoCell(task)}</td>
+    <td data-label="操作" class="cell-actions">
       <div class="task-action-stack">
-        <button class="ghost compact" type="button" data-task-action="run-route" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}" ${runDisabled} ${runTitle}>查询</button>
-        <button class="ghost compact" type="button" data-task-action="edit-route" data-key="${escapeHtml(task.route_key)}">编辑</button>
+        <button class="secondary compact" type="button" data-task-action="run-route" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}" ${runDisabled} ${runTitle}>查询</button>
+        <button class="ghost compact subtle-action" type="button" data-task-action="edit-route" data-key="${escapeHtml(task.route_key)}">编辑</button>
         ${deleteAction}
       </div>
     </td>
@@ -1079,6 +1160,7 @@ export function renderTasks(tasks) {
     search: document.getElementById("routeSearchInput")?.value || "",
     expanded: expandedKeys,
     rows: displayRows,
+    snapshots: dashboardState.data.snapshots || [],
   });
   if (signature === dashboardState.taskRenderSignature) return;
   dashboardState.taskRenderSignature = signature;
@@ -1284,6 +1366,7 @@ export function renderDashboard(data) {
       }
     }
   }
+  renderMonitorMetrics(data.tasks || []);
   renderTasks(data.tasks || []);
   renderAirChinaGateBanner(data.airchina_query_policy || null);
   renderRunProgressSummary(data.run_feedback?.progress || {});

@@ -471,6 +471,7 @@ export function renderTailRouteGroup(group) {
 export function renderTailSummary(visibleResults, allResults) {
   const summary = document.getElementById("tailSummary");
   if (!summary) return;
+  summary.hidden = !visibleResults.length;
   const dateFilter = document.getElementById("tailDateFilter")?.value || "";
   const maxPrice = Number(document.getElementById("tailMaxPriceInput")?.value || 0);
   if (!visibleResults.length) {

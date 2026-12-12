@@ -2,7 +2,7 @@ import { enhanceAirportInputs } from "./airport_ui.js";
 import { responseErrorMessage, fetchApi } from "./app/api.js";
 import { dashboardState, workspaceState, tailState } from "./app/store.js";
 import { notifyComplete, confirmAction } from "./app/common.js";
-import { renderRouteExpansionPreview, addSegmentRow, renderSegmentRows, renumberSegments, syncRouteFormRequirements, syncRouteFormVisibility, formatDateInputValue, syncRoundTripDateBounds, syncProviderCapabilities, syncRouteResetButton, syncRouteTypeMode, syncAirportInputDisplays, resetRouteForm, fillRouteForm, fillRouteGroupForm, submitRouteForm, deleteRoute, deleteRouteGroup, runRouteGroup, toggleAutoQuery, toggleGroupAutoQuery, runSingleRoute } from "./app/route_form.js";
+import { renderRouteExpansionPreview, addSegmentRow, renderSegmentRows, renumberSegments, syncRouteFormRequirements, syncRouteFormVisibility, formatDateInputValue, syncRoundTripDateBounds, syncProviderCapabilities, syncRouteResetButton, syncRouteTypeMode, syncAirportInputDisplays, resetRouteForm, fillRouteForm, fillRouteGroupForm, submitRouteForm, deleteRoute, deleteRouteGroup, runRouteGroup, toggleAutoQuery, toggleGroupAutoQuery, runSingleRoute, setTripMode, syncTripModeUI, applyQuickDepartureDate, swapRouteAirports } from "./app/route_form.js";
 import { showTaskDetail, toggleTaskGroupExpanded, renderTasks, fetchDashboard, renderLogLines, fetchLog, runAction, runAsyncQuery, scheduleDashboardPolling } from "./app/dashboard.js";
 import { fetchBrowserProfiles } from "./app/browser_profiles.js";
 import { tailBusy, initializeTailWorkspace, showTailError } from "./app/tail_jobs.js";
@@ -113,6 +113,13 @@ document.getElementById("routeForm").addEventListener("submit", (event) => {
 document.getElementById("routeForm").addEventListener("input", syncRouteResetButton);
 document.getElementById("routeForm").addEventListener("change", syncRouteResetButton);
 document.getElementById("routeTypeSelect").addEventListener("change", syncRouteTypeMode);
+document.querySelectorAll("[data-trip-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setTripMode(btn.dataset.tripMode));
+});
+document.querySelectorAll("[data-date-offset]").forEach((btn) => {
+  btn.addEventListener("click", () => applyQuickDepartureDate(btn.dataset.dateOffset));
+});
+document.getElementById("swapAirportsBtn")?.addEventListener("click", swapRouteAirports);
 document.getElementById("departureDateInput").addEventListener("change", () => {
   syncRoundTripDateBounds("departure");
   syncProviderCapabilities();
@@ -122,6 +129,7 @@ document.getElementById("returnDateInput").addEventListener("change", () => {
   syncProviderCapabilities();
 });
 document.getElementById("returnDateInput").addEventListener("input", () => {
+  syncTripModeUI();
   syncRoundTripDateBounds("return");
   syncProviderCapabilities();
 });
@@ -315,17 +323,15 @@ document.getElementById("routeList").addEventListener("click", async (event) => 
   }
   if (action === "fill-example") {
     resetRouteForm();
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 30);
-    const returnDay = new Date(tomorrow);
-    returnDay.setDate(returnDay.getDate() + 5);
+    const sampleDay = new Date();
+    sampleDay.setDate(sampleDay.getDate() + 14);
     document.getElementById("originInput").value = "北京 (PEK)";
     document.getElementById("destinationInput").value = "上海 (SHA)";
-    document.getElementById("departureDateInput").value = formatDateInputValue(tomorrow);
-    document.getElementById("returnDateInput").value = formatDateInputValue(returnDay);
+    document.getElementById("departureDateInput").value = formatDateInputValue(sampleDay);
+    document.getElementById("returnDateInput").value = "";
     syncAirportInputDisplays();
     syncRouteTypeMode();
-    notifyComplete("已填入示例航线，可直接修改后点击「保存航线」");
+    notifyComplete("已填入单程示例航线，可直接修改后点击「保存航线」");
     return;
   }
   if (action === "delete") {

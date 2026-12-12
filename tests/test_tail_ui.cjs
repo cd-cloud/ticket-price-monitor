@@ -1101,3 +1101,14 @@ test('tail errors preserve the page message and show a non-navigating warning to
   assert.equal(elements.tailActionError.hidden,true);
   assert.equal(notices.length,1);
 });
+
+test('empty tail summary is visually hidden to avoid duplicate empty-state boxes', async () => {
+  const {ctx, elements} = await ui();
+  ctx.tailState.results.view = 'current';
+  ctx.tailState.job.selectedId = '';
+  ctx.renderTailResults([]);
+  assert.equal(elements.tailSummary.hidden, true);
+  assert.equal(elements.tailSummary.textContent, '尚未开始查询');
+  ctx.renderTailResults([quote({fetched_at: '2099-01-01T00:00:00Z', expires_at: '2099-01-02T00:00:00Z'})]);
+  assert.equal(elements.tailSummary.hidden, false);
+});

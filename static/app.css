@@ -3336,3 +3336,541 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
     text-align: center;
   }
 }
+
+
+/* --- Fresh-user UX polish: route form, monitor metrics, task cards, profiles & tail context --- */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.trip-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.trip-mode-segments {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(15, 118, 110, 0.08);
+  border: 1px solid rgba(15, 118, 110, 0.12);
+  gap: 2px;
+}
+
+.trip-mode-btn {
+  width: auto;
+  margin: 0;
+  padding: 6px 18px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.trip-mode-btn.active {
+  background: #ffffff;
+  color: #0f766e;
+  box-shadow: 0 1px 4px rgba(15, 61, 62, 0.12);
+}
+
+.trip-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.airport-pair-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.airport-pair-row > label {
+  min-width: 0;
+}
+
+.airport-swap-btn {
+  width: 32px;
+  height: 32px;
+  margin: 20px auto 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  background: rgba(255, 255, 255, 0.9);
+  color: #0f766e;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.airport-swap-btn:hover {
+  background: rgba(15, 118, 110, 0.1);
+  transform: rotate(180deg);
+}
+
+.date-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quick-date-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-date-chip {
+  width: auto;
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 118, 110, 0.16);
+  background: rgba(15, 118, 110, 0.05);
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.quick-date-chip:hover {
+  background: rgba(15, 118, 110, 0.13);
+}
+
+/* Monitor overview metrics */
+.monitor-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 4px 0 16px;
+}
+
+.metric-card {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(45, 60, 53, 0.09);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.95), rgba(248, 250, 248, 0.85));
+}
+
+.metric-card.metric-positive {
+  border-color: rgba(15, 118, 110, 0.24);
+  background: linear-gradient(145deg, rgba(240, 253, 250, 0.95), rgba(255, 255, 255, 0.9));
+}
+
+.metric-label {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.metric-value {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #123332;
+  line-height: 1.15;
+}
+
+.metric-positive .metric-value {
+  color: #0f766e;
+}
+
+.metric-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Task rows: prominent price, inline sparkline, switch, compact actions */
+.provider-tag {
+  display: inline-flex;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(45, 60, 53, 0.06);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.task-price-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-price-amount {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #123332;
+  line-height: 1.15;
+}
+
+.target-hit-row .task-price-amount {
+  color: #0f766e;
+}
+
+.task-price-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.sparkline-btn {
+  width: auto;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sparkline-btn:hover {
+  background: rgba(15, 118, 110, 0.08);
+}
+
+.task-sparkline {
+  display: block;
+}
+
+.task-sparkline.down {
+  color: #0f766e;
+}
+
+.task-sparkline.up {
+  color: #c2410c;
+}
+
+.task-auto-cell {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.auto-switch {
+  width: auto;
+  margin: 0;
+  padding: 4px 8px 4px 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 60, 53, 0.12);
+  background: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.auto-switch.is-on {
+  border-color: rgba(15, 118, 110, 0.3);
+  background: rgba(15, 118, 110, 0.07);
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.auto-switch-track {
+  width: 26px;
+  height: 15px;
+  border-radius: 999px;
+  background: rgba(45, 60, 53, 0.2);
+  position: relative;
+  transition: background 0.15s ease;
+  flex-shrink: 0;
+}
+
+.auto-switch.is-on .auto-switch-track {
+  background: #0f766e;
+}
+
+.auto-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.15s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.auto-switch.is-on .auto-switch-thumb {
+  transform: translateX(11px);
+}
+
+.auto-next-time {
+  font-size: 11px;
+  padding-left: 4px;
+}
+
+/* Browser profile cards: 2-column grid on wider screens */
+@media (min-width: 768px) {
+  .profile-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+/* Tail discovery: merge stacked context bars into one compact strip */
+.tail-result-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.tail-result-context > #tailResultIdentity {
+  margin: 0;
+  font-weight: 600;
+}
+
+.tail-result-context > #tailDraftNotice,
+.tail-result-context > #tailHistoryPanel,
+.tail-result-context > #tailAllHistoryHeading {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+#tailJobSwitcher label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+#tailJobSwitcher select {
+  width: auto;
+  min-width: 240px;
+  max-width: 100%;
+  margin-top: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+#tailTaskContextDetails {
+  margin-left: auto;
+}
+
+@media (min-width: 961px) {
+  .table-wrap th:nth-child(3) { width: 21%; }
+  .table-wrap th:nth-child(5) { width: 19%; }
+  .table-wrap th:nth-child(6) { width: 9%; }
+  .table-wrap th:nth-child(7) { width: 10%; }
+  .table-wrap th:nth-child(9) { width: 10%; }
+
+  #taskTableBody tr.task-row .task-action-stack {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  #taskTableBody tr.task-row .task-action-stack button {
+    width: auto;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+
+  .subtle-action {
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .subtle-action:hover {
+    background: rgba(45, 60, 53, 0.06);
+  }
+}
+
+/* Mobile: compact flight-price cards instead of 9-row key-value lists */
+@media (max-width: 640px) {
+  .monitor-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .metric-card {
+    padding: 10px 12px;
+  }
+
+  .metric-value {
+    font-size: 20px;
+  }
+
+  .trip-mode-btn {
+    padding: 6px 16px;
+  }
+
+  .airport-pair-row {
+    grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .airport-swap-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
+
+  #taskTableBody tr.task-row {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 14px;
+    margin-bottom: 12px;
+    border-radius: 16px;
+  }
+
+  #taskTableBody tr.task-row > td {
+    display: block;
+    padding: 0 !important;
+    border: 0 !important;
+    width: auto !important;
+  }
+
+  #taskTableBody tr.task-row > td[data-label]::before {
+    content: none !important;
+  }
+
+  #taskTableBody tr.task-row > td > * {
+    flex: none !important;
+  }
+
+  #taskTableBody tr.task-row .cell-route {
+    grid-column: 1;
+    order: 1;
+    align-self: center;
+  }
+
+  #taskTableBody tr.task-row .cell-provider {
+    grid-column: 2;
+    order: 1;
+    justify-self: end;
+    align-self: start;
+  }
+
+  #taskTableBody tr.task-row .cell-price {
+    grid-column: 1;
+    order: 2;
+    align-self: center;
+  }
+
+  #taskTableBody tr.task-row .cell-flight {
+    grid-column: 2;
+    order: 2;
+    justify-self: end;
+    text-align: right;
+  }
+
+  #taskTableBody tr.task-row .cell-flight .task-flight-mini {
+    align-items: flex-end;
+    justify-content: flex-end;
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  #taskTableBody tr.task-row .cell-date {
+    grid-column: 1;
+    order: 3;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  #taskTableBody tr.task-row .cell-time {
+    grid-column: 2;
+    order: 3;
+    justify-self: end;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  #taskTableBody tr.task-row .cell-status {
+    grid-column: 1;
+    order: 4;
+    align-self: center;
+  }
+
+  #taskTableBody tr.task-row .cell-auto {
+    grid-column: 2;
+    order: 4;
+    justify-self: end;
+  }
+
+  #taskTableBody tr.task-row .cell-actions {
+    grid-column: 1 / -1;
+    order: 5;
+    padding-top: 8px !important;
+    border-top: 1px solid rgba(45, 60, 53, 0.08) !important;
+  }
+
+  #taskTableBody tr.task-row .cell-actions .task-action-stack {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #taskTableBody tr.task-row .cell-actions .task-action-stack button {
+    width: auto;
+    flex: 1 1 auto;
+  }
+
+  #tailJobSwitcher {
+    width: 100%;
+  }
+
+  #tailJobSwitcher label {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #tailJobSwitcher select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #tailTaskContextDetails {
+    margin-left: 0;
+  }
+}
+
+@media (min-width: 961px) {
+  #taskTableBody tr.task-row .cell-flight .task-flight-mini > span {
+    white-space: nowrap;
+  }
+}
