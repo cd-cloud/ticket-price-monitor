@@ -5,7 +5,7 @@ from typing import Any
 from core.config_manager import RouteQuery
 from providers import ctrip_network_parser, ctrip_itinerary
 from providers.base import ParsedProviderResult, ProviderQueryOutcome
-from tail.tail_quotes import quote_terms
+from domain.quotes import quote_terms
 
 
 def selected_quote(route, offer):

@@ -66,7 +66,7 @@ class LocalSessionStateStore:
     def __init__(self, config_manager, provider: str = "airchina"):
         self.config_manager = config_manager
         self.provider = provider
-        from browser.browser_environment import environment_key
+        from domain.browser_environment import environment_key
         config = config_manager.load()
         self.environment_key = environment_key(getattr(config, "providers", {}).get(provider))
         suffix = f"-env-{self.environment_key}" if self.environment_key else ""

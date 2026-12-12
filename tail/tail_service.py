@@ -19,7 +19,7 @@ from providers.ctrip_tail_parser import details_match_airlines, tail_text_tokens
 from providers.response_capture import sanitize_payload_urls
 from core.private_files import atomic_write_text
 
-OPEN_DESTINATION = "__OPEN__"  # One atomic query checkpoint, never a result destination.
+from domain.records import OPEN_DESTINATION
 MAX_TAIL_CANDIDATES = 500
 MAX_TAIL_PREFERRED_AIRLINES = 20
 MAX_TAIL_RAW_TEXT_LENGTH = 4096

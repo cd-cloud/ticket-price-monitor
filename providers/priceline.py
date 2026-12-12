@@ -6,7 +6,7 @@ from playwright.async_api import Page
 
 from core.config_manager import ProviderConfig, RouteQuery
 from providers.base import ParsedProviderResult, ProviderQueryOutcome
-from tail.tail_quotes import quote_terms
+from domain.quotes import quote_terms
 
 
 name = "priceline"

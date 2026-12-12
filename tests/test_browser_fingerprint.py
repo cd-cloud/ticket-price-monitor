@@ -95,7 +95,7 @@ def test_fixed_identity_stable_and_script_version_is_namespaced(monkeypatch):
     assert a == parse_browser_environment({"fingerprint": deepcopy(FIXED)})
     assert a.key != parse_browser_environment({}).key
     assert a.key != parse_browser_environment({"fingerprint": {**FIXED, "device_memory": 4}}).key
-    monkeypatch.setattr("browser.browser_environment.SCRIPT_DIGEST", "next-version")
+    monkeypatch.setattr("domain.browser_environment.SCRIPT_DIGEST", "next-version")
     assert a.key != parse_browser_environment({"fingerprint": FIXED}).key
     summary = environment_summary(SimpleNamespace(browser_environment=a))
     assert summary["fingerprint"]["enabled"]

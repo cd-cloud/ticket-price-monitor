@@ -138,7 +138,7 @@ def endpoint_matches(detail: dict, target: str, *, arrival: bool = False) -> boo
 
 
 def details_match_preferences(details: list[dict], route: RouteQuery) -> bool:
-    from providers.ctrip_tail_parser import details_match_airlines
+    from domain.airlines import details_match_airlines
 
     cabins = {
         "economy_plus": {"economy", "premium_economy"},

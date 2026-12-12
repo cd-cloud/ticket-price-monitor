@@ -15,7 +15,7 @@ from providers.airchina_notices import NoticeHandler
 from providers.airchina_form import FormEntry, validate_entry
 from providers.airchina_requery import ResultsRequery
 from providers.base import ParsedProviderResult, ProviderQueryOutcome
-from tail.tail_quotes import quote_terms
+from domain.quotes import quote_terms
 
 
 name = "airchina"

@@ -1,19 +1,18 @@
-"""Browser backend registry and capability metadata."""
+"""Browser backend runtime registry built from domain capability specs."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-import os
 
+from domain.backends import (
+    ANTI_DETECT_FLAG as _ANTI_DETECT_FLAG,
+    BACKEND_SPECS,
+    BackendCapabilities,
+    anti_detect_backends_enabled,
+    backend_is_enabled,
+)
 from .base import BrowserBackend
 from .playwright import PlaywrightBackend
-
-
-@dataclass(frozen=True, slots=True)
-class BackendCapabilities:
-    supports_storage_state: bool
-    supports_credential_login: bool
-    supports_persistent_profile: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,114 +32,37 @@ class BackendDefinition:
 _BACKENDS: dict[str, type[BrowserBackend]] = {
     "playwright": PlaywrightBackend,
 }
-_DEFINITIONS: dict[str, BackendDefinition] = {
-    "playwright": BackendDefinition(
-        name="playwright",
-        description="Standard Playwright Chromium backend.",
-        safety_tier="stable",
-        capabilities=BackendCapabilities(
-            supports_storage_state=True,
-            supports_credential_login=True,
-        ),
-        cls=PlaywrightBackend,
-    )
-}
+_DEFINITIONS: dict[str, BackendDefinition] = {}
 _OPTIONAL_LOADED = False
 
 
-_OPTIONAL_BACKENDS: dict[str, tuple[str, str, str, BackendCapabilities]] = {
-    "rebrowser": (
-        "backends.rebrowser",
-        "Rebrowser Playwright replacement with stealth patches.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-        ),
-    ),
-    "patchright": (
-        "backends.patchright",
-        "Patchright Chromium backend with anti-detection fixes.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-        ),
-    ),
-    "camoufox": (
-        "backends.camoufox",
-        "Camoufox anti-detect Firefox backend.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-        ),
-    ),
-    "chrome": (
-        "backends.chrome",
-        "System Google Chrome with a persistent provider profile.",
-        "stable",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=True,
-            supports_persistent_profile=True,
-        ),
-    ),
-    "chrome_cdp": (
-        "backends.chrome_cdp",
-        "System Google Chrome launched normally and attached over CDP.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-            supports_persistent_profile=True,
-        ),
-    ),
-}
-_ANTI_DETECT_BACKENDS = {"rebrowser", "patchright", "camoufox"}
-_ANTI_DETECT_FLAG = "FLIGHT_TRACKER_ENABLE_ANTI_DETECT_BACKENDS"
-
-
-def anti_detect_backends_enabled() -> bool:
-    return os.getenv(_ANTI_DETECT_FLAG, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def backend_is_enabled(name: str | None) -> bool:
-    normalized = str(name or "").strip().lower()
-    return normalized not in _ANTI_DETECT_BACKENDS or anti_detect_backends_enabled()
-
-
 def _load_optional_backends() -> None:
-    """Lazy-load optional backends and keep failure reasons for diagnostics."""
+    """Lazy-load backend implementations and keep failure reasons for diagnostics."""
     global _OPTIONAL_LOADED
     if _OPTIONAL_LOADED:
         return
 
-    for name, (module_name, description, safety_tier, capabilities) in _OPTIONAL_BACKENDS.items():
+    for spec in BACKEND_SPECS:
         try:
-            module = __import__(module_name, fromlist=[""])
-            class_name = {
-                "rebrowser": "RebrowserBackend",
-                "patchright": "PatchrightBackend",
-                "camoufox": "CamoufoxBackend",
-                "chrome": "SystemChromeBackend",
-                "chrome_cdp": "CdpChromeBackend",
-            }[name]
-            cls = getattr(module, class_name)
-            _BACKENDS[name] = cls
-            _DEFINITIONS[name] = BackendDefinition(
-                name=name,
-                description=description,
-                safety_tier=safety_tier,
-                capabilities=capabilities,
+            if spec.name == "playwright":
+                cls = PlaywrightBackend
+            else:
+                module = __import__(spec.module_name, fromlist=[""])
+                cls = getattr(module, spec.class_name)
+            _BACKENDS[spec.name] = cls
+            _DEFINITIONS[spec.name] = BackendDefinition(
+                name=spec.name,
+                description=spec.description,
+                safety_tier=spec.safety_tier,
+                capabilities=spec.capabilities,
                 cls=cls,
             )
         except Exception as exc:
-            _DEFINITIONS[name] = BackendDefinition(
-                name=name,
-                description=description,
-                safety_tier=safety_tier,
-                capabilities=capabilities,
+            _DEFINITIONS[spec.name] = BackendDefinition(
+                name=spec.name,
+                description=spec.description,
+                safety_tier=spec.safety_tier,
+                capabilities=spec.capabilities,
                 cls=None,
                 unavailable_reason=f"{type(exc).__name__}: {exc}",
             )

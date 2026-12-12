@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from tail.tail_models import TailDiscoveryAttempt, TailDiscoveryResult, coerce_tail_attempt, coerce_tail_result
-from tail.tail_quotes import itinerary_key
-from providers.response_capture import sanitize_payload_urls, sanitize_sensitive_text
+from domain.quotes import itinerary_key
+from domain.records import TailDiscoveryAttempt, TailDiscoveryResult, coerce_tail_attempt, coerce_tail_result
+from domain.sanitization import sanitize_payload_urls, sanitize_sensitive_text
 from core.private_files import ensure_private_directory, make_file_private
 
 
@@ -837,7 +837,7 @@ class PriceRepository:
 
     def record_tail_learning(self, root_job_id, attempt, observations, context):
         """Called within checkpoint transaction; retry replaces one query's learning."""
-        from tail.tail_service import OPEN_DESTINATION
+        from domain.records import OPEN_DESTINATION
         source = attempt["destination"]
         observed_at = self.now_iso()
         grouped = {}
