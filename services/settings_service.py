@@ -198,8 +198,10 @@ class SettingsService:
 
         from providers.feizhu.flyai_adapter import _find_flyai_executable
 
+        feizhu_provider = config.providers.get("feizhu")
+        custom_cli_path = (feizhu_provider.cli_path if feizhu_provider else None) or ""
         try:
-            flyai_cmd = _find_flyai_executable()
+            flyai_cmd = _find_flyai_executable(custom_cli_path)
             flyai_installed = bool(flyai_cmd)
         except Exception:
             flyai_cmd = []
@@ -207,7 +209,6 @@ class SettingsService:
         feizhu_entry = encrypted.get("feizhu") or env_creds.get("feizhu") or {}
         feizhu_source = "encrypted" if "feizhu" in encrypted else ("env" if "feizhu" in env_creds else None)
         api_key = str(feizhu_entry.get("api_key") or "")
-        feizhu_provider = config.providers.get("feizhu")
         result.append({
             "provider": "feizhu",
             "label": PROVIDER_LABELS["feizhu"],
@@ -218,7 +219,7 @@ class SettingsService:
             "source": feizhu_source,
             "cli_installed": flyai_installed,
             "cli_command": " ".join(flyai_cmd),
-            "cli_path": (feizhu_provider.cli_path if feizhu_provider else None) or "",
+            "cli_path": custom_cli_path,
         })
         return result
 

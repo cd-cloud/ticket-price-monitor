@@ -563,9 +563,9 @@ def _candidate_flyai_paths() -> list[Path]:
     return candidates
 
 
-def _find_flyai_executable() -> list[str]:
+def _find_flyai_executable(cli_path: str | None = None) -> list[str]:
     """Return the command list to invoke flyai-cli."""
-    custom_cli = _resolve_flyai_settings().get("cli_path", "")
+    custom_cli = (cli_path or "").strip() or _resolve_flyai_settings().get("cli_path", "")
     if custom_cli:
         expanded = Path(os.path.expandvars(os.path.expanduser(custom_cli)))
         if _is_executable_file(expanded):

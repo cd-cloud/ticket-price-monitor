@@ -284,11 +284,15 @@ class SettingsServiceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "可执行文件"):
                     service.save_feizhu_settings(cli_path=str(tmp / "missing-flyai"))
 
-                status = service.save_feizhu_settings(
-                    api_key="Bearer fz_live_KEY1234567890abcd",
-                    sign_secret="sign_SECRET_987654",
-                    cli_path=str(fake_cli),
-                )
+                # Simulate a clean runner with no global flyai on PATH or .tools (like CI).
+                with patch.object(flyai_adapter.shutil, "which", return_value=None), \
+                     patch.object(flyai_adapter, "_candidate_flyai_paths", return_value=[]), \
+                     patch.object(flyai_adapter, "PROJECT_ROOT", tmp / "no-tools-root"):
+                    status = service.save_feizhu_settings(
+                        api_key="Bearer fz_live_KEY1234567890abcd",
+                        sign_secret="sign_SECRET_987654",
+                        cli_path=str(fake_cli),
+                    )
                 feizhu = next(item for item in status if item["provider"] == "feizhu")
                 self.assertTrue(feizhu["configured"])
                 self.assertEqual("api_key", feizhu["kind"])
