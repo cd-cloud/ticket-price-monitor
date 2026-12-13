@@ -414,6 +414,61 @@ test('airport UI resolves Chinese cities to preferred airports and parses traili
   assert.equal(vm.runInContext('airportShortLabel("ZZZ")', ctx), 'ZZZ');
 });
 
+test('login guide surfaces deployment switch, login wall, waiting state and post-login recovery', async () => {
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
+    document: {getElementById: () => null, addEventListener() {}},
+  }, ['app/store.js', 'app/browser_profiles.js']);
+
+  // Fresh install with no routes or history stays quiet.
+  assert.equal(vm.runInContext(`resolveLoginGuide({
+    hints: [{provider: 'ctrip', needs_login: true, kind: 'missing', has_activity: false}],
+    profiles: [{provider: 'ctrip', chrome_enabled: true, login_state: 'missing', has_activity: false, chrome_profile: {selected_exists: false, selected_ok: false}}],
+  })`, ctx), null);
+
+  // Switching deployment with existing tasks/routes prompts a 3-step re-login guide.
+  const switched = vm.runInContext(`resolveLoginGuide({
+    hints: [{provider: 'ctrip', needs_login: true, kind: 'missing', has_activity: true}],
+    profiles: [{provider: 'ctrip', chrome_enabled: true, login_state: 'missing', has_activity: true, chrome_profile: {selected_exists: false, selected_ok: false}}],
+  })`, ctx);
+  assert.equal(switched.mode, 'action');
+  assert.equal(switched.kind, 'missing');
+  assert.match(switched.title, /切换部署后需重新登录携程/);
+
+  // Profile exists on disk but Ctrip blocked the query with a login overlay.
+  const blocked = vm.runInContext(`resolveLoginGuide({
+    profiles: [{provider: 'ctrip', chrome_enabled: true, login_state: 'ready', has_activity: true, chrome_profile: {selected_exists: true, selected_ok: true}}],
+    tasks: [{provider: 'ctrip', last_error: '携程要求登录后才能查看票价（Ctrip login overlay）'}],
+  })`, ctx);
+  assert.equal(blocked.kind, 'login_required');
+  assert.match(vm.runInContext(`loginErrorActionHtml('Ctrip login overlay', 'ctrip')`, ctx), /data-login-provider="ctrip"/);
+
+  // Waiting while Chrome window is open.
+  const waiting = vm.runInContext(`resolveLoginGuide({
+    profiles: [{provider: 'ctrip', chrome_enabled: true, login_state: 'locked', has_activity: true, chrome_profile: {locked: true, selected_exists: true, selected_ok: false}}],
+  })`, ctx);
+  assert.equal(waiting.mode, 'waiting');
+
+  // After manual login completes, old login_required hint at the same timestamp is suppressed;
+  // a newer login block re-triggers the guide.
+  const resolved = vm.runInContext(`resolveLoginGuide({
+    hints: [{provider: 'ctrip', needs_login: true, kind: 'login_required', blocked_at: '2026-12-13T01:00:00Z', has_activity: true}],
+    profiles: [{provider: 'ctrip', chrome_enabled: true, login_state: 'login_required', login_blocked_at: '2026-12-13T01:00:00Z', has_activity: true, chrome_profile: {selected_exists: true, selected_ok: true}}],
+    resolvedProvider: 'ctrip',
+    resolvedBlockedAt: '2026-12-13T01:00:00Z',
+  })`, ctx);
+  assert.equal(resolved, null);
+
+  const reblocked = vm.runInContext(`resolveLoginGuide({
+    hints: [{provider: 'ctrip', needs_login: true, kind: 'login_required', blocked_at: '2026-12-13T02:00:00Z', has_activity: true}],
+    profiles: [{provider: 'ctrip', chrome_enabled: true, login_state: 'login_required', login_blocked_at: '2026-12-13T02:00:00Z', has_activity: true, chrome_profile: {selected_exists: true, selected_ok: true}}],
+    resolvedProvider: 'ctrip',
+    resolvedBlockedAt: '2026-12-13T01:00:00Z',
+  })`, ctx);
+  assert.equal(reblocked.kind, 'login_required');
+});
+
 test('route form locks batch toggle while editing and submits distinct group payloads', async () => {
   const makeInput = (extra = {}) => ({
     value: '', checked: false, disabled: false, hidden: false, textContent: '', innerHTML: '',

@@ -1,7 +1,7 @@
 import { dashboardState, workspaceState, browserProfileState, tailState } from "./store.js";
 import { ACTIVE_TAIL_JOB_STATUSES } from "./common.js";
 import { ensureTaskDetailDrawer, renderGlobalRunStatus, fetchLog, scheduleDashboardPolling } from "./dashboard.js";
-import { ensureBrowserProfilePanel } from "./browser_profiles.js";
+import { ensureBrowserProfilePanel, ensureLoginGuideBanner, renderLoginGuideBanner } from "./browser_profiles.js";
 import { ensureTailDiscoveryPanel } from "./tail_form.js";
 import { ensureSettingsPanel, fetchSettings } from "./settings.js";
 export function organizeDashboardLayout() {
@@ -55,6 +55,8 @@ export function ensureWorkspaceTabs() {
     </select></label>
   `;
   anchor.insertAdjacentElement("afterend", tabs);
+  ensureLoginGuideBanner();
+  renderLoginGuideBanner();
   tabs.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-workspace-tab]");
     if (!button) return;
@@ -126,14 +128,19 @@ export function updateWorkspaceTabs() {
   const routes = dashboardState.data.routes || [];
   const tasks = dashboardState.data.tasks || [];
   const tailRunning = tailState.job.items.some((job) => ACTIVE_TAIL_JOB_STATUSES.includes(job.status));
-  const profiles = (browserProfileState.data.providers || []).map((item) => item.chrome_profile || {});
+  const profileItems = browserProfileState.data.providers || [];
+  const profiles = profileItems.map((item) => item.chrome_profile || {});
   const lockedCount = profiles.filter((profile) => profile.locked).length;
-  const staleCount = profiles.filter((profile) => !profile.locked && profile.selected_exists && !profile.selected_ok).length;
+  const staleCount = profileItems.filter((item) => {
+    const profile = item.chrome_profile || {};
+    if (profile.locked) return false;
+    return ["login_required", "broken", "missing"].includes(item.login_state) || !profile.selected_ok;
+  }).length;
   const counts = {
     routes: routes.length ? String(routes.length) : "",
     tasks: tasks.length ? String(tasks.length) : "",
     tail: tailRunning ? "运行中" : (tailState.results.items.length ? String(tailState.results.items.length) : ""),
-    profiles: lockedCount ? "窗口未关" : staleCount ? `${staleCount} 需重登` : "",
+    profiles: lockedCount ? "窗口未关" : staleCount ? `${staleCount} 待登录` : "",
   };
   Object.entries(counts).forEach(([key, value]) => {
     const badge = tabs.querySelector(`[data-workspace-count="${key}"]`);

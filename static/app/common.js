@@ -88,6 +88,8 @@ export function renderSessionHints(hints = []) {
   const signature = JSON.stringify(loginHints.map((hint) => [hint.provider, hint.reason, hint.message]));
   if (!loginHints.length || signature === dashboardState.sessionHintSignature) return;
   dashboardState.sessionHintSignature = signature;
+  const banner = typeof document !== "undefined" ? document.getElementById?.("loginGuideBanner") : null;
+  if (banner && !banner.hidden) return;
   notifyComplete(loginHints[0].message, { kind: "warning", durationMs: 3600 });
 }
 

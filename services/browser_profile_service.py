@@ -10,6 +10,14 @@ from core.data_storage import PriceRepository
 from core.private_files import ensure_private_directory
 
 
+LOGIN_BLOCK_MARKERS = ("ctrip login overlay", "login required", "passport", "携程要求登录")
+
+
+def is_login_block_error(text: Any) -> bool:
+    lowered = str(text or "").lower()
+    return any(marker in lowered for marker in LOGIN_BLOCK_MARKERS)
+
+
 class BrowserProfileService:
     def __init__(
         self,
@@ -34,10 +42,76 @@ class BrowserProfileService:
             return False
         return bool(provider.enabled or provider.name == "airchina")
 
+    def _login_block_state(
+        self,
+        provider_name: str,
+        attempts: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        fetch_attempts = getattr(self.repository, "fetch_tail_discovery_attempts", None)
+        rows = attempts if attempts is not None else (fetch_attempts(limit=100) if callable(fetch_attempts) else [])
+        provider_rows = [item for item in (rows or []) if item.get("provider") == provider_name]
+        latest_success = next((item for item in provider_rows if item.get("status") == "matched"), None)
+        latest_block = next(
+            (
+                item for item in provider_rows
+                if item.get("status") != "matched" and is_login_block_error(item.get("error"))
+            ),
+            None,
+        )
+        if latest_block and (
+            not latest_success
+            or str(latest_block.get("observed_at") or "") >= str(latest_success.get("observed_at") or "")
+        ):
+            return {"blocked": True, "at": latest_block.get("observed_at")}
+
+        fetch_jobs = getattr(self.repository, "fetch_tail_discovery_jobs", None)
+        if callable(fetch_jobs):
+            for job in fetch_jobs(limit=20) or []:
+                payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+                job_provider = payload.get("provider")
+                if job_provider != provider_name and not (provider_name == "ctrip" and job_provider == "both"):
+                    continue
+                error = job.get("error") or (job.get("progress") or {}).get("message")
+                if job.get("status") not in ("finished",) and is_login_block_error(error):
+                    return {"blocked": True, "at": job.get("updated_at") or job.get("created_at")}
+        return {"blocked": False, "at": None}
+
+    def _has_provider_activity(
+        self,
+        provider_name: str,
+        attempts: list[dict[str, Any]] | None = None,
+    ) -> bool:
+        for route in self.config.routes:
+            if not route.providers or provider_name in route.providers:
+                return True
+        if any(item.get("provider") == provider_name for item in (attempts or [])):
+            return True
+        fetch_jobs = getattr(self.repository, "fetch_tail_discovery_jobs", None)
+        if callable(fetch_jobs):
+            for job in fetch_jobs(limit=20) or []:
+                payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+                if payload.get("provider") in (provider_name, "both"):
+                    return True
+        return False
+
+    @staticmethod
+    def _login_state(health: dict[str, Any], login_block: dict[str, Any]) -> str:
+        if health.get("locked") or health.get("any_locked"):
+            return "locked"
+        if login_block.get("blocked"):
+            return "login_required"
+        if not health.get("selected_exists"):
+            return "missing"
+        if not health.get("selected_ok"):
+            return "broken"
+        return "ready"
+
     def browser_session_hints(self) -> list[dict[str, Any]]:
         from browser.browser_session_manager import BrowserSessionManager
 
         manager = BrowserSessionManager(self.config)
+        fetch_attempts = getattr(self.repository, "fetch_tail_discovery_attempts", None)
+        attempts = fetch_attempts(limit=100) if callable(fetch_attempts) else []
         hints: list[dict[str, Any]] = []
         for provider in self.config.providers.values():
             if not self._profile_available(provider):
@@ -52,24 +126,28 @@ class BrowserProfileService:
             if "chrome" not in backend_order:
                 continue
             health = manager.chrome_profile_health(provider, "chrome")
-            if health.get("selected_ok"):
+            login_block = self._login_block_state(provider.name, attempts)
+            state = self._login_state(health, login_block)
+            if state == "ready":
                 continue
             reason = str(health.get("selected_reason") or "")
             label = {"ctrip": "携程", "airchina": "国航", "priceline": "Priceline"}.get(provider.name, provider.name)
-            if health.get("locked") or health.get("any_locked"):
-                message = f"{label}的 Chrome 窗口仍在打开，请先关闭该窗口再发起查询。"
-            elif not health.get("selected_exists"):
-                message = f"{label}尚未登录，首次查询前请到「浏览器档案」打开浏览器登录一次。"
+            if state == "locked":
+                message = f"{label}登录窗口已打开：请在该 Chrome 窗口完成登录后关闭窗口，系统会自动恢复。"
+            elif state == "login_required":
+                reason = "login_required"
+                message = f"{label}要求登录后才能查价，请点击「立即登录{label}」完成登录并关闭窗口。"
+            elif state == "missing":
+                message = f"当前部署环境尚未登录{label}，请点击「立即登录{label}」打开浏览器登录一次。"
             else:
-                message = (
-                    "国航登录档案异常，请关闭 Chrome 后到「浏览器档案」重新登录。"
-                    if provider.name == "airchina" else
-                    f"{label}的 Chrome 登录档案异常，下次查询可能需要重新登录。"
-                )
+                message = f"{label}的 Chrome 登录档案异常，请重新打开浏览器完成登录。"
             hints.append(
                 {
                     "provider": provider.name,
                     "backend": "chrome",
+                    "kind": state,
+                    "blocked_at": login_block.get("at"),
+                    "has_activity": self._has_provider_activity(provider.name, attempts),
                     "profile_path": health.get("selected_profile_path"),
                     "reason": reason,
                     "needs_login": True,
@@ -118,11 +196,15 @@ class BrowserProfileService:
             backend_order = manager.backend_names_for_provider(provider)
             chrome_enabled = "chrome" in backend_order
             health = manager.chrome_profile_health(provider, "chrome") if chrome_enabled else None
+            login_block = self._login_block_state(provider.name, attempts) if chrome_enabled else {"blocked": False}
             providers.append(
                 {
                     "provider": provider.name,
                     "backend_order": backend_order,
                     "chrome_enabled": chrome_enabled,
+                    "login_state": self._login_state(health or {}, login_block) if chrome_enabled else "disabled",
+                    "login_blocked_at": login_block.get("at"),
+                    "has_activity": self._has_provider_activity(provider.name, attempts),
                     "storage_state_file": str(provider.storage_state_file),
                     "storage_state_exists": provider.storage_state_file.exists(),
                     "chrome_profile": health,

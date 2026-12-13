@@ -139,6 +139,46 @@ class WebUiValidationTests(unittest.TestCase):
         self.assertEqual("ctrip", response.json()["providers"][0]["provider"])
         self.assertEqual("recovery", switched.json()["providers"][0]["chrome_profile"]["forced_profile"])
 
+    def test_browser_profiles_surfaces_deployment_switch_and_ctrip_login_block(self) -> None:
+        from core.data_storage import PriceRepository
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+            repo = PriceRepository(Path(tmp_dir) / "runtime" / "test.db")
+            repo.initialize()
+
+            with TestClient(create_app(str(config_path))) as client:
+                initial = client.get("/api/browser-profiles").json()["providers"][0]
+                self.assertEqual("missing", initial["login_state"])
+                self.assertFalse(initial["has_activity"])
+
+                repo.insert_tail_discovery_attempt({
+                    "job_id": "j1", "queue_key": "BJS-SHA-CAN-1", "provider": "ctrip",
+                    "origin": "BJS", "transfer": "SHA", "destination": "CAN",
+                    "departure_date": "2099-01-01", "cabin": "economy", "status": "failed",
+                    "error": "携程要求登录后才能查看票价（Ctrip login overlay）。",
+                    "observed_at": "2026-12-13T01:00:00Z",
+                })
+                blocked_data = client.get("/api/browser-profiles").json()
+                blocked = blocked_data["providers"][0]
+                self.assertEqual("login_required", blocked["login_state"])
+                self.assertTrue(blocked["has_activity"])
+                self.assertEqual("2026-12-13T01:00:00Z", blocked["login_blocked_at"])
+                hints = client.get("/api/dashboard").json()["session_hints"]
+                ctrip_hint = next(h for h in hints if h["provider"] == "ctrip")
+                self.assertEqual("login_required", ctrip_hint["kind"])
+                self.assertIn("立即登录携程", ctrip_hint["message"])
+
+                repo.insert_tail_discovery_attempt({
+                    "job_id": "j2", "queue_key": "BJS-SHA-CAN-2", "provider": "ctrip",
+                    "origin": "BJS", "transfer": "SHA", "destination": "CAN",
+                    "departure_date": "2099-01-01", "cabin": "economy", "status": "matched",
+                    "observed_at": "2026-12-13T02:00:00Z",
+                })
+                recovered = client.get("/api/browser-profiles").json()["providers"][0]
+                self.assertEqual("missing", recovered["login_state"])
+
     def test_browser_profile_clean_endpoint_can_switch_to_recovery(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

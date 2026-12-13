@@ -5,6 +5,7 @@ import { STATUS_LABELS, ACTIVE_TAIL_JOB_STATUSES, cabinLabel, formatCurrencyAmou
 import { syncProviderCapabilities } from "./route_form.js";
 import { updateTailFormSummary, updateTailSearchScope } from "./tail_form.js";
 import { updateWorkspaceTabs } from "./workspace.js";
+import { renderLoginGuideBanner, loginErrorActionHtml } from "./browser_profiles.js";
 export function formatQueryTime(value) {
   if (!value) return "-";
   const date = new Date(value);
@@ -892,7 +893,7 @@ export function renderTaskErrorSnippet(task) {
   const short = full.length > 72 ? `${full.slice(0, 72)}...` : full;
   const actionLink = task.provider === "airchina"
     ? ' <button type="button" class="link-btn" data-task-action="open-airchina-tools">去处理</button>'
-    : "";
+    : loginErrorActionHtml(full, task.provider || "ctrip");
   return `<div class="task-error-note" title="${escapeHtml(full)}">${escapeHtml(short)}${actionLink}</div>`;
 }
 
@@ -1373,6 +1374,7 @@ export function renderDashboard(data) {
   renderGlobalRunStatus(data.run_feedback?.progress || {});
   renderResultChangeSummary(data.run_feedback || {});
   renderRoutes(data.routes || []);
+  renderLoginGuideBanner();
   renderSessionHints(data.session_hints || []);
   updateWorkspaceTabs();
   const overviewDetails = document.getElementById("dashboardOverviewDetails");
