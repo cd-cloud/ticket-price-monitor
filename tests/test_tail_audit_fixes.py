@@ -64,17 +64,16 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(attempt["stop_reason"], "rate_limited")
         self.assertEqual(attempt["error"], "429")
 
-    def test_retained_quote_survives_enrichment_rate_limit_and_target_does_not_override(self):
+    def test_target_reached_stops_after_saving_valid_quote_without_baseline_query(self):
         def response(kw):
-            if kw.get("transport_no"):
-                raise RuntimeError("429 Too Many Requests")
-            return [] if kw["journey_type"] == "1" else [helpers.quote()]
+            if kw["journey_type"] == "1":
+                raise AssertionError("direct baseline must not be queried")
+            return [helpers.quote()]
         self.search(response)
         result = self.run_service(target_results=1)
         self.assertEqual(result["saved"], 1)
-        self.assertEqual(result["stop_reason"], "rate_limited")
-        self.assertIsNotNone(self.repo.tail_cooldown("feizhu"))
-        self.assertEqual(result["report"]["attempts"][0]["stop_reason"], "rate_limited")
+        self.assertEqual(result["stop_reason"], "target_reached")
+        self.assertFalse(any(c["journey_type"] == "1" for c in self.calls))
 
     def test_chronology_rejects_reversed_connection(self):
         q = helpers.quote()
@@ -175,7 +174,7 @@ class AuditFixTests(unittest.TestCase):
         result = self.run_service(**request)
         transit = [c for c in self.calls if c["journey_type"] == "2"]
         self.assertEqual(transit[0]["transport_no"], "CA1001")
-        self.assertEqual(len(self.calls), 2)  # Do not enrich a different itinerary.
+        self.assertEqual(len(self.calls), 1)  # Only the connecting recheck; no direct-flight baseline.
         row = self.repo.fetch_tail_result(old_id)
         self.assertEqual(row["raw_payload"]["recheck_outcome"]["status"], "inconclusive")
         self.assertEqual(public_quote_metadata(row)["freshness"], "stale")
@@ -204,64 +203,61 @@ class AuditFixTests(unittest.TestCase):
         self.run_service(mode="recheck", source_result_id=old_id, expected_itinerary_key=itinerary_key(q))
         self.assertEqual(self.repo.fetch_tail_result(old_id)["raw_payload"]["recheck_outcome"]["status"], "failed")
 
-    def test_filter_then_enrich_correct_first_flight(self):
+    def test_filter_keeps_eligible_first_flight_without_direct_baseline(self):
         eligible = helpers.quote(flight="CA1003", time="09:00", price=700)
         def response(kw):
             if kw["journey_type"] == "2":
                 return [helpers.quote(time="02:00", price=600), deepcopy(eligible)]
-            if kw.get("transport_no") == "CA1003":
-                q = deepcopy(eligible)
-                q["flight_details"] = q["flight_details"][:1]
-                return [q]
-            return []
+            raise AssertionError("direct flight query must not run")
         self.search(response)
         result = self.run_service(departure_time_start="08:00", departure_time_end="12:00")
         extras = [c["transport_no"] for c in self.calls if c.get("transport_no")]
-        self.assertEqual(extras, ["CA1003"])
+        self.assertEqual(extras, [])
         self.assertEqual(result["saved"], 1)
-        self.assertEqual(result["results"][0]["raw_payload"]["baselines"]["same_flight"]["price"], 700)
+        self.assertEqual(result["results"][0]["price"], 700)
+        self.assertNotIn("baselines", result["results"][0]["raw_payload"])
 
-    def test_no_enrichment_if_filtered_or_invalid(self):
+    def test_no_direct_baseline_query_if_filtered_or_invalid(self):
         for kind in ("price", "chronology"):
             with self.subTest(kind=kind):
                 self.calls.clear()
                 q = helpers.quote(price=900)
                 if kind == "chronology":
                     q["flight_details"][1]["departure_time"] = "01:00"
-                with patch.object(adapter, "search_flights", AsyncMock(side_effect=[[], [q]])) as search:
+                with patch.object(adapter, "search_flights", AsyncMock(side_effect=[[q]])) as search:
                     result = self.run_service(max_price=500 if kind == "price" else None)
-                self.assertEqual(search.await_count, 2)
+                self.assertEqual(search.await_count, 1)
                 self.assertEqual(result["saved"], 0)
 
-    def test_baseline_budget_is_run_wide_across_batches_and_can_be_disabled(self):
+    def test_direct_baseline_queries_skipped_across_batches(self):
         self.service.safe_batch_size = 1
         def response(kw):
-            return [] if kw["journey_type"] == "1" else [
-                helpers.quote(kw["destination"], flight="CA1001" if kw["destination"] == "CAN" else "CA1003")]
+            if kw["journey_type"] == "1":
+                raise AssertionError("direct flight query must not run")
+            return [helpers.quote(kw["destination"], flight="CA1001" if kw["destination"] == "CAN" else "CA1003")]
         self.search(response)
         with patch("tail.tail_discovery_service.asyncio.sleep", AsyncMock()):
             self.run_service(candidates=["CAN", "SZX"], max_baseline_queries=1)
-        self.assertEqual(len([c for c in self.calls if c.get("transport_no")]), 1)
-        self.calls.clear()
-        self.run_service(max_baseline_queries=0)
-        self.assertFalse(any(c.get("transport_no") for c in self.calls))
+        self.assertEqual(len([c for c in self.calls if c.get("transport_no")]), 0)
+        self.assertEqual(len(self.calls), 2)
 
-    def test_open_multiple_cities_share_budget_and_same_first_flight_lookup(self):
+    def test_open_multiple_cities_saved_without_direct_baseline_lookup(self):
         rows = [helpers.quote("CAN"), helpers.quote("SZX"),
                 helpers.quote("HGH", flight="CA1003"), helpers.quote("KMG", flight="CA1005")]
-        self.search(lambda kw: [] if kw["journey_type"] == "1" else deepcopy(rows))
+        self.search(lambda kw: deepcopy(rows) if kw["journey_type"] == "2" else (_ for _ in ()).throw(AssertionError("no direct query")))
         result = self.run_service(search_scope="open", candidates=[], max_baseline_queries=2)
         self.assertEqual(result["saved"], 4)
-        self.assertEqual([c["transport_no"] for c in self.calls if c.get("transport_no")], ["CA1001", "CA1003"])
-        self.assertEqual(result["report"]["attempts"][0]["baseline_queries"], 2)
+        self.assertEqual([c["transport_no"] for c in self.calls if c.get("transport_no")], [])
+        self.assertEqual(len(self.calls), 1)
 
-    def test_dedup_and_alternative_cap_before_enrichment(self):
+    def test_dedup_and_alternative_cap_without_baseline_enrichment(self):
         q = helpers.quote()
         duplicate = deepcopy(q)
-        self.search(lambda kw: [] if kw["journey_type"] == "1" else [deepcopy(q), deepcopy(duplicate)])
+        self.search(lambda kw: [deepcopy(q), deepcopy(duplicate)])
         result = self.run_service()
         self.assertEqual(result["saved"], 1)
-        self.assertEqual(len([c for c in self.calls if c.get("transport_no")]), 1)
+        self.assertEqual(len([c for c in self.calls if c.get("transport_no")]), 0)
+        self.assertEqual(len(self.calls), 1)
 
     def test_resume_cumulative_statistics_agree_with_checkpoint_queue(self):
         self.h.use_client({"CAN": [helpers.quote()], "SZX": [helpers.quote("SZX")]})
@@ -338,7 +334,7 @@ class AuditFixTests(unittest.TestCase):
     def test_request_defaults_and_bounds(self):
         request = normalize_tail_discovery_request(helpers.payload())
         self.assertEqual(request.filter_scope, "first_leg")
-        self.assertEqual(request.max_baseline_queries, 3)
+        self.assertEqual(request.max_baseline_queries, 0)
         for changes in ({"filter_scope": "any_leg"}, {"max_baseline_queries": -1},
                         {"max_baseline_queries": 21}, {"max_baseline_queries": 1.5},
                         {"max_baseline_queries": float("nan")}):

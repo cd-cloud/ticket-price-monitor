@@ -289,17 +289,28 @@ class TailImprovementTests(unittest.TestCase):
         self.assertEqual(["SZX"], calls)
         self.assertEqual("refresh", resumed["execution_mode"])
 
-    def test_baseline_rate_limit_stops_before_candidate_queries(self):
-        client = SimpleNamespace(query_tail_baseline=AsyncMock(side_effect=RuntimeError("429 rate limit")),
-                                 discover_tail_routes=AsyncMock())
+    def test_direct_baseline_queries_are_skipped_during_discovery(self):
+        async def discover(provider, **kwargs):
+            kwargs["progress_callback"]({
+                "stage": "candidate_finished", "destination": "CAN",
+                "attempt": {"destination": "CAN", "status": "no_match", "phase": "route_absent"},
+                "results": [],
+            })
+            return {"results": [], "attempts": [{"destination": "CAN", "status": "no_match", "phase": "route_absent"}], "errors": []}
+
+        client = SimpleNamespace(
+            query_tail_baseline=AsyncMock(side_effect=AssertionError("direct baseline query must not run")),
+            discover_tail_routes=AsyncMock(side_effect=discover),
+        )
         @asynccontextmanager
         async def context(*args):
             yield client
         self.service._tail_discovery_client = context
         result = self.run_service()
-        self.assertEqual("rate_limited", result["stop_reason"])
-        self.assertIsNotNone(self.repo.tail_cooldown("feizhu"))
-        client.discover_tail_routes.assert_not_awaited()
+        client.query_tail_baseline.assert_not_called()
+        self.assertIsNone(self.repo.tail_cooldown("feizhu"))
+        self.assertIsNone(result["baseline"])
+        client.discover_tail_routes.assert_awaited_once()
 
 
 class QuoteSemanticsTests(unittest.TestCase):

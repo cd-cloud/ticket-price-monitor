@@ -158,9 +158,9 @@ class HistoryIntegrationTests(unittest.TestCase):
         self.assertNotIn(OPEN_DESTINATION, result["discovered_destinations"])
         self.assertEqual(result["stop_reason"], "followup_budget")
         self.assertGreater(result["candidate_policy"]["ranking_updates"], 2)
-        self.assertEqual(result["metrics"]["provider_calls"]["used"], 4)
+        self.assertEqual(result["metrics"]["provider_calls"]["used"], 3)
         self.assertTrue(result["candidate_policy"]["priority_trace"])
-        self.assertLessEqual(result["metrics"]["valid_results_per_100_calls"], 75)
+        self.assertLessEqual(result["metrics"]["valid_results_per_100_calls"], 100)
 
     def test_hybrid_pool_includes_recent_history_but_directed_stays_explicit(self):
         self.rows = [helpers.quote("SZX")]
@@ -179,7 +179,7 @@ class HistoryIntegrationTests(unittest.TestCase):
     def test_hybrid_resume_never_repeats_successful_open_query(self):
         self.rows = [helpers.quote("CAN"), helpers.quote("SZX")]
         self.directed = {c: [helpers.quote(c)] for c in ("CAN", "SZX")}
-        request = dict(search_scope="hybrid", candidates=[], max_followup_candidates=2, max_provider_calls=2)
+        request = dict(search_scope="hybrid", candidates=[], max_followup_candidates=2, max_provider_calls=1)
         first = self.run_service(_job_id="one", **request)
         self.h.save_job("one", first, helpers.payload(**request, max_baseline_queries=0))
         self.assertEqual(first["stop_reason"], "provider_call_budget")
@@ -200,13 +200,13 @@ class HistoryIntegrationTests(unittest.TestCase):
         self.run_service(mode="resume", source_job_id="one", **request)
         self.assertEqual(self.calls, [])
 
-    def test_call_budget_includes_initial_baseline_and_errors(self):
+    def test_call_budget_counts_discovery_and_errors_without_baseline(self):
         self.fail_destination = "CAN"
         result = self.run_service(candidates=["CAN", "SZX"], max_provider_calls=2)
         self.assertEqual(len(self.calls), 2)
+        self.assertTrue(all(c["journey_type"] == "2" for c in self.calls))
         self.assertEqual(result["metrics"]["provider_calls"]["used"], 2)
         self.assertEqual(result["stop_reason"], "provider_call_budget")
-        self.assertEqual(self.bundle()["outcomes"][0]["outcome"], "unknown")
 
     def test_one_call_budget_prioritizes_discovery_not_baseline(self):
         result = self.run_service(max_provider_calls=1)
@@ -214,11 +214,11 @@ class HistoryIntegrationTests(unittest.TestCase):
         self.assertEqual(self.calls[0]["journey_type"], "2")
         self.assertEqual(result["saved"], 1)
 
-    def test_call_budget_includes_enrichment_and_never_overshoots(self):
+    def test_call_budget_spends_only_on_discovery_never_baseline_enrichment(self):
         self.rows = [helpers.quote(flight="CA1001"), helpers.quote(flight="CA1003")]
-        result = self.run_service(max_provider_calls=3, max_baseline_queries=10)
-        self.assertEqual(len(self.calls), 3)
-        self.assertEqual(result["metrics"]["provider_calls"]["by_kind"]["same_flight_baseline"], 1)
+        result = self.run_service(candidates=["CAN", "SZX"], max_provider_calls=3, max_baseline_queries=10)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(result["metrics"]["provider_calls"]["by_kind"].get("same_flight_baseline", 0), 0)
         self.assertEqual(result["saved"], 2)
 
     def test_budget_stop_does_not_set_provider_cooldown(self):
@@ -233,7 +233,7 @@ class HistoryIntegrationTests(unittest.TestCase):
             raise RuntimeError("429 rate limit")
         with patch.object(adapter, "search_flights", side_effect=limited):
             result = self.run_service(search_scope="hybrid", candidates=["CAN", "SZX"])
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.calls), 1)
         self.assertEqual(result["stop_reason"], "rate_limited")
         self.assertIsNotNone(self.repo.tail_cooldown("feizhu"))
 

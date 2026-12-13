@@ -4815,3 +4815,27 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
     min-height: 42px;
   }
 }
+
+
+/* Tail result card footer without direct-flight price comparison. */
+#tailDiscoveryPanel .tail-result-decision,
+#tailDiscoveryPanel .has-multiple-providers .tail-result-decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+#tailDiscoveryPanel .tail-result-decision .tail-review-actions,
+#tailDiscoveryPanel .has-multiple-providers .tail-result-decision .tail-review-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  #tailDiscoveryPanel .tail-result-decision .tail-review-actions {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+}

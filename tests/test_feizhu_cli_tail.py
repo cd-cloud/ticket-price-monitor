@@ -144,7 +144,7 @@ class OfficialCliTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first["report"]["attempts"][0]["phase"], "search_incomplete")
             self.assertEqual(second["report"]["attempts"][0]["status"], "failed")
 
-    async def test_targeted_baseline_rate_limit_saves_quotes_and_cools_provider(self):
+    async def test_candidate_rate_limit_saves_completed_quotes_and_cools_provider(self):
         offers, _ = await self.search(response())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -153,14 +153,14 @@ class OfficialCliTests(unittest.IsolatedAsyncioTestCase):
             config = SimpleNamespace(providers={"feizhu": SimpleNamespace(enabled=True)}, default_currency="CNY")
             service = TailDiscoveryService(
                 config=config, config_manager=SimpleNamespace(load_credentials=lambda **kw: {}),
-                repository=repo, run_lock=threading.Lock(), queue_file=root / "queue.json", safe_batch_size=3,
+                repository=repo, run_lock=threading.Lock(), queue_file=root / "queue.json", safe_batch_size=1,
             )
             with patch.object(adapter, "search_flights", AsyncMock(
-                    side_effect=[[], offers, RuntimeError("429 rate limit")])) as search, \
+                    side_effect=[offers, RuntimeError("429 rate limit")])) as search, \
                  patch.object(FeizhuTailDiscoveryRunner, "_cancellable_wait", AsyncMock()):
                 result = await service.run({"provider": "feizhu", "origin": "BJS", "transfer": "CGO",
-                    "departure_date": "2026-10-28", "cabin": "economy", "candidates": ["HGH"]})
-            self.assertEqual(search.await_count, 3)
+                    "departure_date": "2026-10-28", "cabin": "economy", "candidates": ["HGH", "TAO"]})
+            self.assertEqual(search.await_count, 2)
             self.assertEqual(len(repo.fetch_tail_discovery_results()), 2)
             self.assertEqual(result["stop_reason"], "rate_limited")
             self.assertTrue(repo.tail_cooldown("feizhu"))

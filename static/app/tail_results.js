@@ -254,47 +254,6 @@ export function tailQuoteTermsLabel(terms) {
   return `${basis} · ${tax} · 请求 ${terms.requested_passengers || 1} 人 · ${terms.inventory_verified ? "人数库存已校验" : "人数库存未核实"}`;
 }
 
-export function tailComparableBaseline(item, key) {
-  const baseline = item.baselines?.[key], terms = item.quote_terms || {}, other = baseline?.quote_terms || {};
-  if (!tailQuoteVerified(item) || baseline?.status !== "comparable" || baseline.reasons?.length
-      || baseline.savings_amount == null || !Number.isFinite(Number(baseline.savings_amount))
-      || !Number.isFinite(Number(baseline.price)) || Number(baseline.price) <= 0
-      || !Number.isFinite(Number(item.price)) || Number(item.price) <= 0) return null;
-  // Public metadata from legacy rows may be incomplete. Never promote its
-  // top-level savings_amount alone into a confirmed, current comparison.
-  for (const field of ["currency", "price_basis", "tax_included", "priced_passengers"]) {
-    if (terms[field] == null || terms[field] === "unknown" || terms[field] !== other[field]) return null;
-  }
-  if (!terms.currency || terms.currency !== item.currency || Number(terms.priced_passengers) <= 0) return null;
-  if (Number(item.passengers || 1) > 1 && (!terms.inventory_verified || !other.inventory_verified
-      || Number(terms.priced_passengers) !== Number(item.passengers))) return null;
-  if (key === "same_flight" && (!terms.fare_conditions || terms.fare_conditions !== other.fare_conditions)) return null;
-  if (Math.abs(Number(baseline.price) - Number(item.price) - Number(baseline.savings_amount)) > .011) return null;
-  return baseline;
-}
-
-export function tailDecisionDifference(item) {
-  if (!tailQuoteFresh(item)) return "价格比较待复核";
-  for (const [key, label] of [["same_flight", "同首段单买"], ["market", "直飞最低价"]]) {
-    const baseline = tailComparableBaseline(item, key);
-    if (!baseline) continue;
-    const amount = Number(baseline.savings_amount);
-    return amount === 0 ? `与${label}相同 · 同口径参考`
-      : `比${label}${amount > 0 ? "便宜" : "贵"} ${formatCurrencyAmount(item.currency, Math.abs(amount))} · 同口径参考`;
-  }
-  return "无法判断能省多少";
-}
-
-export function renderTailBaselines(item) {
-  return [["market", "符合条件的直飞最低价"], ["same_flight", "同首段航班单买价"]].map(([key, label]) => {
-    const value = item.baselines?.[key];
-    if (!value || value.price === null) return `<small>${label}：暂无可比基准</small>`;
-    const detail = tailComparableBaseline(item, key) ? `可比价差 ${Number(value.savings_amount).toFixed(2)}` : "仅供参考，价差待复核";
-    return `<small>${label}：${escapeHtml(formatCurrencyAmount(item.currency, value.price))} · ${detail}</small>
-      <small>${escapeHtml((value.reasons || []).join("；"))}</small>`;
-  }).join("");
-}
-
 export function tailFullRouteLabel(item) {
   const details = item.flight_details || [];
   const stops = [];
@@ -387,7 +346,6 @@ export function renderTailResultCard(item, index, showRoute = true) {
       <strong>${escapeHtml(airportCodeDisplayText(leg.departure_airport || leg.origin))} → ${escapeHtml(airportCodeDisplayText(leg.arrival_airport || leg.destination))}</strong>
       <span>${escapeHtml(leg.departure_date || item.departure_date)} · ${escapeHtml(leg.departure_time || "--:--")} → ${escapeHtml(leg.arrival_time || "--:--")} · ${escapeHtml(leg.flight_no || "航班号待确认")}</span>
       <span>${escapeHtml(cabinLabel(leg.cabin || item.cabin))}${leg.transfer_layover ? ` · 中转停留 ${escapeHtml(leg.transfer_layover)}` : ""}</span></div></div>`).join("");
-  const difference = tailDecisionDifference(item);
   const details = item.flight_details || [];
   const status = valid ? "航段已核对 · 价格未复核" : "航段或报价待核实";
   const observedLabel = item.observed_at ? `检索 ${formatQueryTime(item.observed_at)}` : "检索时间未知";
@@ -404,7 +362,6 @@ export function renderTailResultCard(item, index, showRoute = true) {
       </div>
     </div>
     <div class="tail-result-decision">
-      <span class="tail-decision-difference">${escapeHtml(difference)}</span>
       <div class="tail-quote-state"><span class="tail-status ${valid && fresh ? "verified" : "review"}">${status}</span>
         <small>${escapeHtml(observedLabel)}</small>
       </div>
@@ -417,13 +374,10 @@ export function renderTailResultCard(item, index, showRoute = true) {
     ${["inconclusive", "not_found"].includes(item.recheck_outcome?.status) ? "<p class='tail-recheck-note'>最近复核无法确认原行程，可重试；不代表已下架</p>" : ""}
     <p class="tail-card-caveat">出票、行李与票规需复核</p>
     <details class="tail-details" data-disclosure="quote-${key}">
-      <summary data-focus-key="quote-details-${key}">完整行程、价差与待核实事项</summary>
+      <summary data-focus-key="quote-details-${key}">完整行程与待核实事项</summary>
       <p>${escapeHtml(tailPlaceLabel(item.origin))} → ${escapeHtml(tailPlaceLabel(item.transfer))} → ${escapeHtml(tailPlaceLabel(item.destination))} · ${escapeHtml(scope)}</p>
       ${item.search_metadata?.system_message ? `<p>平台提示：${escapeHtml(item.search_metadata.system_message)}</p>` : ""}
       ${item.provider === "feizhu" ? `<p>平台 ${escapeHtml(item.quote_terms?.source_price_field || "ticketPrice")} · 整段总价未核实。CLI 返回结果不保证完整；未返回不代表无航线。</p>` : ""}
-      <div class="tail-baselines">${renderTailBaselines(item)}
-        <p>${escapeHtml(difference)}（非购买承诺）</p>
-        ${!tailComparableBaseline(item, "market") && !tailComparableBaseline(item, "same_flight") ? "<p>口径未确认，不计算节省金额；历史报价须重新复核。</p>" : ""}</div>
       <p>${escapeHtml(tailQuoteTermsLabel(item.quote_terms))}</p>
       <p>行李：未核实；票规：未核实；后续行程影响：未核实。搜索结果不代表可出票。</p>
       <div class="tail-leg-list">${legs || "暂无可确认的航段明细"}</div>

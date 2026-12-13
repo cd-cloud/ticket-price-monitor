@@ -161,7 +161,8 @@ async def run(output: Path):
             assert "2027-06-20" in await page.locator("#tailResultIdentity").inner_text()
             assert "已停止，可继续" in await page.locator("#tailTaskContextSummary").inner_text()
             assert "完整购票行程" in await page.locator(".tail-itinerary-option").first.text_content()
-            assert "同口径参考" in await page.locator(".tail-decision-difference").first.text_content()
+            assert await page.locator(".tail-decision-difference").count() == 0
+            assert "航段已核对" in await page.locator(".tail-quote-state").first.text_content()
             assert "primary" in await page.locator("button[data-tail-action='resume']").get_attribute("class")
             assert await page.locator("button[data-tail-action='resume']").inner_text() == "继续此任务"
             assert "primary" in await page.locator("#tailRunBtn").get_attribute("class")
@@ -337,7 +338,7 @@ async def run(output: Path):
             assert submitted[-1]["max_candidates"] == 0
             assert submitted[-1]["target_results"] == 0
             assert submitted[-1]["filter_scope"] == "all_legs"
-            assert submitted[-1]["max_baseline_queries"] == 3
+            assert submitted[-1]["max_baseline_queries"] == 0
             assert submitted[-1]["max_provider_calls"] == 20
             await page.locator("#tailQueryEditor > summary").click()
             await page.locator("#tailSearchScopeInput").select_option("hybrid")
@@ -435,7 +436,7 @@ async def run(output: Path):
                     assert await navigation.input_value() == "tail"
                     assert await preview.locator(".tail-result-tools").evaluate("el => getComputedStyle(el).position === 'static'")
                     assert await preview.locator(".tail-result-summary").first.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length === 1")
-                    assert await preview.locator(".tail-result-decision").first.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length === 1")
+                    assert await preview.locator(".tail-result-decision").first.evaluate("el => getComputedStyle(el).display === 'flex' && getComputedStyle(el).flexWrap === 'wrap'")
                     assert await preview.locator(".tail-result-card").first.evaluate("""el => {
                         const route = el.querySelector('.tail-result-main').getBoundingClientRect();
                         const price = el.querySelector('.tail-price').getBoundingClientRect();
@@ -568,7 +569,8 @@ async def run(output: Path):
             await page.locator("#tailResultFilterSummary").click()
             await page.locator("#tailResultProviderFilter").select_option("feizhu")
             assert await page.locator(".tail-result-card").count() == 1
-            assert "无法判断能省多少" in await page.locator(".tail-result-card").inner_text()
+            card_text = await page.locator(".tail-result-card").inner_text()
+            assert "比直飞" not in card_text and "无法判断能省多少" not in card_text and "可比价差" not in card_text
             await page.locator("#tailClearFiltersBtn").click()
             assert await page.locator(".tail-result-card").count() == 5
             await page.locator("#tailResultFilterSummary").click()

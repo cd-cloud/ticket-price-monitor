@@ -251,7 +251,7 @@ async def run(output: Path):
             assert await page.locator(".tail-result-card").count() == 80
             await page.locator("#tailClearFiltersBtn").click()
             assert await page.locator(".tail-result-card").count() == 240
-            for mode in ["time", "confidence", "savings", "price"] * 3:
+            for mode in ["time", "confidence", "price"] * 3:
                 await page.locator("#tailSortSelect").select_option(mode)
             slow_quotes["enabled"] = True
             for view in ["history", "current"] * 5:
