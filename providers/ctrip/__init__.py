@@ -318,8 +318,9 @@ def no_flights_message(route: RouteQuery, page: Page) -> str:
 
 def login_required_message(route: RouteQuery, page: Page) -> str:
     return (
-        f"Ctrip login overlay blocked reliable results for route={route.route_key}; "
-        f"final_url={page.url}; no reliable fare will be saved."
+        "携程要求登录后才能查看票价（Ctrip login overlay）。"
+        "请点击页面顶部「立即登录携程」，在弹出的 Chrome 窗口完成登录并关闭窗口后重试"
+        f"（route={route.route_key}，本次未保存报价）。"
     )
 
 

@@ -1,8 +1,217 @@
 import { fetchApi } from "./api.js";
-import { dashboardState, browserProfileState } from "./store.js";
+import { dashboardState, browserProfileState, tailState } from "./store.js";
 import { escapeHtml, notifyComplete, confirmAction } from "./common.js";
 import { formatQueryTime, providerLabel } from "./dashboard.js";
-import { updateWorkspaceTabs } from "./workspace.js";
+import { updateWorkspaceTabs, setWorkspaceTab } from "./workspace.js";
+
+const LOGIN_PROVIDER_LABELS = { ctrip: "携程", airchina: "国航", priceline: "Priceline" };
+
+export const loginGuideState = {
+  awaitingProvider: "",
+  dismissedSignature: "",
+  resolvedProvider: "",
+  resolvedBlockedAt: "",
+};
+
+export function isLoginBlockError(text) {
+  const value = String(text || "").toLowerCase();
+  return value.includes("ctrip login overlay") || value.includes("携程要求登录") || value.includes("login required");
+}
+
+export function loginErrorActionHtml(text, provider = "ctrip") {
+  if (!isLoginBlockError(text)) return "";
+  const label = LOGIN_PROVIDER_LABELS[provider] || provider;
+  return ` <button type="button" class="ghost compact login-inline-btn" data-login-provider="${escapeHtml(provider)}">去登录${escapeHtml(label)}</button>`;
+}
+
+export function resolveLoginGuide({
+  hints = [],
+  profiles = [],
+  tasks = [],
+  recentFailures = [],
+  tailJob = null,
+  awaitingProvider = "",
+  dismissedSignature = "",
+  resolvedProvider = "",
+  resolvedBlockedAt = "",
+} = {}) {
+  const candidates = [];
+  for (const provider of ["ctrip", "airchina", "priceline"]) {
+    const profile = profiles.find((item) => item.provider === provider) || null;
+    const hint = hints.find((item) => item.provider === provider && item.needs_login) || null;
+    if (!profile && !hint && awaitingProvider !== provider) continue;
+    if (profile && profile.chrome_enabled === false) continue;
+    const label = LOGIN_PROVIDER_LABELS[provider] || provider;
+    const blockedAt = String(hint?.blocked_at || profile?.login_blocked_at || "");
+    const taskBlocked = tasks.some((task) => task.provider === provider && isLoginBlockError(task.last_error));
+    const runBlocked = recentFailures.some((item) => item.provider === provider && isLoginBlockError(item.error));
+    let kind = hint?.kind || profile?.login_state || "";
+    if (resolvedProvider === provider && kind === "login_required" && blockedAt === resolvedBlockedAt && !taskBlocked && !runBlocked) {
+      kind = profile?.chrome_profile?.selected_ok ? "ready" : "missing";
+    }
+    if ((taskBlocked || runBlocked) && kind !== "locked") kind = "login_required";
+    if (tailJob && provider === "ctrip" && resolvedProvider !== provider) {
+      const children = tailJob.result?.children || tailJob.progress?.children || [];
+      const childBlocked = children.some((child) => child.provider === provider && isLoginBlockError(child.error));
+      if ((childBlocked || (tailJob.payload?.provider === provider && isLoginBlockError(tailJob.error))) && kind !== "locked") {
+        kind = "login_required";
+      }
+    }
+    const hasActivity = Boolean(
+      hint?.has_activity || profile?.has_activity || tasks.some((task) => task.provider === provider),
+    );
+    const locked = kind === "locked" || Boolean(profile?.chrome_profile?.locked);
+    if (awaitingProvider === provider) {
+      if (!locked && kind === "ready") continue;
+      candidates.push({ provider, label, mode: "waiting", kind: locked ? "locked" : "waiting", blockedAt });
+      continue;
+    }
+    if (locked) {
+      candidates.push({ provider, label, mode: "waiting", kind: "locked", blockedAt });
+      continue;
+    }
+    if (kind === "login_required" || kind === "broken" || (kind === "missing" && hasActivity)) {
+      candidates.push({ provider, label, mode: "action", kind, blockedAt });
+    }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => (a.mode === b.mode ? 0 : a.mode === "waiting" ? -1 : 1));
+  const chosen = candidates[0];
+  const signature = `${chosen.provider}:${chosen.mode}:${chosen.kind}:${chosen.blockedAt}`;
+  if (chosen.mode === "action" && dismissedSignature === signature) return null;
+  const titles = {
+    login_required: `${chosen.label}需要重新登录`,
+    broken: `${chosen.label}登录档案异常`,
+    missing: `切换部署后需重新登录${chosen.label}`,
+  };
+  const descriptions = {
+    login_required: `检测到${chosen.label}查询被登录验证拦截，按下面 3 步完成一次登录即可恢复查价：`,
+    broken: `当前保存的${chosen.label}浏览器档案不可用，按下面 3 步重新登录即可恢复：`,
+    missing: `当前运行环境还没有${chosen.label}的浏览器登录档案，按下面 3 步在新环境完成一次登录即可：`,
+  };
+  return {
+    ...chosen,
+    signature,
+    title: chosen.mode === "waiting" ? `${chosen.label}登录窗口已打开，等待完成登录` : (titles[chosen.kind] || `${chosen.label}需要登录`),
+    description: chosen.mode === "waiting"
+      ? "在弹出的 Chrome 窗口完成扫码或短信登录，确认能正常看到机票页面后直接关闭该窗口，页面会在几秒内自动检测并恢复，无需重启服务。"
+      : (descriptions[chosen.kind] || ""),
+  };
+}
+
+export function ensureLoginGuideBanner() {
+  if (typeof document === "undefined" || document.getElementById("loginGuideBanner")) return;
+  const tabs = document.getElementById("workspaceTabs");
+  if (!tabs) return;
+  const banner = document.createElement("section");
+  banner.id = "loginGuideBanner";
+  banner.className = "login-guide-banner";
+  banner.setAttribute("role", "status");
+  banner.setAttribute("aria-live", "polite");
+  banner.hidden = true;
+  tabs.insertAdjacentElement("afterend", banner);
+  document.addEventListener("click", (event) => {
+    const inline = event.target.closest?.("[data-login-provider]");
+    const guideBtn = event.target.closest?.("[data-login-guide-action]");
+    if (!inline && !guideBtn) return;
+    const action = guideBtn?.dataset.loginGuideAction || "open";
+    const provider = inline?.dataset.loginProvider || guideBtn?.dataset.provider || "ctrip";
+    if (action === "open") {
+      startProviderLogin(provider).catch((error) => {
+        notifyComplete(error?.message || "打开登录窗口失败", { kind: "warning", durationMs: 4600 });
+      });
+    } else if (action === "refresh") {
+      fetchBrowserProfiles().then(() => {
+        const guide = currentLoginGuide();
+        if (!guide) notifyComplete("携程登录档案已就绪，可以开始查询了");
+        else if (guide.mode === "waiting") notifyComplete("仍在等待登录：完成登录后请关闭 Chrome 窗口", { kind: "warning", durationMs: 4000 });
+      }).catch(() => {});
+    } else if (action === "profiles") {
+      setWorkspaceTab("profiles");
+    } else if (action === "dismiss") {
+      const guide = currentLoginGuide();
+      if (guide) loginGuideState.dismissedSignature = guide.signature;
+      renderLoginGuideBanner();
+    }
+  });
+}
+
+export function currentLoginGuide() {
+  return resolveLoginGuide({
+    hints: dashboardState.data.session_hints || [],
+    profiles: browserProfileState.data.providers || [],
+    tasks: dashboardState.data.tasks || [],
+    recentFailures: dashboardState.data.run_feedback?.progress?.recent_failures || [],
+    tailJob: tailState?.job?.selected || null,
+    awaitingProvider: loginGuideState.awaitingProvider,
+    dismissedSignature: loginGuideState.dismissedSignature,
+    resolvedProvider: loginGuideState.resolvedProvider,
+    resolvedBlockedAt: loginGuideState.resolvedBlockedAt,
+  });
+}
+
+export function renderLoginGuideBanner() {
+  const banner = document.getElementById("loginGuideBanner");
+  if (!banner) return;
+  const guide = currentLoginGuide();
+  if (!guide) {
+    if (loginGuideState.awaitingProvider) {
+      const label = LOGIN_PROVIDER_LABELS[loginGuideState.awaitingProvider] || loginGuideState.awaitingProvider;
+      loginGuideState.awaitingProvider = "";
+      notifyComplete(`${label}登录档案已就绪，可以开始查询了`);
+    }
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+  const waiting = guide.mode === "waiting";
+  banner.dataset.mode = guide.mode;
+  banner.dataset.provider = guide.provider;
+  banner.hidden = false;
+  const iconSvg = waiting
+    ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8 2 2-2 2 2 2-3 3-2-2-3 3"/></svg>';
+  banner.innerHTML = `
+    <div class="login-guide-icon" aria-hidden="true">${iconSvg}</div>
+    <div class="login-guide-body">
+      <strong>${escapeHtml(guide.title)}</strong>
+      <p>${escapeHtml(guide.description)}</p>
+      ${waiting ? "" : `
+        <ol class="login-guide-steps">
+          <li><span>1</span>点击右侧「立即登录${escapeHtml(guide.label)}」</li>
+          <li><span>2</span>在新弹出的 Chrome 窗口扫码 / 短信登录</li>
+          <li><span>3</span>关闭该窗口，页面自动恢复</li>
+        </ol>
+      `}
+    </div>
+    <div class="login-guide-actions">
+      ${waiting
+        ? `<button type="button" class="primary compact" data-login-guide-action="refresh" data-provider="${escapeHtml(guide.provider)}">我已完成，刷新状态</button>
+           <button type="button" class="ghost compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">重新打开窗口</button>`
+        : `<button type="button" class="primary compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">立即登录${escapeHtml(guide.label)}</button>
+           <button type="button" class="ghost compact" data-login-guide-action="profiles">浏览器档案</button>
+           <button type="button" class="ghost compact subtle-action" data-login-guide-action="dismiss" aria-label="暂时收起登录提示">收起</button>`}
+    </div>
+  `;
+  if (waiting) scheduleProfileLockPolling();
+}
+
+export async function startProviderLogin(provider = "ctrip") {
+  loginGuideState.awaitingProvider = provider;
+  loginGuideState.dismissedSignature = "";
+  renderLoginGuideBanner();
+  try {
+    await postBrowserProfileAction(provider, "open", { profile: "selected" });
+  } catch (error) {
+    await fetchBrowserProfiles().catch(() => {});
+    renderLoginGuideBanner();
+    throw error;
+  }
+  await fetchBrowserProfiles().catch(() => {});
+  renderLoginGuideBanner();
+  scheduleProfileLockPolling();
+}
+
 export function ensureBrowserProfilePanel() {
   if (document.getElementById("browserProfilePanel")) return;
   const anchor = document.getElementById("tailDiscoveryPanel") || document.querySelector(".route-grid");
@@ -83,15 +292,27 @@ export function scheduleProfileLockPolling() {
     }
     try {
       const hadLock = profileLockWasSeen;
+      const awaiting = loginGuideState.awaitingProvider;
       await fetchBrowserProfiles();
-      const stillLocked = (browserProfileState.data.providers || []).some((item) => item.chrome_profile?.locked);
+      const providers = browserProfileState.data.providers || [];
+      const stillLocked = providers.some((item) => item.chrome_profile?.locked);
+      if (awaiting && !stillLocked) {
+        const target = providers.find((item) => item.provider === awaiting);
+        if (target?.chrome_profile?.selected_ok) {
+          loginGuideState.resolvedProvider = awaiting;
+          loginGuideState.resolvedBlockedAt = String(target.login_blocked_at || "");
+          loginGuideState.awaitingProvider = "";
+        }
+      }
       if (stillLocked) {
         profileLockWasSeen = true;
       } else if (hadLock) {
         profileLockPollDeadline = 0;
         notifyComplete("已检测到 Chrome 窗口关闭，档案状态已更新");
+        renderLoginGuideBanner();
         return;
       }
+      renderLoginGuideBanner();
       scheduleProfileLockPolling();
     } catch {
       scheduleProfileLockPolling();
@@ -109,6 +330,7 @@ export async function fetchBrowserProfiles() {
   }
   browserProfileState.data = data;
   renderBrowserProfiles(data);
+  renderLoginGuideBanner();
   updateWorkspaceTabs();
 }
 
@@ -142,11 +364,14 @@ export function renderBrowserProfiles(data) {
 
 export function profileStateInfo(item) {
   const profile = item.chrome_profile || {};
-  if (profile.locked) {
+  if (profile.locked || item.login_state === "locked") {
     return { label: "Chrome 打开中（请先关闭窗口）", tone: "warn", locked: true };
   }
+  if (item.login_state === "login_required") {
+    return { label: "登录已失效，需重新登录", tone: "warn", locked: false };
+  }
   if (!profile.selected_exists) {
-    return { label: "未准备", tone: "idle", locked: false };
+    return { label: item.has_activity ? "切换部署后待登录" : "未准备", tone: item.has_activity ? "warn" : "idle", locked: false };
   }
   if (!profile.selected_ok) {
     return { label: "需要重新登录", tone: "warn", locked: false };

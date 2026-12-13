@@ -6,6 +6,7 @@ import { formatQueryTime, providerLabel } from "./dashboard.js";
 import { tailConditionLabel, updateTailRunAction, updateTailResultContext, fetchTailSchedules, clearTailResultFilters, tailPlaceLabel, fetchTailCandidates } from "./tail_form.js";
 import { tailQuoteFresh, renderTailRouteTimeOverview, resetTailResultDisclosure, syncTailWorkspaceChrome, renderTailResults, tailResultConfidenceScore } from "./tail_results.js";
 import { updateWorkspaceTabs } from "./workspace.js";
+import { loginErrorActionHtml, renderLoginGuideBanner } from "./browser_profiles.js";
 export function replaceTailMarkup(container, html) {
   if (container.innerHTML === html) return;
   const details = container.querySelectorAll?.("details[data-disclosure]") || [];
@@ -303,7 +304,7 @@ export function renderTailJobProgress(job) {
     ${primaryAction && job.status !== "needs_verification" ? '<p class="tail-task-action-note">沿用此任务的原条件，保留已完成结果；不会使用正在编辑的新条件。</p>' : ""}
     ${tailActiveContext(job)}
     ${running ? `<p>正在查询：${escapeHtml(tailPlaceLabel(running.destination))}</p>` : ""}
-    ${job.status !== "finished" ? `<p class="tail-job-message">${escapeHtml(job.error || progress.message || "等待后台更新进度")}</p>` : ""}
+    ${job.status !== "finished" ? `<p class="tail-job-message">${escapeHtml(job.error || progress.message || "等待后台更新进度")}${loginErrorActionHtml(job.error, job.payload?.provider || "ctrip")}</p>` : ""}
     ${job.status === "needs_verification" ? '<p class="tail-warning">请在已打开的查询浏览器中人工完成验证，再点击继续。本页不会自动绕过验证。</p>' : ""}
     <details data-disclosure="job-${id}"><summary data-focus-key="job-details-${id}">任务详情与操作${failed ? ` · ${failed} 项待重试` : ""}</summary>
       <p class="muted">${escapeHtml(condition)}</p>
@@ -315,6 +316,7 @@ export function renderTailJobProgress(job) {
       </details>
     </details>`);
   updateTailResultContext();
+  renderLoginGuideBanner();
 }
 
 export function renderTailPriorities(policy, inline = false) {
@@ -370,7 +372,7 @@ export function renderTailBatchProgress(job, container) {
       <span class="tail-job-counter" role="status">已保存 ${escapeHtml(String(progress.saved ?? job.result?.saved ?? 0))} 条报价</span>
       ${primaryAction ? `<div class="tail-job-actions">${primaryAction}</div>` : ""}</div>
     ${primaryAction && job.status !== "needs_verification" ? `<p class="tail-task-action-note">${recoveryNote}</p>` : ""}
-    <p class="tail-job-message">${escapeHtml(job.error || progress.message || (active ? "正在创建携程与飞猪子任务…" : "双平台查询已结束"))}</p>
+    <p class="tail-job-message">${escapeHtml(job.error || progress.message || (active ? "正在创建携程与飞猪子任务…" : "双平台查询已结束"))}${loginErrorActionHtml(job.error, "ctrip")}</p>
     ${tailActiveContext(job)}
     <div class="tail-provider-progress">${children.map(child => {
       const p = child.payload || {}, cp = child.progress || {};
@@ -378,7 +380,7 @@ export function renderTailBatchProgress(job, container) {
       return `<details class="tail-provider-progress-card" data-disclosure="child-${escapeHtml(child.job_id)}">
         <summary><strong>${escapeHtml(providerLabel(child.provider))} · ${escapeHtml(tailJobStatusLabel(child.status))}</strong>
           <span>${escapeHtml(scope)} · 已保存 ${escapeHtml(String(child.saved || 0))} 条${child.reused ? " · 保留此前结果" : ""}</span>
-          ${child.error ? `<span class="tail-warning">${escapeHtml(child.error)}</span>` : ""}</summary>
+          ${child.error ? `<span class="tail-warning">${escapeHtml(child.error)}${loginErrorActionHtml(child.error, child.provider || "ctrip")}</span>` : ""}</summary>
         <div class="tail-provider-progress-body">
           ${child.error ? "" : `<p class="muted">${escapeHtml(cp.message || "等待平台返回进度")}</p>`}
           <p>运行时间上限：${escapeHtml(String(p.max_minutes || "不限"))} 分钟；${p.provider === "feizhu"
@@ -393,6 +395,7 @@ export function renderTailBatchProgress(job, container) {
     ${!active ? `<details data-disclosure="job-${id}"><summary>任务操作</summary>
       <div class="tail-job-actions">${action("refresh", "重新查价")}${action("explore", "重新查询两个平台")}</div>
       <p class="muted">使用原任务条件，预算按平台分别计算；不会使用上方尚未提交的新条件。</p></details>` : ""}`);
+  renderLoginGuideBanner();
 }
 
 export function renderTailJobCandidate(item) {
