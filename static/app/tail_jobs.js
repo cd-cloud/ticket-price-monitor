@@ -831,9 +831,5 @@ export function compareTailResults(left, right) {
     return tailResultConfidenceScore(right) - tailResultConfidenceScore(left)
       || Number(left.price || 0) - Number(right.price || 0);
   }
-  if (sortMode === "savings") {
-    return Number(right.savings_amount ?? -Infinity) - Number(left.savings_amount ?? -Infinity)
-      || Number(left.price || 0) - Number(right.price || 0);
-  }
   return Number(left.price || 0) - Number(right.price || 0);
 }

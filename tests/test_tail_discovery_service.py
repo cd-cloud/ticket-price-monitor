@@ -309,7 +309,8 @@ class TailDiscoveryServiceTests(unittest.TestCase):
 
             self.assertEqual(1, result["saved"])
             self.assertEqual(1, len(repository.fetch_tail_discovery_results()))
-            self.assertIsNone(result["results"][0]["savings_amount"])  # Missing fare terms cannot prove savings.
+            self.assertIsNone(result["results"][0].get("savings_amount"))
+            self.assertNotIn("baselines", result["results"][0]["raw_payload"])
 
     def test_reset_running_queue_items_after_cancel(self) -> None:
         queue_items = [

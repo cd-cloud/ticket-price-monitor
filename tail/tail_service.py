@@ -51,7 +51,7 @@ class TailDiscoveryRequest:
     source_result_id: int = 0
     search_scope: str = "candidates"
     filter_scope: str = "first_leg"
-    max_baseline_queries: int = 3
+    max_baseline_queries: int = 0
     max_followup_candidates: int = 5
     max_provider_calls: int = 0
 
@@ -137,7 +137,7 @@ def normalize_tail_discovery_request(payload: dict[str, Any]) -> TailDiscoveryRe
             raise ValueError(f"{name} must be between 0 and {maximum:g}.")
         return value
 
-    baseline_budget = budget("max_baseline_queries", 20, 3)
+    baseline_budget = budget("max_baseline_queries", 20, 0)
     if not baseline_budget.is_integer():
         raise ValueError("补查基准次数必须为 0 到 20 的整数。")
     followup_budget = budget("max_followup_candidates", 50, 5)

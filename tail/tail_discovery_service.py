@@ -28,10 +28,9 @@ from tail.tail_service import (
 )
 from tail.tail_models import TailDiscoveryAttempt, TailDiscoveryResult
 from tail.tail_quotes import annotate_quote, apply_baselines, select_tail_alternatives, first_leg_key, itinerary_key, cabin_matches
-from browser.browser_retry_policy import looks_like_rate_limit
 from tail.tail_structured_extractor import model_to_dict, pydantic_ai_status, tail_itinerary_from_result
 from tail.tail_history import history_context, route_observations, rank_candidates
-from tail.tail_call_budget import TailCallBudget, ProviderCallBudgetExceeded
+from tail.tail_call_budget import TailCallBudget
 from providers.response_capture import sanitize_payload_urls
 
 
@@ -166,7 +165,6 @@ class TailDiscoveryService:
         if hybrid:
             warnings.append("混合发现：先开放取样，再按历史证据定向补查；只在显式预算内扩展城市，不保证全量。")
         errors = []
-        baseline = None
         stop_reason = ""
         if hybrid and OPEN_DESTINATION in done and len(done - {OPEN_DESTINATION}) >= request.max_followup_candidates:
             stop_reason = "followup_budget" if pending else ""
@@ -265,7 +263,6 @@ class TailDiscoveryService:
                 result["raw_payload"].update(query_fingerprint=fingerprint, request=asdict(request),
                                              job_id=job_id, filter_scope=request.filter_scope)
                 result["scraped_at"] = self.repository.now_iso()
-            apply_baselines(kept, baseline)
             observations = route_observations(candidate_results, request, kept)
             if kept:
                 attempt.update(status="matched", phase="matched", price=min(r["price"] for r in kept))
@@ -287,8 +284,6 @@ class TailDiscoveryService:
                 attempt["error"] = provider_error or attempt.get("error")
                 if not kept:
                     attempt["status"] = "failed"
-            savings = [r.get("savings_amount") for r in kept if r.get("savings_amount") is not None]
-            attempt["savings_amount"] = max(savings) if savings else None
             entry = None
             attempt["learning_version"] = 1
             safe_attempt = sanitize_payload_urls(attempt)
@@ -344,7 +339,7 @@ class TailDiscoveryService:
         try:
             if pending and not should_stop():
                 async def execute():
-                    nonlocal baseline, stop_reason
+                    nonlocal stop_reason
                     recheck_flight = None
                     if execution_mode == "recheck" and request.source_result_id:
                         original = self.repository.fetch_tail_result(request.source_result_id)
@@ -354,22 +349,6 @@ class TailDiscoveryService:
                         configure_budget = getattr(automation, "set_tail_call_budget", None)
                         if configure_budget:
                             configure_budget(call_budget)
-                        baseline_query = getattr(automation, "query_tail_baseline", None)
-                        if baseline_query and not (provider == "feizhu" and request.max_provider_calls == 1):
-                            try:
-                                baseline = await bounded(baseline_query(
-                                    provider, origin=request.origin, transfer=request.transfer,
-                                    departure_date=request.departure_date, cabin=request.cabin, passengers=request.passengers,
-                                    departure_time_start=request.departure_time_start, departure_time_end=request.departure_time_end,
-                                    preferred_airlines=request.preferred_airlines,
-                                ), 150)
-                            except Exception as exc:
-                                warnings.append(f"基准价未获取：{exc}")
-                                if isinstance(exc, ProviderCallBudgetExceeded):
-                                    stop_reason = "provider_call_budget"
-                                elif looks_like_rate_limit(exc):
-                                    stop_reason = "rate_limited"
-                                    self.repository.set_tail_cooldown(provider, (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat())
                         while remaining_candidates():
                             if should_stop():
                                 break
@@ -399,9 +378,7 @@ class TailDiscoveryService:
                                 progress_callback=on_event, cancel_checker=should_stop,
                                 verification_continue_checker=verification_continue_checker,
                                 **({"search_scope": "open"} if batch == [OPEN_DESTINATION] else {}),
-                                **({"result_filter": lambda rows: prepare_results(rows)[0],
-                                    "max_baseline_queries": request.max_baseline_queries,
-                                    "transport_no": recheck_flight} if provider == "feizhu" else {}),
+                                **({"transport_no": recheck_flight} if provider == "feizhu" else {}),
                             ))
                             # Backward-compatible runners may only publish at batch completion.
                             for attempt in discovery.get("attempts") or []:
@@ -449,14 +426,17 @@ class TailDiscoveryService:
             "filter_scope": request.filter_scope,
             "discovered_destinations": sorted({r["destination"] for r in results}),
             "report": tail_batch_report(candidates, attempts, len(results)), "candidate_policy": policy,
-            "baseline": baseline, "preferred_airlines": request.preferred_airlines,
+            "baseline": None, "preferred_airlines": request.preferred_airlines,
             "metrics": {"elapsed_seconds": round(elapsed, 2), "queried_candidates": len(processed),
                         "provider_calls": call_budget.snapshot() if provider == "feizhu" else None,
                         "valid_results_per_100_calls": (round(len({
                             itinerary_key(r) for r in results[restored_count:]
                             if (r.get("validation") or {}).get("status") == "valid"})
                             * 100 / call_budget.used, 2) if call_budget.used else None),
-                        "effective_results_per_minute": round(sum(1 for r in results[restored_count:] if (r.get("savings_amount") or 0) > 0) * 60 / elapsed, 2)},
+                        "effective_results_per_minute": round(sum(
+                            1 for r in results[restored_count:]
+                            if (r.get("validation") or (r.get("raw_payload") or {}).get("validation") or {}).get("status") == "valid"
+                        ) * 60 / elapsed, 2)},
             "queue": {"requested": len(candidates), "completed": len(done) + len(processed),
                       "batch_size": self.safe_batch_size, "resume_key": root_job_id, "items": queue,
                       "report": tail_queue_report(queue)},

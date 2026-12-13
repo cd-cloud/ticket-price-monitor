@@ -105,19 +105,6 @@ class FeizhuTailDiscoveryRunner:
                         })
                     attempt.update(status="matched", phase="matched", price=min(m["price"] for m in matches),
                                    detail_source="flyai_mcp_api", detail_quality="complete")
-                    rows = [r for r in results if search_scope == "open" or r["destination"] == destination]
-                    # Service supplies the exact same validation/dedup pipeline as checkpointing.
-                    # Without it, skip enrichment rather than spend quota on unvalidated offers.
-                    if result_filter:
-                        eligible = result_filter(rows)
-                        while self._baseline_queries < max_baseline_queries:
-                            before = self._baseline_queries
-                            stop = await self._fill_same_flight_baseline(
-                                eligible, attempt=attempt, cancel_checker=cancel_checker)
-                            if stop or self._baseline_queries == before:
-                                break
-                    attempt.update(baseline_queries=self._baseline_queries,
-                                   baseline_query_budget=max_baseline_queries)
             except asyncio.CancelledError:
                 attempt.update(status="failed", phase="cancelled_before_query", error="Task deadline or cancellation")
                 raise

@@ -165,7 +165,7 @@ test('open destination controls hide candidates and reset on unsupported platfor
   assert.equal(elements.tailOpenScopeNotice.hidden,false);
   assert.equal(elements.candidates.hidden,true);
   assert.equal(elements.tailSearchScopeInput.disabled,false);
-  assert.deepEqual({...ctx.tailDefaultBudgets()},{max_candidates:0,max_minutes:0,target_results:0,max_baseline_queries:3,max_followup_candidates:5,max_provider_calls:20});
+  assert.deepEqual({...ctx.tailDefaultBudgets()},{max_candidates:0,max_minutes:0,target_results:0,max_baseline_queries:0,max_followup_candidates:5,max_provider_calls:20});
   elements.tailProviderSelect.value='ctrip';
   ctx.updateTailSearchScope();
   assert.equal(elements.tailSearchScopeInput.value,'candidates');
@@ -433,9 +433,9 @@ test('history jobs sharing route and date merge into one expandable group',async
   const solo=html.slice(html.indexOf('data-job-id="solo"'));
   assert.doesNotMatch(solo,/次查询/);
 });
-test('unknown terms never show guaranteed savings and include recheck action',async()=>{
+test('unknown terms show recheck action and caveats without direct-flight savings',async()=>{
   const {ctx}=await ui(); const html=ctx.renderTailResultCard(quote(),1);
-  assert.match(html,/口径未确认，不计算节省金额/); assert.match(html,/data-tail-action="recheck"/);
+  assert.doesNotMatch(html,/节省金额|比直飞/); assert.match(html,/data-tail-action="recheck"/);
   assert.match(html,/行李：未核实/); assert.match(html,/人数库存未核实/);
 });
 test('review links reject executable schemes and escape source text',async()=>{
@@ -588,41 +588,12 @@ function comparableQuote(extra={}) {
   },...extra});
 }
 
-test('decision difference prefers same-flight comparison and distinctly labels market fallback',async()=>{
+test('result cards never display direct-flight price comparisons even for legacy baseline rows',async()=>{
   const {ctx}=await ui(); const item=comparableQuote();
-  assert.match(ctx.tailDecisionDifference(item),/比同首段单买便宜 ¥400/);
-  delete item.baselines.same_flight;
-  assert.match(ctx.tailDecisionDifference(item),/比直飞最低价便宜 ¥300/);
   const html=ctx.renderTailResultCard(item,1);
-  assert.ok(html.indexOf('同口径参考')<html.indexOf('<details'),
-    'comparable difference must be visible without opening details');
-});
-
-test('stale, unverified, unknown, inconsistent and legacy savings never become current decision claims',async()=>{
-  const {ctx}=await ui();
-  for (const item of [
-    comparableQuote({quote_terms:{}}),
-    comparableQuote({validation:{status:'needs_review'}}),
-    comparableQuote({savings_amount:999,baselines:{}}),
-    comparableQuote({currency:'USD'}),
-    comparableQuote({passengers:2}),
-  ]) assert.equal(ctx.tailDecisionDifference(item),'无法判断能省多少');
-  const stale=comparableQuote({expires_at:'2020-01-01'});
-  assert.match(ctx.tailDecisionDifference(stale),/价格比较待复核/);
-  assert.doesNotMatch(ctx.renderTailResultCard(stale,1),/比同首段单买便宜/);
-  for (const amount of [null,undefined,NaN,999]) {
-    const item=comparableQuote();delete item.baselines.market;
-    item.baselines.same_flight.savings_amount=amount;
-    assert.equal(ctx.tailDecisionDifference(item),'无法判断能省多少');
-  }
-});
-
-test('negative and zero differences are not presented as savings',async()=>{
-  const {ctx}=await ui();const item=comparableQuote();delete item.baselines.market;
-  item.baselines.same_flight.price=650;item.baselines.same_flight.savings_amount=-50;
-  assert.match(ctx.tailDecisionDifference(item),/比同首段单买贵 ¥50/);
-  item.baselines.same_flight.price=700;item.baselines.same_flight.savings_amount=0;
-  assert.match(ctx.tailDecisionDifference(item),/与同首段单买相同/);
+  assert.doesNotMatch(html,/比直飞|比同首段|同口径参考|可比价差|无法判断能省多少|tail-baselines|tail-decision-difference/);
+  assert.match(html,/完整行程与待核实事项/);
+  assert.match(html,/航段已核对/);
 });
 
 test('cards distinguish desired first leg, actual full route and visible unresolved risks',async()=>{
@@ -688,7 +659,7 @@ test('dual submission builds one payload with fixed default budgets',async()=>{
   assert.deepEqual(Array.from(draft.candidates),['CAN']);
   assert.equal(draft.max_candidates,0);
   assert.equal(draft.target_results,0);
-  assert.equal(draft.max_baseline_queries,3);
+  assert.equal(draft.max_baseline_queries,0);
   assert.equal(draft.max_followup_candidates,5);
   assert.equal(draft.max_provider_calls,20);
 });

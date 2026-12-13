@@ -20,7 +20,7 @@ export function tailDefaultBudgets() {
     max_candidates: 0,
     max_minutes: 0,
     target_results: 0,
-    max_baseline_queries: 3,
+    max_baseline_queries: 0,
     max_followup_candidates: 5,
     max_provider_calls: 20,
   };
@@ -278,10 +278,9 @@ export function updateTailResultContext() {
     ["target_results", "已校验首段停止目标", "不限"],
     ["max_followup_candidates", "补查城市上限", "关闭"],
     ["max_provider_calls", "本轮调用上限", "不限"],
-    ["max_baseline_queries", "同首段基准补查次数", "关闭"],
   ]) {
     if (!Object.hasOwn(p, key)) continue;
-    if (p.provider !== "feizhu" && ["max_followup_candidates", "max_provider_calls", "max_baseline_queries"].includes(key)) continue;
+    if (p.provider !== "feizhu" && ["max_followup_candidates", "max_provider_calls"].includes(key)) continue;
     if (p.search_scope !== "hybrid" && key === "max_followup_candidates") continue;
     if (["open", "hybrid"].includes(p.search_scope) && ["max_candidates", "target_results"].includes(key)) continue;
     parts.push(`${label}：${Number(p[key]) || zero}`);
@@ -493,7 +492,7 @@ export function ensureTailDiscoveryPanel() {
           <h2>甩尾比价</h2>
           <span class="tail-hero-tag">买全程 · 坐首段</span>
         </div>
-        <p class="muted">对比直飞与「买到更远城市、只坐首段」的票价差异。</p>
+        <p class="muted">查找「买到更远城市、只坐首段」的低价联程机票。</p>
       </div>
       <div class="tail-subnav" role="group" aria-label="甩尾发现子页面">
         <button type="button" data-tail-view="current" aria-pressed="true">查票比价</button>
@@ -657,7 +656,7 @@ export function ensureTailDiscoveryPanel() {
         </div>
       </div>
       <div id="tailResultTools" class="tail-result-tools">
-        <label class="tail-control">排序<select id="tailSortSelect"><option value="price">参考价从低到高</option><option value="savings">可比价差优先</option><option value="time">更新时间从新到旧</option><option value="confidence">行程证据优先</option></select></label>
+        <label class="tail-control">排序<select id="tailSortSelect"><option value="price">参考价从低到高</option><option value="time">更新时间从新到旧</option><option value="confidence">行程证据优先</option></select></label>
         <details id="tailResultFilters">
           <summary id="tailResultFilterSummary">筛选</summary>
           <div class="tail-toolbar">
