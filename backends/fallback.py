@@ -67,13 +67,15 @@ class BackendFallbackManager:
                 self._active_name = name
                 LOGGER.info("Backend started: %s", name)
                 return name
-            except Exception as exc:
+            except BaseException as exc:
                 LOGGER.warning("Backend %s failed to start: %s", name, exc)
                 if backend is not None:
                     try:
-                        await backend.stop()
-                    except Exception:
+                        await asyncio.wait_for(backend.stop(), timeout=8)
+                    except BaseException:
                         pass
+                if not isinstance(exc, Exception):
+                    raise
         raise RuntimeError(
             f"No browser backend could be started from {self.backend_names}"
         )

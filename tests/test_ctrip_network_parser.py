@@ -5,11 +5,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from browser_automation import BrowserAutomation
-from config_manager import RouteQuery, RouteSegment
+from browser.browser_automation import BrowserAutomation
+from core.config_manager import RouteQuery, RouteSegment
 from providers import ctrip
 from providers import ctrip_itinerary
 from providers import ctrip_network_parser
+
+
+CTRIP_TEST_RESPONSE_URL = "https://flights.ctrip.com/soa2/flight"
+
+
+def trusted_response_store(items):
+    return [{"url": CTRIP_TEST_RESPONSE_URL, **item} for item in items]
 
 
 class CtripNetworkParserTests(unittest.TestCase):
@@ -194,7 +201,7 @@ class CtripNetworkParserTests(unittest.TestCase):
                 }
             ],
         }
-        response_store = [{"payload": {"data": {"flightItineraryList": [itinerary]}}}]
+        response_store = trusted_response_store([{"payload": {"data": {"flightItineraryList": [itinerary]}}}])
 
         match = operations._extract_ctrip_tail_match_from_network(
             response_store,
@@ -220,12 +227,20 @@ class CtripNetworkParserTests(unittest.TestCase):
             self.assertTrue(BrowserAutomation._storage_state_is_usable(path))
 
     def test_extracts_generic_price_candidates_from_network(self) -> None:
-        response_store = [
+        response_store = trusted_response_store([
             {"payload": {"data": {"fare": 150, "adultPrice": 860, "sortPrice": 920}}},
             {"payload": {"data": {"ticketPrice": 4800}}},
-        ]
+        ])
 
         self.assertEqual(860, ctrip_network_parser.extract_price_from_network(response_store))
+
+    def test_untrusted_response_host_is_not_used_for_quotes(self) -> None:
+        response_store = [{
+            "url": "https://evil.test/soa2/flight",
+            "status": 200,
+            "payload": {"data": {"adultPrice": 860}},
+        }]
+        self.assertIsNone(ctrip_network_parser.extract_price_from_network(response_store))
 
     def test_calendar_dates_alone_do_not_establish_matching_quote(self) -> None:
         route = RouteQuery(
@@ -235,7 +250,7 @@ class CtripNetworkParserTests(unittest.TestCase):
             return_date="2026-11-20",
             cabin="economy_plus",
         )
-        response_store = [
+        response_store = trusted_response_store([
             {
                 "payload": {
                     "priceList": [
@@ -256,7 +271,7 @@ class CtripNetworkParserTests(unittest.TestCase):
                     ]
                 }
             }
-        ]
+        ])
 
         self.assertIsNone(ctrip_network_parser.extract_single_route_price_from_network(response_store, route))
 
@@ -299,7 +314,7 @@ class CtripNetworkParserTests(unittest.TestCase):
             ],
             "priceList": [price],
         }
-        response_store = [{"payload": {"data": {"flightItineraryList": [itinerary]}}}]
+        response_store = trusted_response_store([{"payload": {"data": {"flightItineraryList": [itinerary]}}}])
 
         match = ctrip_network_parser.extract_single_route_match_from_network(response_store, route)
 
@@ -340,7 +355,7 @@ class CtripNetworkParserTests(unittest.TestCase):
                 ']}}'
             ),
         }
-        response_store = [{"payload": {"data": {"flightItineraryList": [{"priceList": [price]}]}}}]
+        response_store = trusted_response_store([{"payload": {"data": {"flightItineraryList": [{"priceList": [price]}]}}}])
 
         match = ctrip_network_parser.extract_single_route_match_from_network(response_store, route)
 
@@ -358,7 +373,7 @@ class CtripNetworkParserTests(unittest.TestCase):
             return_date="2026-11-20",
             cabin="economy_plus",
         )
-        response_store = [
+        response_store = trusted_response_store([
             {
                 "payload": {
                     "priceList": [
@@ -372,7 +387,7 @@ class CtripNetworkParserTests(unittest.TestCase):
                     ]
                 }
             }
-        ]
+        ])
 
         self.assertIsNone(ctrip_network_parser.extract_single_route_price_from_network(response_store, route))
 
@@ -406,7 +421,7 @@ class CtripNetworkParserTests(unittest.TestCase):
                 ']}}'
             ),
         }
-        response_store = [{"payload": {"data": {"flightItineraryList": [{"priceList": [price]}]}}}]
+        response_store = trusted_response_store([{"payload": {"data": {"flightItineraryList": [{"priceList": [price]}]}}}])
 
         match = ctrip_network_parser.extract_multi_city_match_from_network(response_store, route)
 
@@ -457,6 +472,63 @@ class CtripNetworkParserTests(unittest.TestCase):
         ]
 
         self.assertFalse(ctrip_itinerary.multi_city_details_match_route(details, route))
+
+    def test_transfer_only_rejects_direct_single_route(self) -> None:
+        route = RouteQuery(
+            origin="PVG",
+            destination="PEK",
+            departure_date="2099-01-01",
+            transfer_policy="transfer_only",
+        )
+        details = [{
+            "origin": "SHA", "destination": "BJS",
+            "departure_airport": "PVG", "arrival_airport": "PEK",
+            "departure_date": "2099-01-01", "flight_no": "CA1001",
+        }]
+
+        self.assertFalse(ctrip_network_parser.details_match_single_route(details, route))
+
+    def test_transfer_only_accepts_connected_single_route(self) -> None:
+        route = RouteQuery(
+            origin="PVG",
+            destination="PEK",
+            departure_date="2099-01-01",
+            transfer_policy="transfer_only",
+        )
+        details = [
+            {
+                "origin": "SHA", "destination": "XIY",
+                "departure_airport": "PVG", "arrival_airport": "XIY",
+                "departure_date": "2099-01-01", "flight_no": "CA1001",
+            },
+            {
+                "origin": "XIY", "destination": "BJS",
+                "departure_airport": "XIY", "arrival_airport": "PEK",
+                "departure_date": "2099-01-01", "flight_no": "CA1002",
+            },
+        ]
+
+        self.assertTrue(ctrip_network_parser.details_match_single_route(details, route))
+
+    def test_transfer_only_multi_city_requires_transfer_on_every_segment(self) -> None:
+        route = RouteQuery(
+            origin="PVG", destination="SIN", departure_date="2099-01-01",
+            route_type="multi_city", transfer_policy="transfer_only",
+            segments=[
+                RouteSegment("PVG", "PEK", "2099-01-01"),
+                RouteSegment("PEK", "SIN", "2099-01-03"),
+            ],
+        )
+        direct_segments = [
+            {"segment_index": 1, "origin": "SHA", "destination": "BJS",
+             "departure_airport": "PVG", "arrival_airport": "PEK", "departure_date": "2099-01-01"},
+            {"segment_index": 2, "origin": "BJS", "destination": "SIN",
+             "departure_airport": "PEK", "arrival_airport": "SIN", "departure_date": "2099-01-03"},
+        ]
+
+        self.assertFalse(ctrip_itinerary.multi_city_details_match_route(
+            direct_segments, route, transfer_policy=route.transfer_policy
+        ))
 
 
 if __name__ == "__main__":

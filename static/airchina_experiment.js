@@ -1,3 +1,5 @@
+import { fetchApi } from "./app/api.js";
+import { confirmAction } from "./app/common.js";
 /* Independent reference-only workspace. No integration with quote ranking. */
 (() => {
   const panel = document.getElementById("airchinaExperimentPanel");
@@ -85,16 +87,13 @@
     visible_refresh_observed:"已观察到列表刷新过程（不证明服务端重新查价）"};
   let jobs = [], selected = "", generation = 0, busy = false, uncertain = true, timer;
   let sessionInfo = {state:"closed", backup:{}}, sessionBusy = false, sessionTimer, queryRunning = false;
-  let queryPolicyInfo = null, lastNonResultsOptions = null, diagnosticOpen = new Set();
+  let queryPolicyInfo = null, diagnosticOpen = new Set();
   submit.disabled = closeSession.disabled = true;
   const base = "/api/experiments/airchina";
   const workflow = document.getElementById("airchinaWorkflow");
-  const currentStatus = document.getElementById("airchinaCurrentStatus");
   const sessionBadge = document.getElementById("airchinaSessionBadge");
   const taskBadge = document.getElementById("airchinaTaskBadge");
-  const sessionNext = document.getElementById("airchinaSessionNext");
   const nextAction = document.getElementById("airchinaNextAction");
-  const formHint = document.getElementById("airchinaFormHint");
   const formReset = document.getElementById("airchinaFormReset");
   const formStorageKey = "airchina_experiment_form_v1";
   const today = new Date();
@@ -159,39 +158,31 @@
     };
     setBadge(sessionBadge, sessionStates[sessionInfo.state] || "未准备",
       sessionInfo.state === "ready" ? "ready" : preparing ? "active" : sessionInfo.state === "error" ? "error" : "idle");
-    setBadge(currentStatus, activeJob ? (labels[activeJob.status] || activeJob.status) : (sessionStates[sessionInfo.state] || "未开始"),
-      activeJob?.status === "completed_reference" ? "ready" : running || preparing ? "active" : "idle");
     setBadge(taskBadge, activeJob ? (labels[activeJob.status] || activeJob.status) : "尚未选择任务",
       activeJob?.status === "completed_reference" ? "ready" : running ? "active" : "idle");
 
     if (queryPolicyInfo?.paused) {
-      nextAction.textContent = "查询保护已暂停：请先在项目 Chrome 中人工检查，再解除本地暂停。";
+      nextAction.textContent = "查询保护已暂停：请先在 Chrome 中人工检查，再解除本地暂停。";
     } else if (activeJob?.status === "waiting_user") {
       nextAction.textContent = activeJob.stage === "form_inspection"
-        ? "表单未能确认：请检查项目 Chrome，完成后点击“结束检查并关闭”。"
-        : "结果页需要人工处理：请在项目 Chrome 完成验证，再点击“继续读取”。";
+        ? "表单未能确认：请检查 Chrome 窗口，完成后点击“结束检查并关闭”。"
+        : "结果页需要人工处理：请在 Chrome 完成验证，再点击“继续读取”。";
     } else if (running) {
       nextAction.textContent = "查询正在进行；如需停止，请使用“取消任务”，已完成内容会保留。";
     } else if (sessionInfo.state === "waiting_user") {
-      nextAction.textContent = "请在项目 Chrome 完成登录或验证，再点击“我已完成登录和验证”。";
+      nextAction.textContent = "请在 Chrome 完成登录或验证，再点击“我已完成登录和验证”。";
     } else if (sessionInfo.state === "ready") {
       nextAction.textContent = activeJob?.status === "completed_reference"
         ? "已取得参考结果，可展开诊断详情；也可修改条件发起新查询。"
-        : "登录态已准备，填写机场和日期后即可开始实验查询。";
+        : "登录态已准备，填写机场和日期后即可开始查询。";
     } else {
-      nextAction.textContent = "先准备登录态，再开始实验查询。";
+      nextAction.textContent = "先在上方打开浏览器完成登录，再填写条件查询。";
     }
-    sessionNext.textContent = sessionInfo.state === "waiting_user"
-      ? "项目 Chrome 已打开，请完成登录或验证后点击确认。"
-      : preparing ? "正在准备项目 Chrome，请稍候。"
-      : sessionInfo.state === "ready" ? "登录态已准备，可开始配置查询。"
-      : "先准备登录态，再在项目 Chrome 中完成登录或验证。";
   }
 
   const recommendedForm = {
     origin: "", destination: "", departure_date: "", cabin: "economy",
-    query_engine: "native", entry_mode: "form", interaction_mode: "wait",
-    session_mode: "persistent", flight_no: "", auto_confirm_notices: true,
+    flight_no: "", auto_confirm_notices: true,
   };
   const formFields = Object.keys(recommendedForm);
 
@@ -223,38 +214,10 @@
       if (field.type === "checkbox") field.checked = values[name];
       else field.value = values[name];
     }
-    lastNonResultsOptions = {...values};
-    syncEntryModeConstraints();
-  }
-
-  function syncEntryModeConstraints() {
-    const resultsMode = form.elements.entry_mode.value === "results";
-    if (resultsMode) {
-      lastNonResultsOptions = lastNonResultsOptions || {
-        entry_mode: form.elements.entry_mode.value,
-        interaction_mode: form.elements.interaction_mode.value,
-        session_mode: form.elements.session_mode.value,
-      };
-      form.elements.interaction_mode.value = "stop";
-      form.elements.session_mode.value = "reuse";
-      formHint.textContent = "结果页续查需要“短时复用＋无人值守”，已自动设置；请确保已有同条件成功参考列表。";
-    } else {
-      const values = lastNonResultsOptions || recommendedForm;
-      form.elements.interaction_mode.value = values.interaction_mode;
-      form.elements.session_mode.value = values.session_mode;
-      formHint.textContent = "默认使用官网表单、等待人工和常驻会话。";
-    }
-    form.elements.interaction_mode.disabled = resultsMode;
-    form.elements.session_mode.disabled = resultsMode;
   }
 
   form.addEventListener("input", saveForm);
   form.addEventListener("change", saveForm);
-  form.elements.entry_mode.addEventListener("change", () => {
-    if (form.elements.entry_mode.value !== "results") lastNonResultsOptions = null;
-    syncEntryModeConstraints();
-    saveForm();
-  });
   for (const name of ["origin", "destination"]) {
     form.elements[name].addEventListener("blur", event => {
       event.target.value = event.target.value.trim().toUpperCase();
@@ -267,8 +230,6 @@
       if (field.type === "checkbox") field.checked = recommendedForm[name];
       else field.value = recommendedForm[name];
     }
-    lastNonResultsOptions = null;
-    syncEntryModeConstraints();
     saveForm();
     form.elements.origin.focus();
   });
@@ -288,9 +249,11 @@
     closeSession.disabled = busy || uncertain || sessionBusy || queryRunning || preparing;
     submit.disabled = busy || uncertain || sessionBusy || queryRunning || preparing;
     const states = {
-      closed:"会话已关闭", preparing:"正在准备项目 Chrome", opening:"正在打开项目 Chrome",
-      waiting_user:"请在项目 Chrome 中完成登录或验证",
-      validating:"正在确认页面状态", ready:"会话可复用", retained:"会话可复用", in_use:"会话正在查询",
+      closed: sessionInfo.persistent_profile_locked ? "Chrome 打开中（登录后请关闭窗口）"
+        : sessionInfo.persistent_profile_ready ? "本机 Chrome 登录档案已就绪" : "尚未准备登录档案，点击上方按钮打开浏览器登录",
+      preparing:"正在准备 Chrome", opening:"正在打开 Chrome",
+      waiting_user:"请在 Chrome 中完成登录或验证，完成后点击下方确认",
+      validating:"正在确认页面状态", ready:"会话可复用，可直接填写条件查询", retained:"会话可复用", in_use:"会话正在查询",
       cancelling:"正在取消准备", error:"会话准备失败",
     };
     const backupStates = {
@@ -303,13 +266,15 @@
       ? `；备份：${backupStates[backup.error_code] || backup.error_code}`
       : backup.available && backup.encryption_available === false
         ? "；备份存在，但未配置项目主密钥，不能恢复"
-        : backup.available ? `；本机加密备份：${backup.saved_at ? new Date(backup.saved_at).toLocaleString() : "已保存"}` : "；无本机备份";
+        : backup.available ? `；本机加密备份：${backup.saved_at ? new Date(backup.saved_at).toLocaleString() : "已保存"}` : "";
     const retentionLabels = {
       reference_validated:"已校验参考结果", manual_verification_cleared:"人工验证已解除",
       access_validated:"访问状态可复用", manual_session_prepared:"人工准备登录态",
     };
     const retentionText = retentionLabels[sessionInfo.retention_reason] || "";
-    sessionStatus.textContent = `${states[sessionInfo.state] || sessionInfo.state || "状态未知"}${sessionInfo.reused ? " · 正在复用同一页面" : ""}${retentionText ? ` · ${retentionText}` : ""}${backupText}。登录态和验证码是否有效以官网实际响应为准。`;
+    sessionStatus.textContent = `${states[sessionInfo.state] || sessionInfo.state || "状态未知"}${sessionInfo.reused ? " · 正在复用同一页面" : ""}${retentionText ? ` · ${retentionText}` : ""}${backupText}。`;
+    const policyDetails = document.getElementById("airchinaQueryPolicy")?.closest("details");
+    if (policyDetails && queryPolicyInfo?.paused) policyDetails.open = true;
     if (sessionInfo.error_code === "environment_changed_restart_required") {
       sessionStatus.textContent += ` ${backupStates.environment_changed_restart_required}。`;
     }
@@ -351,12 +316,11 @@
   function render(job) {
     updateWorkflow(job);
     results.replaceChildren();
+    const noticesDetails = document.getElementById("airchinaNoticesDetails");
+    if (noticesDetails) noticesDetails.hidden = !job?.notices?.length;
     const openNotices = new Set([...notices.querySelectorAll("details[open]")].map(el => el.dataset.noticeId));
     notices.replaceChildren();
     if (job?.notices?.length) {
-      const heading = document.createElement("h3");
-      heading.textContent = `官网提示记录（${job.notices.length} 条）`;
-      notices.appendChild(heading);
       const explanation = document.createElement("p");
       explanation.textContent = "以下为官网提示的采集记录，并非对乘机资格或可出票性的确认。任务失败或超时仍保留；链接参数及疑似个人号码已隐藏。";
       notices.appendChild(explanation);
@@ -384,13 +348,15 @@
     cancel.hidden = !job || !active.has(job.status);
     resume.disabled = cancel.disabled = busy || uncertain || job?.status === "cancelling";
     if (!job) {
-      status.textContent = "尚未选择任务。";
+      status.textContent = "";
+      status.hidden = true;
       const empty = document.createElement("p");
       empty.className = "airchina-muted";
-      empty.textContent = "暂无查询结果。先准备登录态，再开始实验查询。";
+      empty.textContent = "完成登录并提交查询后，这里会显示参考票价与诊断记录。";
       results.appendChild(empty);
       return;
     }
+    status.hidden = false;
     status.textContent = `${labels[job.status] || job.status} · ${job.request.origin} → ${job.request.destination} · ${job.request.departure_date} · ${engineLabels[job.request.query_engine || "native"] || "未知引擎"} · ${entryLabels[job.request.entry_mode || "direct"] || "未知入口"} · ${interactionLabels[job.request.interaction_mode || "wait"] || "未知处理方式"} · ${sessionLabels[job.request.session_mode || "fresh"] || "未知会话模式"}\n${job.message}\n更新时间：${new Date(job.updated_at).toLocaleString()}${active.has(job.status) ? `；截止：${new Date(job.deadline_at).toLocaleTimeString()}` : ""}`;
     if (job.access_events?.length) {
       const box = diagnosticDetails("access", "访问阻塞记录（历史观察，不代表当前官网状态）", diagnosticOpen.has("access"));
@@ -482,7 +448,7 @@
         reference_validated:"可靠参考结果", manual_verification_cleared:"人工验证已解除",
         access_validated:"访问状态可复用", manual_session_prepared:"人工准备登录态",
       };
-      p.textContent = `会话记录：${sessionLabels[session.mode] || "未知模式"} · ${session.reused ? "本次已复用" : "本次新建"} · ${reasons[session.reason] || "原因未知"} · ${states[session.state] || "状态未知"}${session.use_number ? ` · 本会话第 ${session.use_number} 次任务` : ""}${session.retention_reason ? ` · 保留原因：${retentionLabels[session.retention_reason] || session.retention_reason}` : ""}。这是任务记录，不保证浏览器目前仍打开，也不代表验证状态或票价有效。`;
+      p.textContent = `会话记录：${sessionLabels[session.mode] || "未知模式"} · ${session.reused ? "本次已复用" : "本次新建"} · ${reasons[session.reason] || (session.retention_reason ? "已保留会话" : "原因未知")} · ${states[session.state] || "状态未知"}${session.use_number ? ` · 本会话第 ${session.use_number} 次任务` : ""}${session.retention_reason ? ` · 保留原因：${retentionLabels[session.retention_reason] || session.retention_reason}` : ""}。这是任务记录，不保证浏览器目前仍打开，也不代表验证状态或票价有效。`;
       results.appendChild(p);
     }
     const entry = job.entry_evidence || report.entry_evidence;
@@ -577,6 +543,7 @@
       const gate = data.query_policy;
       queryPolicyInfo = gate || null;
       updateWorkflow();
+      renderSessionControls();
       const policyText = document.getElementById("airchinaQueryPolicy");
       const policyResume = document.getElementById("airchinaQueryResume");
       if (gate && policyText && policyResume) {
@@ -589,6 +556,11 @@
       uncertain = false;
       if (!jobs.some(j => j.job_id === selected)) selected = jobs[0]?.job_id || "";
       select.replaceChildren();
+      if (!jobs.length) {
+        const emptyOption = new Option("暂无任务", "");
+        emptyOption.disabled = true;
+        select.add(emptyOption);
+      }
       for (const job of jobs) {
         const option = new Option(`${job.request.origin} → ${job.request.destination} ${job.request.departure_date} · ${entryLabels[job.request.entry_mode || "direct"] || "未知入口"} · ${sessionLabels[job.request.session_mode || "fresh"] || "未知会话模式"} · ${labels[job.status] || job.status} · ${new Date(job.created_at).toLocaleTimeString()}`, job.job_id);
         select.add(option);
@@ -627,12 +599,6 @@
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!form.reportValidity()) return;
-    if (form.elements.entry_mode.value === "results" &&
-        (form.elements.session_mode.value !== "reuse" || form.elements.interaction_mode.value !== "stop")) {
-      document.getElementById("airchinaExperimentError").textContent =
-        "结果页续查需要选择“短时复用”和“无人值守”；请先通过官网表单取得并保留同条件的参考结果。";
-      return;
-    }
     const payload = Object.fromEntries(new FormData(form));
     payload.interaction_mode = form.elements.interaction_mode.value;
     payload.session_mode = form.elements.session_mode.value;
@@ -646,7 +612,12 @@
   });
   document.getElementById("airchinaExperimentRefresh").addEventListener("click", refresh);
   document.getElementById("airchinaQueryResume")?.addEventListener("click", async () => {
-    if (busy || !window.confirm("确认已人工检查国航访问状态？解除本地暂停不保证验证码已消失，也不会自动提交查询。")) return;
+    if (busy) return;
+    const message = "确认已人工检查国航访问状态？解除本地暂停不保证验证码已消失，也不会自动提交查询。";
+    const confirmed = typeof confirmAction === "function"
+      ? await confirmAction(message, { title: "解除国航查询暂停", confirmText: "确认解除" })
+      : window.confirm(message);
+    if (!confirmed || busy) return;
     busy = true;
     try {
       await request(`${base}/policy/resume`, {method:"POST", headers:{"Content-Type":"application/json"},
@@ -663,9 +634,14 @@
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({backup:backupInput.checked}),
   }));
   cancelPrepare.addEventListener("click", () => sessionAction("/session/cancel-prepare", {method:"POST"}));
-  deleteBackup.addEventListener("click", () => {
-    if (window.confirm("只删除本机加密登录态备份，不关闭浏览器、不清除 Chrome 持久档案。确定删除？")) {
-      sessionAction("/session/backup", {method:"DELETE"});
+  deleteBackup.addEventListener("click", async () => {
+    if (sessionBusy) return;
+    const message = "只删除本机加密登录态备份，不关闭浏览器、不清除 Chrome 持久档案。确定删除？";
+    const confirmed = typeof confirmAction === "function"
+      ? await confirmAction(message, { title: "删除登录态备份", confirmText: "确认删除", danger: true })
+      : window.confirm(message);
+    if (confirmed && !sessionBusy) {
+      await sessionAction("/session/backup", {method:"DELETE"});
     }
   });
   resume.addEventListener("click", () => mutate(`${base}/${encodeURIComponent(selected)}/continue`));

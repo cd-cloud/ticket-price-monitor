@@ -1,4 +1,9 @@
-function ensureBrowserProfilePanel() {
+import { fetchApi } from "./api.js";
+import { dashboardState, browserProfileState } from "./store.js";
+import { escapeHtml, notifyComplete, confirmAction } from "./common.js";
+import { formatQueryTime, providerLabel } from "./dashboard.js";
+import { updateWorkspaceTabs } from "./workspace.js";
+export function ensureBrowserProfilePanel() {
   if (document.getElementById("browserProfilePanel")) return;
   const anchor = document.getElementById("tailDiscoveryPanel") || document.querySelector(".route-grid");
   if (!anchor) return;
@@ -9,7 +14,7 @@ function ensureBrowserProfilePanel() {
     <div class="panel-head">
       <div>
         <h2>浏览器档案</h2>
-        <p class="muted">管理 Chrome 持久登录态、备用档案和最近验证状态。</p>
+        <p class="muted">管理各平台的 Chrome 登录状态。</p>
       </div>
       <button id="browserProfileRefreshBtn" class="ghost" type="button">刷新状态</button>
     </div>
@@ -17,35 +22,38 @@ function ensureBrowserProfilePanel() {
     <div id="browserProfileList" class="profile-list"></div>
   `;
   anchor.insertAdjacentElement("afterend", panel);
-  document.getElementById("browserProfileRefreshBtn")?.addEventListener("click", fetchBrowserProfiles);
+  document.getElementById("browserProfileRefreshBtn")?.addEventListener("click", () => {
+    fetchBrowserProfiles().catch((error) => {
+      notifyComplete(error?.message || "读取浏览器档案失败", { kind: "warning", durationMs: 4200 });
+    });
+  });
   panel.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-profile-action]");
     if (!button) return;
     const provider = button.dataset.provider;
     const action = button.dataset.profileAction;
+    const providerName = typeof providerLabel === "function" ? providerLabel(provider) : provider;
     try {
       if (action === "open") {
         await postBrowserProfileAction(provider, "open", { profile: button.dataset.profile || "selected" });
-        notifyComplete("已打开 Chrome 档案，请在新窗口维护登录态");
-      } else if (action === "switch") {
-        await postBrowserProfileAction(provider, "switch", { profile: button.dataset.profile || "primary" });
-        notifyComplete(button.dataset.profile === "recovery" ? "已切到 recovery 档案" : "已切回主档案");
-      } else if (action === "reset-recovery") {
-        if (!window.confirm("确定重置 recovery 档案？这会删除备用 Chrome 档案里的登录态和缓存。")) return;
-        await postBrowserProfileAction(provider, "reset-recovery", {});
-        notifyComplete("已重置 recovery 档案");
+        notifyComplete("已打开 Chrome；完成登录后请先关闭该 Chrome 窗口再发起查询。", { durationMs: 5200 });
+        await fetchBrowserProfiles();
+        scheduleProfileLockPolling();
+        return;
       } else if (action === "clean") {
-        const switchToRecovery = button.dataset.switchRecovery === "true";
-        const targetText = button.dataset.profile === "primary" ? "主档案" : "当前档案";
-        const message = switchToRecovery
-          ? `确定清理 ${targetText} 的携程站点数据，并切到 recovery 档案？`
-          : `确定清理 ${targetText} 的携程站点数据、缓存和 Cookie？`;
-        if (!window.confirm(message)) return;
+        const ok = await confirmAction(
+          `确定清理 ${providerName} 的站点数据、缓存和 Cookie？清理后需要重新登录。`,
+          {
+            title: "清理并重新登录",
+            confirmText: "确认清理",
+            danger: true,
+          },
+        );
+        if (!ok) return;
         await postBrowserProfileAction(provider, "clean", {
           profile: button.dataset.profile || "selected",
-          switch_to_recovery: switchToRecovery,
         });
-        notifyComplete(switchToRecovery ? "已清理并切到 recovery 档案" : "已清理 Chrome 档案污染");
+        notifyComplete("已清理站点数据，请重新登录");
       }
       await fetchBrowserProfiles();
     } catch (error) {
@@ -54,7 +62,44 @@ function ensureBrowserProfilePanel() {
   });
 }
 
-async function fetchBrowserProfiles() {
+export let profileLockPollTimer = null;
+export let profileLockPollDeadline = 0;
+export let profileLockWasSeen = false;
+
+export function scheduleProfileLockPolling() {
+  if (!profileLockPollDeadline) {
+    profileLockPollDeadline = Date.now() + 5 * 60 * 1000;
+    profileLockWasSeen = false;
+  }
+  window.clearTimeout(profileLockPollTimer);
+  profileLockPollTimer = window.setTimeout(async () => {
+    if (Date.now() > profileLockPollDeadline) {
+      profileLockPollDeadline = 0;
+      return;
+    }
+    if (document.hidden) {
+      scheduleProfileLockPolling();
+      return;
+    }
+    try {
+      const hadLock = profileLockWasSeen;
+      await fetchBrowserProfiles();
+      const stillLocked = (browserProfileState.data.providers || []).some((item) => item.chrome_profile?.locked);
+      if (stillLocked) {
+        profileLockWasSeen = true;
+      } else if (hadLock) {
+        profileLockPollDeadline = 0;
+        notifyComplete("已检测到 Chrome 窗口关闭，档案状态已更新");
+        return;
+      }
+      scheduleProfileLockPolling();
+    } catch {
+      scheduleProfileLockPolling();
+    }
+  }, 3000);
+}
+
+export async function fetchBrowserProfiles() {
   const panel = document.getElementById("browserProfilePanel");
   if (!panel) return;
   const response = await fetchApi("/api/browser-profiles");
@@ -67,7 +112,7 @@ async function fetchBrowserProfiles() {
   updateWorkspaceTabs();
 }
 
-async function postBrowserProfileAction(provider, action, payload = {}) {
+export async function postBrowserProfileAction(provider, action, payload = {}) {
   const response = await fetchApi(`/api/browser-profiles/${encodeURIComponent(provider)}/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -80,63 +125,63 @@ async function postBrowserProfileAction(provider, action, payload = {}) {
   return data;
 }
 
-function renderBrowserProfiles(data) {
+export function renderBrowserProfiles(data) {
   const summary = document.getElementById("browserProfileSummary");
   const list = document.getElementById("browserProfileList");
   if (!summary || !list) return;
   const providers = data.providers || [];
+  const backend = data.default_backend === "chrome" ? "Chrome" : (data.default_backend || "-");
+  const feizhuEnabled = typeof dashboardState !== "undefined" && (dashboardState.data?.provider_options || []).includes("feizhu");
   summary.innerHTML = `
-    <div><span>默认 backend</span><strong>${escapeHtml(data.default_backend || "-")}</strong></div>
-    <div><span>fallback</span><strong>${escapeHtml((data.fallbacks || []).join(" -> ") || "-")}</strong></div>
-    <div><span>Chrome 档案</span><strong>${providers.filter((item) => item.chrome_enabled).length}</strong></div>
+    <div><span>默认浏览器</span><strong>${escapeHtml(backend)}</strong></div>
+    <div><span>需登录平台</span><strong>${providers.filter((item) => item.chrome_enabled).length}</strong></div>
+    ${feizhuEnabled ? '<p class="muted profile-feizhu-note">飞猪已启用：使用独立登录凭据，无需在此维护 Chrome 档案。</p>' : ""}
   `;
   list.innerHTML = providers.map(renderBrowserProfileCard).join("");
 }
 
-function renderBrowserProfileCard(item) {
+export function profileStateInfo(item) {
+  const profile = item.chrome_profile || {};
+  if (profile.locked) {
+    return { label: "Chrome 打开中（请先关闭窗口）", tone: "warn", locked: true };
+  }
+  if (!profile.selected_exists) {
+    return { label: "未准备", tone: "idle", locked: false };
+  }
+  if (!profile.selected_ok) {
+    return { label: "需要重新登录", tone: "warn", locked: false };
+  }
+  return { label: "已就绪", tone: "ok", locked: false };
+}
+
+export function renderBrowserProfileCard(item) {
   const profile = item.chrome_profile || {};
   const activity = item.activity || {};
-  const selected = profile.selected_profile_name || profile.profile_name || "-";
-  const isRecovery = String(selected).includes("recovery");
-  const profiles = (profile.profiles || []).map((entry) => `
-    <div class="profile-row ${entry.name === selected ? "active" : ""}">
-      <div>
-        <strong>${escapeHtml(entry.name)}</strong>
-        <span>${entry.exists ? "已创建" : "未创建"} · ${entry.ok ? "健康" : escapeHtml(entry.reason || "异常")}</span>
-      </div>
-      <code>${escapeHtml(entry.path || "")}</code>
-    </div>
-  `).join("");
+  const info = profileStateInfo(item);
+  const displayName = typeof providerLabel === "function" ? providerLabel(item.provider) : item.provider;
+  const formatTime = (val) => (val && typeof formatQueryTime === "function" ? formatQueryTime(val) : "");
+  const activityItems = [
+    ["最近成功", formatTime(activity.last_success_at)],
+    ["最近验证", formatTime(activity.last_verification_at)],
+    ["最近失败", formatTime(activity.last_failure_at)],
+  ].filter(([, text]) => text);
+  const activityHtml = activityItems.length
+    ? `<div class="profile-activity">${activityItems.map(([label, text]) => `<span>${label}：${escapeHtml(text)}</span>`).join("")}</div>`
+    : "";
+  const cleanDisabled = !profile.selected_exists || info.locked ? "disabled" : "";
   return `
-    <article class="profile-card">
+    <article class="profile-card ${info.locked ? "profile-card-locked" : ""}" data-provider="${escapeHtml(item.provider)}">
       <div class="profile-card-head">
-        <div>
-          <h3>${escapeHtml(item.provider)}</h3>
-          <p>${escapeHtml((item.backend_order || []).join(" -> "))}</p>
-        </div>
-        <span class="profile-status ${profile.ok ? "ok" : "warn"}">${profile.ok ? "主档案健康" : "主档案异常"}</span>
+        <h3>${escapeHtml(displayName)}</h3>
+        <span class="profile-status ${info.tone}">${escapeHtml(info.label)}</span>
       </div>
-      <div class="profile-kpis">
-        <div><span>当前使用</span><strong>${escapeHtml(selected)}</strong></div>
-        <div><span>模式</span><strong>${isRecovery ? "Recovery" : "Primary"}</strong></div>
-        <div><span>storage_state</span><strong>${item.storage_state_exists ? "存在" : "无"}</strong></div>
-      </div>
-      <div class="profile-activity">
-        <span>最近成功：${escapeHtml(activity.last_success_at || "-")}</span>
-        <span>最近验证：${escapeHtml(activity.last_verification_at || "-")}</span>
-        <span>最近失败：${escapeHtml(activity.last_failure_at || "-")}</span>
-      </div>
+      ${activityHtml}
+      ${info.locked ? `<p class="profile-open-guide">Chrome 窗口仍在打开：请在该窗口完成登录后正常关闭窗口，页面会自动检测并更新状态。</p>` : ""}
       <div class="profile-actions">
-        <button class="ghost compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">打开当前档案</button>
-        <button class="ghost compact" type="button" data-profile-action="open" data-profile="primary" data-provider="${escapeHtml(item.provider)}">打开主档案</button>
-        <button class="ghost compact" type="button" data-profile-action="switch" data-profile="primary" data-provider="${escapeHtml(item.provider)}">切回主档案</button>
-        <button class="ghost compact" type="button" data-profile-action="switch" data-profile="recovery" data-provider="${escapeHtml(item.provider)}">切到 recovery</button>
-        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}">清理当前污染</button>
-        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="primary" data-switch-recovery="true" data-provider="${escapeHtml(item.provider)}">清主档并切 recovery</button>
-        <button class="ghost compact danger" type="button" data-profile-action="reset-recovery" data-provider="${escapeHtml(item.provider)}">重置 recovery</button>
+        <button class="primary compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">登录 / 打开浏览器</button>
+        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}" ${cleanDisabled}>清理并重新登录</button>
       </div>
-      <div class="profile-path"><span>当前路径</span><code>${escapeHtml(profile.selected_profile_path || profile.profile_path || "")}</code></div>
-      <div class="profile-rows">${profiles}</div>
+      ${info.locked ? "" : '<p class="muted profile-lock-tip">完成登录后请先关闭 Chrome 窗口，再发起查询。</p>'}
     </article>
   `;
 }

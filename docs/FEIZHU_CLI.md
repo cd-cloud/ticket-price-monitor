@@ -18,6 +18,10 @@ flyai search-flight --help
 flyai config set FLYAI_API_KEY "your-key"
 ```
 
+也可以直接在 Web 控制台「设置 → 平台凭据 → 飞猪 (FlyAI)」中粘贴 `FLYAI_API_KEY`（及可选的 `FLYAI_SIGN_SECRET`）：
+密钥使用本机主密钥加密保存在 `runtime/credentials.enc.json`，查询时自动注入 `flyai-cli` 子进程环境变量（优先级高于 `~/.flyai/config.json`），
+页面仅显示脱敏摘要。若 `flyai` 不在默认 `PATH`，程序会自动查找项目相邻 `.tools/flyai/bin/flyai` 等常见安装位置，也可在该表单中手动指定可执行文件路径。
+
 已通过 `config set --help` 确认 1.0.16 支持配置命令（主帮助没有列出该隐藏命令）。
 配置写入执行用户的 `~/.flyai/config.json`；服务账户与交互式终端账户不同时注意配置位置。
 不要将密钥提交到 Git、测试夹具或日志。正式 Key 的额度、费用、商用授权仍以控制台/官方确认为准，

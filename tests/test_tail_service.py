@@ -1,15 +1,15 @@
 import unittest
 
 from providers.ctrip_tail_parser import tail_text_tokens
-from tail_discovery import (
+from tail.tail_discovery import (
     AIRLINE_TAIL_DEFAULTS,
     ALL_DOMESTIC_TAIL_CODES,
     DEFAULT_TAIL_TEST_CODES,
     TAIL_DESTINATIONS,
     default_tail_codes_for_airlines,
 )
-from tail_models import TailQueueItem
-from tail_service import build_tail_request_queue, normalize_tail_discovery_request, tail_queue_report, validate_tail_result
+from tail.tail_models import TailQueueItem
+from tail.tail_service import build_tail_request_queue, normalize_tail_discovery_request, tail_queue_report, validate_tail_result
 
 
 class TailServiceTests(unittest.TestCase):
@@ -33,6 +33,15 @@ class TailServiceTests(unittest.TestCase):
         self.assertIn("CAN", request.candidates)
         self.assertIn("SHA", request.candidates)
         self.assertTrue(request.ignore_cache)
+
+    def test_tail_request_rejects_oversized_raw_candidate_and_airline_lists(self) -> None:
+        base = {"origin": "BJS", "transfer": "CTU", "departure_date": "2099-01-01"}
+        with self.assertRaisesRegex(ValueError, "500"):
+            normalize_tail_discovery_request({**base, "candidates": ["CAN"] * 501})
+        with self.assertRaisesRegex(ValueError, "20"):
+            normalize_tail_discovery_request({
+                **base, "candidates": ["CAN"], "preferred_airlines": ["CA"] * 21,
+            })
 
     def test_all_domestic_profile_uses_broad_candidate_list(self) -> None:
         request = normalize_tail_discovery_request(

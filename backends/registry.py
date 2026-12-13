@@ -1,18 +1,18 @@
-"""Browser backend registry and capability metadata."""
+"""Browser backend runtime registry built from domain capability specs."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from domain.backends import (
+    ANTI_DETECT_FLAG as _ANTI_DETECT_FLAG,
+    BACKEND_SPECS,
+    BackendCapabilities,
+    anti_detect_backends_enabled,
+    backend_is_enabled,
+)
 from .base import BrowserBackend
 from .playwright import PlaywrightBackend
-
-
-@dataclass(frozen=True, slots=True)
-class BackendCapabilities:
-    supports_storage_state: bool
-    supports_credential_login: bool
-    supports_persistent_profile: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,103 +32,37 @@ class BackendDefinition:
 _BACKENDS: dict[str, type[BrowserBackend]] = {
     "playwright": PlaywrightBackend,
 }
-_DEFINITIONS: dict[str, BackendDefinition] = {
-    "playwright": BackendDefinition(
-        name="playwright",
-        description="Standard Playwright Chromium backend.",
-        safety_tier="stable",
-        capabilities=BackendCapabilities(
-            supports_storage_state=True,
-            supports_credential_login=True,
-        ),
-        cls=PlaywrightBackend,
-    )
-}
+_DEFINITIONS: dict[str, BackendDefinition] = {}
 _OPTIONAL_LOADED = False
 
 
-_OPTIONAL_BACKENDS: dict[str, tuple[str, str, str, BackendCapabilities]] = {
-    "rebrowser": (
-        "backends.rebrowser",
-        "Rebrowser Playwright replacement with stealth patches.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-        ),
-    ),
-    "patchright": (
-        "backends.patchright",
-        "Patchright Chromium backend with anti-detection fixes.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-        ),
-    ),
-    "camoufox": (
-        "backends.camoufox",
-        "Camoufox anti-detect Firefox backend.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-        ),
-    ),
-    "chrome": (
-        "backends.chrome",
-        "System Google Chrome with a persistent provider profile.",
-        "stable",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=True,
-            supports_persistent_profile=True,
-        ),
-    ),
-    "chrome_cdp": (
-        "backends.chrome_cdp",
-        "System Google Chrome launched normally and attached over CDP.",
-        "experimental",
-        BackendCapabilities(
-            supports_storage_state=False,
-            supports_credential_login=False,
-            supports_persistent_profile=True,
-        ),
-    ),
-}
-
-
 def _load_optional_backends() -> None:
-    """Lazy-load optional backends and keep failure reasons for diagnostics."""
+    """Lazy-load backend implementations and keep failure reasons for diagnostics."""
     global _OPTIONAL_LOADED
     if _OPTIONAL_LOADED:
         return
 
-    for name, (module_name, description, safety_tier, capabilities) in _OPTIONAL_BACKENDS.items():
+    for spec in BACKEND_SPECS:
         try:
-            module = __import__(module_name, fromlist=[""])
-            class_name = {
-                "rebrowser": "RebrowserBackend",
-                "patchright": "PatchrightBackend",
-                "camoufox": "CamoufoxBackend",
-                "chrome": "SystemChromeBackend",
-                "chrome_cdp": "CdpChromeBackend",
-            }[name]
-            cls = getattr(module, class_name)
-            _BACKENDS[name] = cls
-            _DEFINITIONS[name] = BackendDefinition(
-                name=name,
-                description=description,
-                safety_tier=safety_tier,
-                capabilities=capabilities,
+            if spec.name == "playwright":
+                cls = PlaywrightBackend
+            else:
+                module = __import__(spec.module_name, fromlist=[""])
+                cls = getattr(module, spec.class_name)
+            _BACKENDS[spec.name] = cls
+            _DEFINITIONS[spec.name] = BackendDefinition(
+                name=spec.name,
+                description=spec.description,
+                safety_tier=spec.safety_tier,
+                capabilities=spec.capabilities,
                 cls=cls,
             )
         except Exception as exc:
-            _DEFINITIONS[name] = BackendDefinition(
-                name=name,
-                description=description,
-                safety_tier=safety_tier,
-                capabilities=capabilities,
+            _DEFINITIONS[spec.name] = BackendDefinition(
+                name=spec.name,
+                description=spec.description,
+                safety_tier=spec.safety_tier,
+                capabilities=spec.capabilities,
                 cls=None,
                 unavailable_reason=f"{type(exc).__name__}: {exc}",
             )
@@ -158,28 +92,44 @@ def known_backend_names() -> list[str]:
     return list(_DEFINITIONS.keys())
 
 
+def selectable_backend_names() -> list[str]:
+    _load_optional_backends()
+    return [name for name in _DEFINITIONS if backend_is_enabled(name)]
+
+
 def available_backend_names() -> list[str]:
     _load_optional_backends()
-    return [name for name, definition in _DEFINITIONS.items() if definition.available]
+    return [
+        name
+        for name, definition in _DEFINITIONS.items()
+        if backend_is_enabled(name) and definition.available
+    ]
 
 
 def backend_registry_payload() -> list[dict[str, object]]:
     _load_optional_backends()
-    return [
-        {
+    payload = []
+    for definition in _DEFINITIONS.values():
+        enabled = backend_is_enabled(definition.name)
+        unavailable_reason = definition.unavailable_reason
+        if not enabled:
+            unavailable_reason = (
+                f"disabled; set {_ANTI_DETECT_FLAG}=1 to enable experimental anti-detect backends"
+            )
+        payload.append({
             "name": definition.name,
             "description": definition.description,
             "safety_tier": definition.safety_tier,
-            "available": definition.available,
-            "unavailable_reason": definition.unavailable_reason,
+            "enabled": enabled,
+            "available": enabled and definition.available,
+            "unavailable_reason": unavailable_reason,
             "capabilities": {
                 "supports_storage_state": definition.capabilities.supports_storage_state,
                 "supports_credential_login": definition.capabilities.supports_credential_login,
                 "supports_persistent_profile": definition.capabilities.supports_persistent_profile,
             },
-        }
-        for definition in _DEFINITIONS.values()
-    ]
+        })
+    return payload
 
 
 def create_backend(name: str) -> BrowserBackend:
@@ -189,6 +139,11 @@ def create_backend(name: str) -> BrowserBackend:
         raise ValueError(
             f"Unknown browser backend: {name!r}. "
             f"Known: {known_backend_names()}"
+        )
+    if not backend_is_enabled(normalized):
+        raise ValueError(
+            f"Browser backend {normalized!r} is disabled by default. "
+            f"Set {_ANTI_DETECT_FLAG}=1 to enable it explicitly."
         )
     if definition.cls is None:
         raise ValueError(

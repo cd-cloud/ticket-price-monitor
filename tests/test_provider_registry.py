@@ -22,9 +22,16 @@ class ProviderRegistryTests(unittest.TestCase):
             self.assertEqual(CLI_PROVIDER_CHOICES, tuple(provider_action.choices))
         self.assertNotIn("provider", choices_by_dest)
 
-    def test_registry_marks_airchina_as_generic(self) -> None:
-        self.assertFalse(PROVIDERS["airchina"].has_handler)
-        self.assertEqual("generic", PROVIDERS["airchina"].status)
+    def test_registry_exposes_airchina_capabilities(self) -> None:
+        definition = PROVIDERS["airchina"]
+        self.assertTrue(definition.has_handler)
+        self.assertEqual("experimental", definition.status)
+        self.assertFalse(definition.supports_round_trip)
+        self.assertFalse(definition.supports_multi_city)
+        self.assertEqual(1, definition.max_passengers)
+        self.assertTrue(definition.requires_explicit_airport)
+        self.assertFalse(definition.supports_transfer_only)
+        self.assertIs(False, definition.tax_included_by_default)
 
 
 if __name__ == "__main__":

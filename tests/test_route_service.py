@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from config_manager import ConfigManager
-from route_service import RouteService
+from core.config_manager import ConfigManager
+from services.route_service import RouteService
 
 
 FUTURE_DATE = "2099-01-01"
@@ -113,6 +113,36 @@ class RouteServiceTests(unittest.TestCase):
             self.assertIsNone(disabled["auto_query_next_run_at"])
             self.assertEqual(disabled["origin"], "SHA")
 
+    def test_auto_query_schedule_is_rebalanced_before_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+            manager = ConfigManager(config_path=config_path)
+            config = manager.load()
+
+            def refresh() -> None:
+                nonlocal config
+                config = manager.load()
+
+            def rebalance(routes) -> None:
+                for route in routes:
+                    if route.auto_query_enabled:
+                        route.auto_query_next_run_at = "2099-01-01T00:00:00Z"
+
+            service = RouteService(
+                config_manager=manager,
+                get_config=lambda: config,
+                refresh_config=refresh,
+                rebalance_auto_query=rebalance,
+                auto_query_interval_hours=12,
+            )
+            service.upsert_route({
+                "origin": "SHA", "destination": "PEK", "departure_date": FUTURE_DATE,
+                "providers": ["ctrip"], "auto_query_enabled": True,
+            })
+
+            self.assertEqual("2099-01-01T00:00:00Z", manager.load().routes[0].auto_query_next_run_at)
+
     def test_upsert_route_rejects_same_origin_and_destination(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"
@@ -158,11 +188,11 @@ class RouteServiceTests(unittest.TestCase):
             config_path = Path(tmp_dir) / "config.json"
             write_config(config_path)
             payload = json.loads(config_path.read_text(encoding="utf-8"))
-            payload["providers"]["airchina"] = {
+            payload["providers"]["custom_generic"] = {
                 "enabled": True,
                 "login_url": "https://example.test/login",
                 "search_url_template": "https://example.test/search",
-                "storage_state_file": "./runtime/airchina_state.json",
+                "storage_state_file": "./runtime/generic_state.json",
             }
             config_path.write_text(json.dumps(payload), encoding="utf-8")
             service, _rebalanced = self.make_service(config_path)
@@ -173,7 +203,7 @@ class RouteServiceTests(unittest.TestCase):
                         "origin": "SHA",
                         "destination": "PEK",
                         "departure_date": FUTURE_DATE,
-                        "providers": ["airchina"],
+                        "providers": ["custom_generic"],
                     }
                 )
 

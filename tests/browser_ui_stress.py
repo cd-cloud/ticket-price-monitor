@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -16,7 +17,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from fastapi.testclient import TestClient
 from playwright.async_api import async_playwright
-from web_ui import create_app
+from providers.registry import provider_registry_payload
+from web.web_ui import create_app
 from test_tail_improvements import known_terms, quote
 from test_web_ui_validation import write_config
 
@@ -47,14 +49,17 @@ def dashboard_payload():
             "segments": segments, "auto_query_enabled": index % 4 == 0,
             "auto_query_interval_hours": 12, "auto_query_next_run_at": "2027-06-01T01:00:00Z",
             "group_id": group, "group_label": f"长线组合 {index}" if group else None,
+            "target_price": 600 if index % 5 == 0 else None,
         }
         routes.append(route)
+        latest_price = 500 + index if index % 7 else None
         tasks.append({
             **route, "provider": provider, "route_display": f"{origin}->{destination}",
             "multi_city_segments": segments, "segment_count": 2 if multi else 1,
             "itinerary_summary": "北京 -> 上海 -> 广州" if multi else "",
             "status": "error" if index % 11 == 0 else "expired" if index % 13 == 0 else "ok",
-            "latest_price": 500 + index if index % 7 else None, "currency": "CNY",
+            "latest_price": latest_price, "currency": "CNY",
+            "target_price_hit": bool(route["target_price"] and latest_price and latest_price <= route["target_price"]),
             "last_query_time": "2027-05-01T01:00:00Z", "last_error": "模拟平台返回了一段需要展示的较长错误信息" if index % 11 == 0 else "",
             "is_expired": index % 13 == 0, "lowest_flight_no": "CA1001" if index % 7 else "",
             "lowest_departure_time": "09:00" if index % 7 else "",
@@ -62,6 +67,7 @@ def dashboard_payload():
         })
     return {
         "tasks": tasks, "routes": routes, "provider_options": ["ctrip", "feizhu"],
+        "provider_registry": provider_registry_payload(),
         "cabin_options": ["economy", "business"], "last_run": {"running": False, "saved": 0, "errors": []},
         "run_feedback": {"progress": {"running": False}, "changes": {}}, "session_hints": [],
     }
@@ -113,7 +119,10 @@ async def run(output: Path):
         metrics = {"tasks": 100, "stored_quotes": 240, "jobs": 20, "viewports": []}
 
         async with async_playwright() as p:
-            browser = await p.chromium.launch(channel="chrome", headless=True)
+            channel = os.getenv("FLIGHT_TRACKER_TEST_BROWSER_CHANNEL", "chrome").strip()
+            browser = await p.chromium.launch(
+                headless=True, **({"channel": channel} if channel else {})
+            )
             context = await browser.new_context(viewport={"width": 1280, "height": 900})
 
             async def route_request(route):
@@ -138,6 +147,18 @@ async def run(output: Path):
                     job_id = url.path.rsplit("/", 1)[-1]
                     job = next((item for item in jobs if item["job_id"] == job_id), jobs[0])
                     return await route.fulfill(status=200, json=job)
+                if url.path.startswith("/api/routes/") and url.path.endswith("/history"):
+                    return await route.fulfill(status=200, json={
+                        "route_key": "route-1",
+                        "provider": "ctrip",
+                        "target_price": 600,
+                        "stats": {"count": 3, "min_price": 510, "max_price": 680, "avg_price": 590, "latest_price": 510, "currency": "CNY"},
+                        "points": [
+                            {"id": 1, "provider": "ctrip", "price": 680, "currency": "CNY", "observed_at": "2027-04-29T01:00:00Z", "flight_no": "CA1001", "departure_time": "09:00"},
+                            {"id": 2, "provider": "ctrip", "price": 580, "currency": "CNY", "observed_at": "2027-04-30T01:00:00Z", "flight_no": "CA1001", "departure_time": "09:00"},
+                            {"id": 3, "provider": "ctrip", "price": 510, "currency": "CNY", "observed_at": "2027-05-01T01:00:00Z", "flight_no": "CA1001", "departure_time": "09:00"},
+                        ],
+                    })
                 if url.path == "/api/tail-discovery/results":
                     if slow_quotes["enabled"]:
                         await asyncio.sleep(0.05)
@@ -165,9 +186,12 @@ async def run(output: Path):
             started = asyncio.get_running_loop().time()
             await page.goto("http://127.0.0.1:8765/")
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 200")
+            assert await page.locator("body").get_attribute("data-workspace") == "tail"
+            await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             metrics["initial_load_seconds"] = round(asyncio.get_running_loop().time() - started, 3)
             metrics["initial_dom_nodes"] = await page.evaluate("document.querySelectorAll('*').length")
-            metrics["dashboard_render_ms"] = await page.evaluate("""data => {
+            metrics["dashboard_render_ms"] = await page.evaluate("""async data => {
+                const {renderDashboard} = await import('/static/app/dashboard.js');
                 const start = performance.now();
                 renderDashboard(data);
                 return Math.round((performance.now() - start) * 10) / 10;
@@ -179,16 +203,17 @@ async def run(output: Path):
             }""")
             assert not duplicate_ids, duplicate_ids
             unnamed = await page.evaluate("""() => [...document.querySelectorAll('button, a[href], input, select, summary')]
-                .filter(el => el.getClientRects().length > 0)
+                .filter(el => el.checkVisibility())
                 .filter(el => !(el.getAttribute('aria-label') || el.getAttribute('title') ||
                     (el.labels && el.labels.length) || el.innerText.trim() || el.value))
                 .map(el => el.outerHTML)""")
             assert not unnamed, unnamed
+            await page.evaluate("import('/static/app/workspace.js').then(m => m.setWorkspaceTab('routes', {persist:false}))")
             await page.screenshot(path=str(output / "stress-routes-desktop.png"))
             assert await page.locator(".card-actions button").first.evaluate("el => getComputedStyle(el).whiteSpace === 'nowrap'")
             assert await page.locator(".card-actions button").first.evaluate("el => el.getBoundingClientRect().height < 60")
 
-            await page.evaluate("setWorkspaceTab('tasks', {persist:false})")
+            await page.evaluate("import('/static/app/workspace.js').then(m => m.setWorkspaceTab('tasks', {persist:false}))")
             assert await page.locator("#taskTableBody tr").count() >= 80
             await page.locator("#routeSearchInput").fill("NO-SUCH-ROUTE")
             assert "暂无任务" in await page.locator("#taskTableBody").inner_text()
@@ -217,7 +242,7 @@ async def run(output: Path):
             assert await page.locator("#taskDetailDrawer").is_hidden()
             assert await trigger.evaluate("el => el === document.activeElement")
 
-            await page.evaluate("setWorkspaceTab('tail', {persist:false})")
+            await page.evaluate("import('/static/app/workspace.js').then(m => m.setWorkspaceTab('tail', {persist:false}))")
             await page.locator("#tailLoadMoreBtn").click()
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 240")
             assert await page.locator("#tailLoadMoreBtn").is_hidden()
@@ -231,16 +256,18 @@ async def run(output: Path):
             slow_quotes["enabled"] = True
             for view in ["history", "current"] * 5:
                 await page.locator(f"[data-tail-view='{view}']").click()
-            await page.wait_for_function("tailState.results.view === 'current' && tailState.results.items.length === 200")
+            await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.results.view === 'current' && m.tailState.results.items.length === 200)")
             slow_quotes["enabled"] = False
             metrics["slow_response_view_switch"] = True
-            await page.locator(".tail-details > summary").first.click()
-            assert await page.locator(".tail-details").first.evaluate("el => el.open")
-            await page.evaluate("fetchTailResults({background:true})")
-            assert await page.locator(".tail-details").first.evaluate("el => el.open")
+            await page.locator(".tail-overview-item > summary").first.click()
+            visible_details = page.locator(".tail-overview-item[open] .tail-details").first
+            await visible_details.locator("summary").first.click()
+            assert await visible_details.evaluate("el => el.open")
+            await page.evaluate("import('/static/app/tail_jobs.js').then(m => m.fetchTailResults({background:true}))")
+            assert await page.locator(".tail-overview-item[open] .tail-details").first.evaluate("el => el.open")
 
             for index in range(20):
-                await page.evaluate("setWorkspaceTab('tasks', {persist:false}); setWorkspaceTab('tail', {persist:false})")
+                await page.evaluate("import('/static/app/workspace.js').then(m => { m.setWorkspaceTab('tasks', {persist:false}); m.setWorkspaceTab('tail', {persist:false}); })")
             assert await page.locator("body").get_attribute("data-workspace") == "tail"
             assert not posts, posts
 
@@ -261,7 +288,7 @@ async def run(output: Path):
             await page.locator("#tailDateInput").fill("2027-06-20")
             await page.locator("#tailProviderSelect").select_option("ctrip")
             await page.locator("#tailRunBtn").evaluate("el => { el.click(); el.click(); }")
-            await page.wait_for_function("tailState.job.activeId === 'stress-submit'")
+            await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.job.activeId === 'stress-submit')")
             assert len(posts) == 1, posts
 
             metrics["final_dom_nodes"] = await page.evaluate("document.querySelectorAll('*').length")

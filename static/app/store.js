@@ -1,4 +1,4 @@
-const dashboardState = {
+export const dashboardState = {
   data: {
     tasks: [],
     routes: [],
@@ -7,6 +7,7 @@ const dashboardState = {
     last_run: { running: false, saved: 0, errors: [] },
   },
   activeTaskView: "all",
+  expandedTaskGroups: new Set(),
   pollTimer: null,
   pollInFlight: false,
   taskRenderSignature: "",
@@ -15,15 +16,15 @@ const dashboardState = {
   sessionHintSignature: "",
 };
 
-const workspaceState = {
-  activeTab: localStorage.getItem("activeWorkspaceTab") || "routes",
+export const workspaceState = {
+  activeTab: localStorage.getItem("activeWorkspaceTab") || "tail",
 };
 
-const browserProfileState = {
+export const browserProfileState = {
   data: { providers: [] },
 };
 
-const tailState = {
+export const tailState = {
   form: {
     safeBatchSize: 3,
     defaultProfiles: {},
@@ -32,7 +33,7 @@ const tailState = {
     savedCandidates: null,
     candidatesLoaded: false,
     touched: false,
-    candidateNames: window.tailCandidateNames || {},
+    candidateNames: {},
   },
   job: {
     activeId: "",
@@ -59,4 +60,3 @@ const tailState = {
   },
 };
 
-window.tailCandidateNames = tailState.form.candidateNames;

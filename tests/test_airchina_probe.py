@@ -1,6 +1,8 @@
 """Offline probe tests. Synthetic page text is not a live fare sample."""
 import asyncio
 import json
+import os
+import stat
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -9,9 +11,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from airchina_probe import inspect_airchina_page
-from browser_automation import BrowserAutomation
-from config_manager import ConfigManager, RouteQuery
+from experiments.airchina_probe import inspect_airchina_page
+from browser.browser_automation import BrowserAutomation
+from core.config_manager import ConfigManager, RouteQuery
 from main import build_parser
 from providers.airchina_page import build_search_url, classify_page
 from providers.registry import PROVIDERS
@@ -159,6 +161,9 @@ def test_existing_inspect_entry_uses_dedicated_probe(tmp_path):
     automation, page = fake_automation(tmp_path)
     path = asyncio.run(BrowserAutomation.inspect_query_page(automation, "airchina", ROUTE, pause=False))
     assert json.loads(path.read_text())["state"] == "needs_verification"
+    if os.name != "nt":
+        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     page.goto.assert_awaited_once()
 
 
@@ -171,7 +176,9 @@ def test_no_generic_fare_fallback_even_if_invoked_directly():
     ]:
         with pytest.raises(RuntimeError, match="尚未完成"):
             asyncio.run(coroutine)
-    assert not PROVIDERS["airchina"].has_handler
+    assert PROVIDERS["airchina"].has_handler
+    assert PROVIDERS["airchina"].requires_explicit_airport
+    assert PROVIDERS["airchina"].tax_included_by_default is False
     assert not supports_tail_discovery("airchina")
 
 
@@ -190,8 +197,8 @@ def test_cli_explicit_and_never_reads_credentials_or_initializes_app(tmp_path):
     context = AsyncMock()
     with patch("sys.argv", argv), patch("main.ConfigManager", return_value=manager), \
          patch.object(manager, "load_credentials", side_effect=AssertionError("do not read keys")), \
-         patch("browser_automation.BrowserAutomation", return_value=context) as factory, \
-         patch("airchina_probe.inspect_airchina_page", new=AsyncMock(return_value=report)), \
+         patch("browser.browser_automation.BrowserAutomation", return_value=context) as factory, \
+         patch("experiments.airchina_probe.inspect_airchina_page", new=AsyncMock(return_value=report)), \
          patch("main.FlightPriceApplication", side_effect=AssertionError("no application DB")):
         assert main.main() == 2
         factory.assert_called_once()

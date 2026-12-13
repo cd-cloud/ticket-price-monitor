@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from data_storage import PriceRepository
+from core.data_storage import PriceRepository
 from providers import feizhu_flyai_adapter as adapter
 from providers.feizhu_tail_runner import FeizhuTailDiscoveryRunner
-from tail_discovery_manager import TailDiscoveryManager
-from tail_discovery_service import TailDiscoveryService
-from tail_service import OPEN_DESTINATION, normalize_tail_discovery_request
+from tail.tail_discovery_manager import TailDiscoveryManager
+from tail.tail_discovery_service import TailDiscoveryService
+from tail.tail_service import OPEN_DESTINATION, normalize_tail_discovery_request
 
 
 def payload(**kw):
@@ -163,8 +163,13 @@ class OpenExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.save_job(result)
         manager = TailDiscoveryManager(config=self.config, config_manager=self.config_manager,
             repository=self.repo, run_lock=self.lock, safe_batch_size=3)
+        def sync_submit(p, *, lease=None, **_kwargs):
+            if lease is not None:
+                lease.release()
+            return p
+
         manager.job_manager = SimpleNamespace(get=lambda _: {"status": "finished", "payload": payload(),
-                                                             "result": result}, submit=lambda p: p)
+                                                             "result": result}, submit=sync_submit)
         refreshed = manager.restart_job("open1", "refresh")
         self.assertEqual(refreshed["search_scope"], "candidates")
         self.assertEqual(set(refreshed["candidates"]), set(result["discovered_destinations"]))

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from web_ui import create_app
+from web.web_ui import create_app
 
 
 def write_config(path: Path) -> None:
@@ -92,6 +92,24 @@ class WebUiValidationTests(unittest.TestCase):
         self.assertEqual(400, response.status_code)
         self.assertIn("must be later", response.json()["detail"])
 
+    def test_auto_query_enabled_requires_json_boolean(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+
+            with TestClient(create_app(str(config_path))) as client:
+                created = client.post("/api/routes", json={
+                    "origin": "SHA", "destination": "PEK",
+                    "departure_date": "2099-07-01", "providers": ["ctrip"],
+                })
+                route_key = created.json()["route"]["route_key"]
+                response = client.post(
+                    f"/api/routes/{route_key}/auto-query",
+                    json={"enabled": "false"},
+                )
+
+            self.assertEqual(422, response.status_code)
+
     def test_browser_session_diagnostics_endpoint(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"
@@ -139,6 +157,27 @@ class WebUiValidationTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertFalse((profile_dir / "Cookies").exists())
         self.assertEqual("recovery", profiles.json()["providers"][0]["chrome_profile"]["forced_profile"])
+
+    def test_browser_profile_clean_endpoint_refuses_locked_profile(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+            profile_dir = Path(tmp_dir) / "runtime" / "browser_profiles" / "chrome" / "ctrip-v2"
+            (profile_dir / "Default").mkdir(parents=True)
+            lock = profile_dir / "SingletonLock"
+            cookies = profile_dir / "Default" / "Cookies"
+            lock.write_text("owned", encoding="utf-8")
+            cookies.write_text("cookies", encoding="utf-8")
+
+            with TestClient(create_app(str(config_path))) as client:
+                response = client.post(
+                    "/api/browser-profiles/ctrip/clean",
+                    json={"profile": "primary"},
+                )
+
+            self.assertEqual(409, response.status_code)
+            self.assertTrue(lock.exists())
+            self.assertTrue(cookies.exists())
 
     def test_mutating_endpoint_rejects_non_local_origin(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
@@ -215,16 +254,16 @@ class TailApiValidationTests(unittest.TestCase):
 
     def test_recheck_dispatch_and_busy_error(self):
         from unittest.mock import patch
-        with patch("app_service.FlightPriceApplication.recheck_tail_result", return_value={"job_id": "j", "status": "queued"}) as fn:
+        with patch("services.app_service.FlightPriceApplication.recheck_tail_result", return_value={"job_id": "j", "status": "queued"}) as fn:
             response = self.client.post("/api/tail-discovery/results/5/recheck")
             self.assertEqual(200, response.status_code)
             fn.assert_called_once_with(5)
-        with patch("app_service.FlightPriceApplication.recheck_tail_result", side_effect=RuntimeError("busy")):
+        with patch("services.app_service.FlightPriceApplication.recheck_tail_result", side_effect=RuntimeError("busy")):
             self.assertEqual(409, self.client.post("/api/tail-discovery/results/5/recheck").status_code)
 
     def test_open_destination_validation_and_dispatch(self):
         from unittest.mock import patch
-        from tail_service import OPEN_DESTINATION, normalize_tail_discovery_request
+        from tail.tail_service import OPEN_DESTINATION, normalize_tail_discovery_request
         request = {"provider": "ctrip", "origin": "BJS", "transfer": "CGO",
                    "departure_date": "2027-06-20", "search_scope": "open", "candidates": []}
         self.assertEqual(400, self.client.post("/api/tail-discovery/run", json=request).status_code)
@@ -235,7 +274,7 @@ class TailApiValidationTests(unittest.TestCase):
                                         "storage_state_file": "./runtime/feizhu_state.json"}
         path.write_text(json.dumps(config))
         with TestClient(create_app(str(path))) as client, \
-             patch("tail_jobs.TailDiscoveryJobManager.submit",
+             patch("tail.tail_jobs.TailDiscoveryJobManager.submit",
                    return_value={"job_id": "open-test", "status": "queued"}) as submit:
             request["provider"] = "feizhu"
             response = client.post("/api/tail-discovery/run", json=request)

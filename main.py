@@ -1,17 +1,18 @@
 import argparse
 import asyncio
 import os
+import sys
 from pathlib import Path
 
 import uvicorn
 
-from app_service import FlightPriceApplication
-from backends import known_backend_names
-from config_manager import ConfigManager
-from internal_smoke_test import run_internal_smoke_test
-from local_smoke_test import run_local_smoke_test
+from services.app_service import FlightPriceApplication
+from backends import selectable_backend_names
+from core.config_manager import ConfigManager
+from tools.internal_smoke_test import run_internal_smoke_test
+from tools.local_smoke_test import run_local_smoke_test
 from providers.registry import CLI_PROVIDER_CHOICES
-from web_ui import create_app
+from web.web_ui import create_app
 
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -21,12 +22,51 @@ def _is_local_host(host: str) -> bool:
     return str(host or "").strip().lower() in LOCAL_HOSTS
 
 
+def _env_enabled(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _validate_ui_bind(host: str) -> None:
+    if _is_local_host(host):
+        return
+    token = os.getenv("FLIGHT_TRACKER_UI_TOKEN", "").strip()
+    if len(token) < 24:
+        raise RuntimeError(
+            "Refusing to bind the admin UI remotely without a FLIGHT_TRACKER_UI_TOKEN "
+            "of at least 24 characters. Use --host 127.0.0.1 for the local UI."
+        )
+    if not _env_enabled("FLIGHT_TRACKER_UI_BEHIND_HTTPS_PROXY"):
+        raise RuntimeError(
+            "Refusing direct remote HTTP. Terminate TLS in a trusted reverse proxy and set "
+            "FLIGHT_TRACKER_UI_BEHIND_HTTPS_PROXY=1, or bind to 127.0.0.1."
+        )
+
+
+def _preload_cli_environment(argv: list[str] | None = None) -> None:
+    """Load the selected config's sibling .env before backend choices are built."""
+    from dotenv import load_dotenv
+
+    values = list(sys.argv[1:] if argv is None else argv)
+    config_value = None
+    for index, value in enumerate(values):
+        if value == "--config" and index + 1 < len(values):
+            config_value = values[index + 1]
+            break
+        if value.startswith("--config="):
+            config_value = value.split("=", 1)[1]
+            break
+    config_path = Path(config_value) if config_value else Path(__file__).resolve().parent / "config.json"
+    env_path = config_path.parent / ".env"
+    if env_path.exists():
+        load_dotenv(env_path, override=False)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Local flight price tracker with Playwright + SQLite")
     parser.add_argument("--config", default=str(Path(__file__).resolve().parent / "config.json"))
     subparsers = parser.add_subparsers(dest="command", required=True)
     provider_choices = CLI_PROVIDER_CHOICES
-    backend_choices = known_backend_names()
+    backend_choices = selectable_backend_names()
 
     init_cmd = subparsers.add_parser("init-config", help="Create a local config.json from config.example.json")
     init_cmd.add_argument("--overwrite", action="store_true", help="Replace an existing config file")
@@ -104,6 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    _preload_cli_environment()
     parser = build_parser()
     args = parser.parse_args()
     config_manager = ConfigManager(config_path=Path(args.config))
@@ -113,12 +154,12 @@ def main() -> int:
         return 0
 
     if args.command == "airchina-probe":
-        from airchina_probe import run_airchina_probe
+        from experiments.airchina_probe import run_airchina_probe
         return asyncio.run(run_airchina_probe(config_manager, args))
 
     if args.command == "airchina-environment-check":
         import json
-        from browser_environment import BrowserEnvironmentError, environment_summary
+        from browser.browser_environment import BrowserEnvironmentError, environment_summary
         try:
             config = config_manager.load()
         except BrowserEnvironmentError as exc:
@@ -129,8 +170,8 @@ def main() -> int:
         return 0
 
     if args.command == "airchina-environment-audit":
-        from browser_environment import BrowserEnvironmentError
-        from browser_environment_audit import run_audit
+        from browser.browser_environment import BrowserEnvironmentError
+        from browser.browser_environment_audit import run_audit
         try:
             config = config_manager.load()
         except BrowserEnvironmentError as exc:
@@ -173,11 +214,7 @@ def main() -> int:
         app.export_csv(Path(args.output) if args.output else None)
         return 0
     if args.command == "serve-ui":
-        if not _is_local_host(args.host) and not os.getenv("FLIGHT_TRACKER_UI_TOKEN"):
-            raise RuntimeError(
-                "Refusing to bind the admin UI to a non-local host without FLIGHT_TRACKER_UI_TOKEN. "
-                "Set a strong token or use --host 127.0.0.1."
-            )
+        _validate_ui_bind(args.host)
         uvicorn.run(create_app(args.config), host=args.host, port=args.port)
         return 0
     if args.command == "internal-smoke-test":

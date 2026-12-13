@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 from playwright.async_api import Page
+
+from domain.sanitization import (
+    parse_json_or_jsonp,
+    sanitize_payload_urls,
+    sanitize_sensitive_text,
+    sanitize_url,
+)
 
 
 class ResponseStore(list):
@@ -68,7 +74,6 @@ async def attach_response_listeners(page: Page, response_store: list[dict]) -> N
             payload = await response.json()
         except Exception:
             try:
-                from providers import feizhu_parser
                 text = await response.text()
                 if (
                     "flightItineraryList" not in text
@@ -76,7 +81,9 @@ async def attach_response_listeners(page: Page, response_store: list[dict]) -> N
                     and not feizhu_response_text_looks_useful(text)
                 ):
                     return
-                payload = feizhu_parser.parse_json_or_jsonp(text) or json.loads(text)
+                payload = parse_json_or_jsonp(text)
+                if payload is None:
+                    return
             except Exception:
                 return
         if scoped and generation != response_store.generation:

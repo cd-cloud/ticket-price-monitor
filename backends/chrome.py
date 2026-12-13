@@ -9,6 +9,7 @@ from pathlib import Path
 from playwright.async_api import BrowserContext, Page, async_playwright
 
 from .base import BrowserBackend
+from core.private_files import ensure_private_directory
 
 LOGGER = logging.getLogger(__name__)
 
@@ -65,14 +66,15 @@ class SystemChromeBackend(BrowserBackend):
         self._chrome_path = chrome_path
         self._headless = headless
         user_data_dir = kwargs.get("user_data_dir")
-        self._profile_root = Path(user_data_dir) if user_data_dir else Path("runtime") / "browser_profiles" / "chrome"
-        self._profile_root.mkdir(parents=True, exist_ok=True)
+        self._profile_root = ensure_private_directory(
+            Path(user_data_dir) if user_data_dir else Path("runtime") / "browser_profiles" / "chrome"
+        )
 
     async def stop(self) -> None:
         for context in list(self._contexts.values()):
             try:
-                await context.close()
-            except Exception as error:
+                await asyncio.wait_for(context.close(), timeout=8)
+            except BaseException as error:
                 LOGGER.debug("persistent context close skipped: %s", error)
         for lock in self._profile_locks.values():
             if lock.locked():
@@ -80,8 +82,8 @@ class SystemChromeBackend(BrowserBackend):
         self._contexts.clear()
         if self._playwright is not None:
             try:
-                await self._playwright.stop()
-            except Exception as error:
+                await asyncio.wait_for(self._playwright.stop(), timeout=8)
+            except BaseException as error:
                 LOGGER.debug("playwright stop skipped: %s", error)
         self._playwright = None
         self._chrome_path = None
@@ -99,16 +101,15 @@ class SystemChromeBackend(BrowserBackend):
         timezone_id: str | None = None,
         **kwargs,
     ) -> BrowserContext:
-        from browser_environment import launch_options
-        from browser_fingerprint import fingerprint_script
+        from browser.browser_environment import launch_options
+        from browser.browser_fingerprint import fingerprint_script
         environment_options = launch_options(kwargs)
         script = fingerprint_script((kwargs.get("browser_environment_options") or {}).get("fingerprint"))
         if self._playwright is None or self._chrome_path is None or self._profile_root is None:
             raise RuntimeError("BrowserBackend is not started")
 
         profile_name = str(kwargs.get("profile_name") or "default").strip().lower() or "default"
-        profile_dir = self._profile_root / profile_name
-        profile_dir.mkdir(parents=True, exist_ok=True)
+        profile_dir = ensure_private_directory(self._profile_root / profile_name)
         lock = self._profile_locks.setdefault(profile_name, asyncio.Lock())
         await lock.acquire()
 
@@ -174,8 +175,8 @@ class SystemChromeBackend(BrowserBackend):
         if context is None:
             return
         try:
-            await context.close()
-        except Exception as error:
+            await asyncio.wait_for(context.close(), timeout=8)
+        except BaseException as error:
             LOGGER.debug("context close skipped: %s", error)
         finally:
             context_id = id(context)
