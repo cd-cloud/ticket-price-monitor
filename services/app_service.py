@@ -213,6 +213,11 @@ class FlightPriceApplication:
     def set_autostart(self, enabled: bool) -> dict[str, Any]:
         return self.settings_service.set_autostart(enabled)
 
+    def set_provider_enabled(self, provider: str, enabled: bool) -> list[dict[str, Any]]:
+        result = self.settings_service.set_provider_enabled(provider, enabled)
+        self.refresh_config()
+        return result
+
     def _mark_run_summary_finished(self, saved: int, errors: list[str]) -> None:
         self.run_summary.finished(
             saved=saved,
@@ -449,6 +454,9 @@ class FlightPriceApplication:
 
     def delete_route_group(self, group_id: str) -> bool:
         return self.route_service.delete_route_group(group_id)
+
+    def shift_expired_routes(self, days: int = 30, group_id: str | None = None) -> dict[str, Any]:
+        return self.route_service.shift_expired_routes(days=days, group_id=group_id)
 
     def update_route_auto_query(self, route_key: str, enabled: bool) -> dict[str, Any]:
         return self.route_service.update_auto_query(route_key, enabled)

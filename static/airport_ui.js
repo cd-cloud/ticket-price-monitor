@@ -151,7 +151,7 @@ export function ensureAirportField(input) {
 
   const renderMeta = () => {
     const entry = resolveAirportEntry(input.value);
-    meta.textContent = entry ? `已匹配：${airportDisplayText(entry)}` : "可输入中文城市名、机场名或三字码";
+    meta.textContent = entry ? `已匹配：${airportDisplayText(entry)}` : "";
   };
 
   const setSuggestionVisibility = (visible) => {

@@ -4,8 +4,10 @@
 
 ## 当前能力
 
-- 国航新增独立的「国航实验」网页任务入口：单程参考票价、进度、人工继续、
-  取消和独立历史记录。复用公共浏览器与查询互斥，但不进入正式报价或甩尾比价。
+- 国航支持正式单程监控与独立的「国航官网」工作台：在「设置 → 平台启用」开启国航后，
+  可在「航线配置」勾选国航保存正式报价（明确标注每成人不含税口径，不参与跨平台含税比价）；
+  「国航官网」页用于首次登录验证、指定航班产品查看与排障，提供进度、人工继续、
+  取消和历史记录。复用公共浏览器与查询互斥，不进入甩尾查询。
   网页支持授权后自动确认查询通知，先保存内容再点击；验证码、登录、个人声明、
   预订/支付及未知弹窗不自动操作。默认使用官网表单、等待人工和常驻会话，
   可先准备登录态，再在应用运行期间跨任务复用同一项目 Chrome、上下文和页面。
@@ -47,16 +49,18 @@
 - 甩尾可一次并行查询携程和飞猪，分别展示平台状态，并统一查看、按平台筛选结果。
 - 支持断点继续、刷新已发现报价、单行程复核与城市/时间/结果数预算。
 - 支持把当前甩尾条件保存为每天、每 2 天或每周定时查询；服务运行时自动执行，日期过期自动停用。
-- 报价区分可比基准和仅供参考，显示采集时效及人数、税费、票规待核实项。
+- 甩尾仅查询 A→C 联程（只坐 A→B），不查询直飞基准或计算直飞差价；结果按完整购票行程平铺展示各平台独立报价、采集时效与含税/人数口径。
+- 「设置」页可开关各查询平台、配置飞猪 FlyAI API Key（主密钥加密存储）、降价通知（Bark/Webhook/macOS）与 macOS 开机自启。
+- 「航线配置」与「查询任务」对出发日期已过的航线提供「已过期」筛选与一键顺延至未来指定天数出发。
 
 甩尾执行模式、数据迁移和测试说明见 [docs/TAIL_DISCOVERY.md](docs/TAIL_DISCOVERY.md)。
 新版甩尾工作区、任务结果隔离、断线恢复与 UI 测试见 [docs/TAIL_UI_WORKSPACE.md](docs/TAIL_UI_WORKSPACE.md)。
 双平台查询的检索方式、独立预算、失败恢复与接口见 [docs/TAIL_MULTI_PROVIDER.md](docs/TAIL_MULTI_PROVIDER.md)。
-国航诊断已支持单程起价与指定航班经济舱/公务舱产品读取，明确标记每成人不含税票价；**尚不支持保存正式报价或甩尾查询**。票价口径与分阶段验收见 [docs/AIRCHINA_INTEGRATION.md](docs/AIRCHINA_INTEGRATION.md)。
+国航正式报价口径与历史分阶段验收说明见 [docs/AIRCHINA_INTEGRATION.md](docs/AIRCHINA_INTEGRATION.md)。
 
 ## 常用命令
 
-```powershell
+```sh
 python -m pip install -r requirements.txt -c requirements-constraints.txt
 python -m playwright install chromium
 python main.py init-config
@@ -71,19 +75,19 @@ http://127.0.0.1:8765
 
 手动运行查询：
 
-```powershell
+```sh
 python main.py run-once --provider ctrip
 ```
 
 生成报告：
 
-```powershell
+```sh
 python main.py report
 ```
 
 导出 CSV：
 
-```powershell
+```sh
 python main.py export-csv
 ```
 

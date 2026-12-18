@@ -114,7 +114,7 @@ class BrowserProfileService:
         attempts = fetch_attempts(limit=100) if callable(fetch_attempts) else []
         hints: list[dict[str, Any]] = []
         for provider in self.config.providers.values():
-            if not self._profile_available(provider):
+            if not provider.enabled or not self._profile_available(provider):
                 continue
             if provider.name == "airchina" and callable(self.airchina_session_active):
                 try:
@@ -194,8 +194,9 @@ class BrowserProfileService:
             if not self._profile_available(provider):
                 continue
             backend_order = manager.backend_names_for_provider(provider)
-            chrome_enabled = "chrome" in backend_order
-            health = manager.chrome_profile_health(provider, "chrome") if chrome_enabled else None
+            has_chrome = "chrome" in backend_order
+            chrome_enabled = bool(provider.enabled) and has_chrome
+            health = manager.chrome_profile_health(provider, "chrome") if has_chrome else None
             login_block = self._login_block_state(provider.name, attempts) if chrome_enabled else {"blocked": False}
             providers.append(
                 {
@@ -204,7 +205,7 @@ class BrowserProfileService:
                     "chrome_enabled": chrome_enabled,
                     "login_state": self._login_state(health or {}, login_block) if chrome_enabled else "disabled",
                     "login_blocked_at": login_block.get("at"),
-                    "has_activity": self._has_provider_activity(provider.name, attempts),
+                    "has_activity": bool(provider.enabled) and self._has_provider_activity(provider.name, attempts),
                     "storage_state_file": str(provider.storage_state_file),
                     "storage_state_exists": provider.storage_state_file.exists(),
                     "chrome_profile": health,

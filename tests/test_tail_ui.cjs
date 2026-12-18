@@ -159,6 +159,21 @@ test('tail quick dates resolve tomorrow and upcoming Friday and update the date 
   assert.equal(ctx.tailState.form.touched, true);
 });
 
+test('tail boot phase shows calm loading label instead of disconnect warning', async () => {
+  const {ctx, elements} = await ui();
+  elements.tailRunBtn = {textContent: '', classList: {toggle() {}}};
+  elements.tailRunHint = {textContent: ''};
+  ctx.tailState.connection.booting = true;
+  ctx.tailState.connection.unknown = false;
+  ctx.updateTailRunAction();
+  assert.equal(elements.tailRunBtn.textContent, '读取状态中…');
+  assert.match(elements.tailRunHint.textContent, /正在读取后台任务状态/);
+  assert.doesNotMatch(elements.tailRunHint.textContent, /连接中断/);
+  ctx.tailState.connection.booting = false;
+  ctx.updateTailRunAction();
+  assert.notEqual(elements.tailRunBtn.textContent, '读取状态中…');
+});
+
 test('open destination controls hide candidates and reset on unsupported platform',async()=>{
   const {ctx,elements}=await ui();
   ctx.updateTailSearchScope();
@@ -192,42 +207,42 @@ test('same first flight groups tail alternatives without mixing currencies',asyn
   html=ctx.renderTailFlightGroups([quote(),quote({currency:'USD',itinerary_key:'two'})]);
   assert.equal((html.match(/<h4>/g)||[]).length,2);
 });
-test('results default to collapsed route-time overview groups',async()=>{
+test('results render as flat directly visible option cards sorted by selected sort order',async()=>{
   const {ctx,elements}=await ui();
   const rows=['CAN','SZX','KMG','XMN','TAO'].map((destination,index)=>quote({
-    id:index+1,destination,first_leg_key:`CA${1000+index}`,itinerary_key:`route-${index}`,
+    id:index+1,price:900-index*100,destination,first_leg_key:`CA${1000+index}`,itinerary_key:`route-${index}`,
   }));
   ctx.renderTailResults(rows);
   const html=elements.tailResults.innerHTML;
-  assert.match(html,/路线价格总览 <span>5 组<\/span>/);
-  assert.equal((html.match(/class="tail-overview-item"/g)||[]).length,5);
-  assert.equal((html.match(/class="tail-flight-group"/g)||[]).length,5);
-  assert.doesNotMatch(html,/class="tail-overview-item"[^>]* open/);
-  assert.doesNotMatch(html,/tail-all-results/);
+  assert.match(html,/可选方案/);
+  assert.equal((html.match(/class="tail-option-card /g)||[]).length,5);
+  assert.doesNotMatch(html,/tail-overview-item/);
+  for (const code of ['CAN','SZX','KMG','XMN','TAO']) assert.ok(html.includes(`买到</span><strong>${code}`), `${code} should be visible without expanding`);
+  assert.ok(html.indexOf('¥500') < html.indexOf('¥900'), 'cards should be sorted cheapest first by default');
 });
-test('one first-leg overview keeps all itineraries inside its collapsed details',async()=>{
+
+test('flat option list keeps distinct tail destinations separate even on the same first flight',async()=>{
   const {ctx,elements}=await ui();
   const rows=['CAN','SZX','KMG','XMN'].map((destination,index)=>quote({
     id:index+1,destination,itinerary_key:`same-leg-${index}`,
   }));
   ctx.renderTailResults(rows);
   const html=elements.tailResults.innerHTML;
-  assert.equal((html.match(/class="tail-overview-item"/g)||[]).length,1);
-  assert.match(html,/CA1001 09:00 → 11:00/);
-  assert.match(html,/4 条路线 · 4 条报价/);
-  assert.equal((html.match(/class="tail-flight-group"/g)||[]).length,1);
-  assert.equal((html.match(/class="tail-itinerary-option/g)||[]).length,4);
+  assert.equal((html.match(/class="tail-option-card /g)||[]).length,4);
+  assert.match(html,/CA1001 · 09:00 → 11:00/);
 });
-test('overview lists provider low prices separately instead of merging platforms',async()=>{
+test('flat option cards list provider prices separately without merging or repeating them',async()=>{
   const {ctx,elements}=await ui();
   ctx.renderTailResults([quote({id:1,provider:'ctrip',price:800,itinerary_key:'ctrip-route'}),
     quote({id:2,provider:'feizhu',price:700,itinerary_key:'feizhu-route'})]);
   const html=elements.tailResults.innerHTML;
-  assert.match(html,/ctrip<\/small><strong>¥800/);
-  assert.match(html,/feizhu<\/small><strong>¥700/);
+  assert.match(html,/tail-quote-provider">ctrip<\/span>[\s\S]*?¥800/);
+  assert.match(html,/tail-quote-provider">feizhu<\/span>[\s\S]*?¥700/);
+  assert.equal((html.match(/¥800/g)||[]).length,1,'price must appear once per platform, not duplicated in header and row');
+  assert.equal((html.match(/¥700/g)||[]).length,1);
   assert.doesNotMatch(html,/全网|合并最低价/);
 });
-test('all earlier-retrieved results use an earlier-retrieval overview with dates',async()=>{
+test('all earlier-retrieved results sit in one collapsible group with retrieval dates and prices',async()=>{
   const {ctx,elements}=await ui();
   const rows=['CAN','SZX','KMG','XMN'].map((destination,index)=>quote({
     id:index+1,destination,first_leg_key:`OLD${index}`,itinerary_key:`old-${index}`,
@@ -235,18 +250,17 @@ test('all earlier-retrieved results use an earlier-retrieval overview with dates
   }));
   ctx.renderTailResults(rows);
   const html=elements.tailResults.innerHTML;
-  assert.match(html,/较早检索 <span>4 组<\/span>/);
-  assert.equal((html.match(/class="tail-overview-item"/g)||[]).length,4);
+  assert.match(html,/较早检索的报价 <span>4 条<\/span>/);
+  assert.equal((html.match(/class="tail-option-card /g)||[]).length,4);
   assert.match(html,/检索 2020-01-01T00:00:00Z/);
-  assert.doesNotMatch(html,/tail-all-results/);
 });
-test('explicit earlier-retrieval filter opens overview details',async()=>{
+test('explicit earlier-retrieval filter opens stale group with option rows',async()=>{
   const {ctx,elements}=await ui();
   elements.tailTrustInput.value='stale';
   ctx.renderTailResults([quote({id:1,observed_at:'2020-01-01T00:00:00Z',expires_at:'2020-01-01T00:00:00Z'})]);
   const html=elements.tailResults.innerHTML;
   assert.match(html,/class="tail-state-section tail-stale-group" data-disclosure="stale-results" open/);
-  assert.match(html,/class="tail-overview-item" data-disclosure="[^"]+" open/);
+  assert.match(html,/class="tail-option-card /);
   assert.match(html,/data-provider="feizhu"/);
 });
 test('new-query disclosure reset clears result expansion state',async()=>{
@@ -768,13 +782,94 @@ test('batch progress shows sibling success and failure, escapes errors and offer
   job.status='running';ctx.renderTailJobProgress(job);
   assert.doesNotMatch(elements.tailJobSummary.innerHTML,/data-tail-action="resume"|data-tail-action="retry-failed"/);
   job.payload={...job.payload,origin:'BJS',transfer:'SHA',departure_date:'2027-06-20'};
-  assert.match(ctx.tailActiveContext(job),/后台执行.*下方结果另有所属/);
-  ctx.tailState.job.selectedId='batch';ctx.tailState.results.view='current';
-  assert.doesNotMatch(ctx.tailActiveContext(job),/下方结果另有所属/);
-  job.status='finished';assert.equal(ctx.tailActiveContext(job),'');
+  elements.tailActiveRunBanner={innerHTML:'',hidden:true};
+  ctx.tailState.job.activeId='batch';ctx.tailState.job.activeSnapshot={...job,status:'running'};
+  ctx.tailState.job.selectedId='other';ctx.tailState.results.view='current';
+  loadFunctions(ctx,['renderTailActiveRunBanner']);
+  ctx.renderTailActiveRunBanner();
+  assert.equal(elements.tailActiveRunBanner.hidden,false);
+  assert.match(elements.tailActiveRunBanner.innerHTML,/后台正在查询/);
+  assert.match(elements.tailActiveRunBanner.innerHTML,/下方为另一任务的报价/);
+  ctx.tailState.job.selectedId='batch';
+  ctx.renderTailActiveRunBanner();
+  assert.equal(elements.tailActiveRunBanner.hidden,true);
+  ctx.tailState.job.activeId='';ctx.tailState.job.activeSnapshot=null;
   job.status='needs_verification';ctx.renderTailJobProgress(job);
   assert.match(elements.tailJobSummary.innerHTML,/class="primary compact" data-tail-action="continue"/);
   assert.match(elements.tailJobSummary.innerHTML,/飞猪无需等待/);
+});
+
+test('query progress and task switching keep route identity clear between background and selected tasks',async()=>{
+  const {ctx,elements}=await ui();
+  elements.tailJobSummary={innerHTML:'',hidden:false,dataset:{}};
+  elements.tailActiveRunBanner={innerHTML:'',hidden:true};
+  elements.tailCancelBtn={hidden:true,disabled:false,textContent:''};
+  for (const id of ['tailResultIdentity','tailDraftNotice','tailTaskConditions','tailTaskContextSummary','tailLoadTaskBtn']) elements[id]={};
+  for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value:''};
+  ctx.tailPlaceLabel = code => ({BJS:'北京 (BJS)',SHA:'上海 (SHA)',CTU:'成都 (CTU)',HGH:'杭州 (HGH)',CAN:'广州 (CAN)'}[code] || code);
+  assignTailState(ctx,{
+    tailJobStatusLabel:x=>({running:'查询中',paused:'已暂停'}[x]||x),
+    providerLabel:x=>({ctrip:'携程',feizhu:'飞猪',both:'携程 + 飞猪'}[x]||x),
+    ACTIVE_TAIL_JOB_STATUSES:['running','queued','needs_verification'],
+    renderTailJobCandidate:()=>'',
+  });
+  loadFunctions(ctx,['renderTailJobProgress','renderTailBatchProgress','tailActiveContext','renderTailActiveRunBanner','updateTailCancelButton']);
+
+  const runningJob={
+    job_id:'job-bjs',status:'running',created_at:'2026-12-13T08:00:00Z',
+    payload:{origin:'BJS',transfer:'SHA',departure_date:'2026-12-20',provider:'ctrip',search_scope:'candidates'},
+    progress:{attempted:1,total:3,saved:1,message:'批次冷却',
+      queue:{items:[{destination:'CAN',status:'running'},{destination:'SZX',status:'pending'}]},
+      attempts:[{destination:'CAN',status:'running'}]},
+  };
+  ctx.tailState.job.activeId='job-bjs';
+  ctx.tailState.job.selectedId='job-bjs';
+  ctx.tailState.job.selected=runningJob;
+  ctx.tailState.job.items=[runningJob];
+  ctx.tailState.results.view='current';
+  ctx.tailBusy=()=>true;
+  ctx.renderTailJobProgress(runningJob);
+  const headText=elements.tailJobSummary.innerHTML.split('<details')[0];
+  assert.match(headText,/北京 \(BJS\) → 上海 \(SHA\)/,'running task headline must show route directly');
+  assert.match(headText,/2026-12-20/,'running task headline must show departure date');
+  assert.match(headText,/尾段城市.*广州/,'candidate query must be explained as tail-end city, not user destination');
+  assert.doesNotMatch(headText,/正在查询：广州/,'bare city name must not masquerade as the queried route');
+  assert.doesNotMatch(headText,/后台执行：/,'active task card must not repeat background label for itself');
+
+  // Dual-provider progress headline also shows route and date.
+  const dualJob={...runningJob,payload:{...runningJob.payload,provider:'both'},progress:{saved:2,children:[]}};
+  ctx.renderTailJobProgress(dualJob);
+  assert.match(elements.tailJobSummary.innerHTML.split('<details')[0],/北京 \(BJS\) → 上海 \(SHA\)/);
+
+  // Viewing a different paused task while BJS->SHA runs in background:
+  // banner tracks background run with a return action; card shows the selected CTU->HGH task.
+  const pausedJob={job_id:'job-ctu',status:'paused',payload:{origin:'CTU',transfer:'HGH',departure_date:'2026-12-25',provider:'feizhu'},progress:{saved:2,attempted:1,total:2,queue:{items:[{destination:'TAO',status:'matched'},{destination:'DLC',status:'pending'}]}}};
+  ctx.tailState.job.selectedId='job-ctu';
+  ctx.tailState.job.selected=pausedJob;
+  ctx.renderTailActiveRunBanner();
+  assert.equal(elements.tailActiveRunBanner.hidden,false);
+  assert.match(elements.tailActiveRunBanner.innerHTML,/后台正在查询/);
+  assert.match(elements.tailActiveRunBanner.innerHTML,/北京 \(BJS\) → 上海 \(SHA\)/);
+  assert.match(elements.tailActiveRunBanner.innerHTML,/data-tail-action="select-active"/);
+
+  ctx.tailBusy=()=>false;
+  ctx.renderTailJobProgress(pausedJob);
+  assert.match(elements.tailJobSummary.innerHTML,/成都 \(CTU\) → 杭州 \(HGH\)/);
+  assert.match(elements.tailJobSummary.innerHTML,/data-tail-action="resume"/);
+  assert.doesNotMatch(elements.tailJobSummary.innerHTML,/另有所属/);
+
+  ctx.updateTailCancelButton(runningJob);
+  assert.match(elements.tailCancelBtn.textContent,/北京.*上海/,'cancel button must name the route it stops');
+
+  // Draft notice names both the form route and the viewed result route.
+  elements.tailOriginInput.value='CTU';elements.tailTransferInput.value='SHA';
+  elements.tailDateInput.value='2026-12-25';elements.tailProviderSelect.value='ctrip';
+  elements.tailCabinSelect.value='economy';elements.tailPassengersInput.value='1';
+  ctx.tailState.form.touched=true;
+  ctx.updateTailResultContext();
+  assert.equal(elements.tailDraftNotice.hidden,false);
+  assert.match(elements.tailDraftNotice.textContent,/表单为 .*CTU → SHA/,'notice should name the edited form route');
+  assert.match(elements.tailDraftNotice.textContent,/所选任务.*CTU → HGH/,'notice should name the viewed result route');
 });
 
 test('dual recovery separates failed providers from pending work and escapes provider names',async()=>{
@@ -1118,5 +1213,9 @@ test('empty tail summary is visually hidden to avoid duplicate empty-state boxes
   assert.equal(elements.tailSummary.hidden, true);
   assert.equal(elements.tailSummary.textContent, '尚未开始查询');
   ctx.renderTailResults([quote({fetched_at: '2099-01-01T00:00:00Z', expires_at: '2099-01-02T00:00:00Z'})]);
+  assert.equal(elements.tailSummary.hidden, true);
+  elements.tailMaxPriceInput.value = '750';
+  ctx.renderTailResults([quote()]);
   assert.equal(elements.tailSummary.hidden, false);
+  elements.tailMaxPriceInput.value = '';
 });

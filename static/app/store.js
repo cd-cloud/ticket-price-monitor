@@ -37,6 +37,7 @@ export const tailState = {
   },
   job: {
     activeId: "",
+    activeSnapshot: null,
     activeTimer: null,
     items: [],
     historyItems: [],
@@ -57,6 +58,7 @@ export const tailState = {
   connection: {
     unknown: false,
     submitting: false,
+    booting: false,
   },
 };
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from copy import deepcopy
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -294,6 +294,57 @@ class RouteService:
                 return False
             self._save_and_refresh(routes)
             return True
+
+    def shift_expired_routes(self, days: int = 30, group_id: str | None = None) -> dict[str, Any]:
+        if type(days) is not int or not 1 <= days <= 365:
+            raise ValueError("顺延天数需为 1 到 365 的整数。")
+        with self._config_guard():
+            self.refresh_config()
+            config = self.get_config()
+            today = self._today_for_config(config)
+            target_date = today + timedelta(days=days)
+            target_str = target_date.isoformat()
+            new_routes: list[RouteQuery] = []
+            rebindings: list[tuple[list[str], str]] = []
+            seen_keys: set[str] = set()
+            shifted = 0
+            for route in config.routes:
+                normalized_group = str(group_id or "").strip()
+                matches_group = not normalized_group or route.group_id == normalized_group
+                if not matches_group or not _route_completion_date(route, today=today):
+                    if route.route_key not in seen_keys:
+                        new_routes.append(route)
+                        seen_keys.add(route.route_key)
+                    continue
+                old_departure = datetime.strptime(route.departure_date, "%Y-%m-%d").date()
+                delta = timedelta(days=(target_date - old_departure).days)
+                updated = deepcopy(route)
+                updated.departure_date = (old_departure + delta).isoformat()
+                if route.return_date:
+                    old_return = datetime.strptime(route.return_date, "%Y-%m-%d").date()
+                    updated.return_date = (old_return + delta).isoformat()
+                for segment in updated.segments or []:
+                    seg_date = datetime.strptime(segment.departure_date, "%Y-%m-%d").date()
+                    segment.departure_date = (seg_date + delta).isoformat()
+                updated.auto_query_next_run_at = None
+                shifted += 1
+                if updated.route_key not in seen_keys:
+                    new_routes.append(updated)
+                    seen_keys.add(updated.route_key)
+                    if updated.route_key != route.route_key:
+                        rebindings.append(
+                            ([route.route_key, route.legacy_route_key], updated.route_key),
+                        )
+
+            self._save_and_refresh(new_routes)
+            if callable(self.rebind_snapshots):
+                for prior_keys, new_key in rebindings:
+                    self.rebind_snapshots(prior_keys, new_key)
+            return {
+                "shifted": shifted,
+                "target_date": target_str,
+                "routes": self.list_routes(),
+            }
 
     def update_auto_query(self, route_key: str, enabled: bool) -> dict[str, Any]:
         with self._config_guard():

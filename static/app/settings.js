@@ -71,6 +71,10 @@ export function ensureSettingsPanel() {
           <h3 id="settingsCredentialsTitle">平台凭据</h3>
           <span id="masterKeyBadge" class="status-badge idle">读取中</span>
         </div>
+        <div class="settings-platform-toggles-wrap">
+          <div class="settings-subhead"><span>查询平台启用</span><span class="muted">停用的平台不参与查价，也不提示登录</span></div>
+          <div id="platformToggleList" class="platform-toggle-list"></div>
+        </div>
         <div id="masterKeyBlock" class="settings-master-key"></div>
         <div id="credentialList" class="credential-list"></div>
       </section>
@@ -171,8 +175,19 @@ export function renderSettings(data) {
   renderEndpointStatus(document.getElementById("notifyWebhookStatus"), notify.webhook_configured, notify.webhook_masked, "webhook");
 
   renderMasterKey(data.master_key || {});
-  renderCredentials(data.credentials || []);
+  renderPlatformToggles(data.platforms || []);
+  renderCredentials(data.credentials || [], data.platforms);
   renderRuntime(data.runtime || {}, data.autostart || {});
+}
+
+function renderPlatformToggles(platforms) {
+  const list = document.getElementById("platformToggleList");
+  if (!list) return;
+  list.innerHTML = platforms.map((item) => `
+    <button type="button" class="platform-chip ${item.enabled ? "is-on" : ""}" role="switch" aria-checked="${item.enabled ? "true" : "false"}" data-platform-name="${escapeHtml(item.name)}" ${item.has_handler === false ? "disabled" : ""}>
+      <span class="platform-chip-dot" aria-hidden="true"></span>${escapeHtml(item.label)}
+    </button>
+  `).join("");
 }
 
 function renderMasterKey(masterKey) {
@@ -205,10 +220,12 @@ function renderMasterKey(masterKey) {
   }
 }
 
-function renderCredentials(credentials) {
+function renderCredentials(credentials, platforms) {
   const list = document.getElementById("credentialList");
   if (!list) return;
-  list.innerHTML = credentials.map((item) => {
+  const sourcePlatforms = platforms || settingsData?.platforms || [];
+  const disabledNames = new Set(sourcePlatforms.filter((item) => !item.enabled).map((item) => item.name));
+  list.innerHTML = credentials.filter((item) => !disabledNames.has(item.provider)).map((item) => {
     const editing = editingCredentialProvider === item.provider;
     if (item.kind === "cli") {
       return `
@@ -404,6 +421,33 @@ async function toggleAutostart() {
 }
 
 async function handleSettingsClick(event) {
+  const platformBtn = event.target.closest("button[data-platform-name]");
+  if (platformBtn) {
+    const name = platformBtn.dataset.platformName || "";
+    const enabled = platformBtn.getAttribute("aria-checked") !== "true";
+    platformBtn.disabled = true;
+    try {
+      const response = await fetchApi("/api/settings/platforms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: name, enabled }),
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, "更新平台开关失败"));
+      const data = await response.json();
+      if (settingsData) settingsData.platforms = data.platforms;
+      renderPlatformToggles(data.platforms || []);
+      renderCredentials(settingsData?.credentials || []);
+      const label = (data.platforms.find((item) => item.name === name) || {}).label || name;
+      notifyComplete(`${label}已${enabled ? "启用" : "停用"}`);
+      const { fetchDashboard } = await import("./dashboard.js");
+      await fetchDashboard().catch(() => {});
+      const { fetchBrowserProfiles } = await import("./browser_profiles.js");
+      await fetchBrowserProfiles().catch(() => {});
+    } finally {
+      platformBtn.disabled = false;
+    }
+    return;
+  }
   const button = event.target.closest("button[data-credential-action]");
   if (!button) return;
   const action = button.dataset.credentialAction;

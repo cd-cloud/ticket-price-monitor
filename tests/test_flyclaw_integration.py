@@ -4,12 +4,15 @@ import os
 import stat
 import subprocess
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+FUTURE_DATE = (date.today() + timedelta(days=45)).isoformat()
+FUTURE_RETURN = (date.today() + timedelta(days=52)).isoformat()
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR = ROOT / "vendor" / "flyclaw"
 if str(VENDOR) not in sys.path:
@@ -62,7 +65,7 @@ def test_fliggy_does_not_use_embedded_credentials(monkeypatch):
     monkeypatch.delenv("FLYCLAW_FLIGGY_API_KEY", raising=False)
     monkeypatch.delenv("FLYCLAW_FLIGGY_SIGN_SECRET", raising=False)
     source = FliggyMCPSource()
-    assert source.query_by_route("北京", "上海", "2026-12-13") == []
+    assert source.query_by_route("北京", "上海", FUTURE_DATE) == []
 
 
 def test_skiplagged_uses_plain_http_without_impersonation(monkeypatch):
@@ -82,7 +85,7 @@ def test_skiplagged_uses_plain_http_without_impersonation(monkeypatch):
     monkeypatch.setattr("sources.skiplagged.requests.Session", Session)
     from sources.skiplagged import SkiplaggedSource
 
-    assert SkiplaggedSource()._fetch("PEK", "SHA", "2026-12-13", 1) == {"flights": {}}
+    assert SkiplaggedSource()._fetch("PEK", "SHA", FUTURE_DATE, 1) == {"flights": {}}
     assert "impersonate" not in calls[0][1]
 
 
@@ -112,7 +115,7 @@ def native_report():
         "reference_preview": {
             "offers": [{
                 "flight_no": "CA1549", "marketing_airline": "CA",
-                "departure_date": "2026-12-13", "arrival_date": "2026-12-13",
+                "departure_date": FUTURE_DATE, "arrival_date": FUTURE_DATE,
                 "departure_time": "16:30", "arrival_time": "18:45",
                 "cabin": "economy", "reference_fare": 600.0,
             }],
@@ -121,13 +124,13 @@ def native_report():
 
 
 def test_airchina_record_mapping_preserves_reference_terms():
-    route = RouteQuery("PEK", "SHA", "2026-12-13", preferred_airlines=["CA"])
+    route = RouteQuery("PEK", "SHA", FUTURE_DATE, preferred_airlines=["CA"])
     records = flyclaw_records_from_report(native_report(), route)
     assert len(records) == 1
     record = records[0]
     assert record["flight_number"] == "CA1549"
-    assert record["scheduled_departure"] == "2026-12-13T16:30"
-    assert record["scheduled_arrival"] == "2026-12-13T18:45"
+    assert record["scheduled_departure"] == f"{FUTURE_DATE}T16:30"
+    assert record["scheduled_arrival"] == f"{FUTURE_DATE}T18:45"
     assert record["duration_minutes"] == 135
     assert record["segments"][0]["origin_iata"] == "PEK"
     assert record["price"] == 600
@@ -141,18 +144,18 @@ def test_airchina_record_mapping_preserves_reference_terms():
 def test_airchina_source_rejects_unsupported_query():
     source = AirChinaSource(query_service=object())
     with pytest.raises(ValueError, match="one-way"):
-        asyncio.run(source.query_by_route_async("PEK", "SHA", "2026-12-13", return_date="2026-12-20"))
+        asyncio.run(source.query_by_route_async("PEK", "SHA", FUTURE_DATE, return_date=FUTURE_RETURN))
     with pytest.raises(ValueError, match="Stops"):
-        asyncio.run(source.query_by_route_async("PEK", "SHA", "2026-12-13", stops=3))
+        asyncio.run(source.query_by_route_async("PEK", "SHA", FUTURE_DATE, stops=3))
     with pytest.raises(ValueError, match="one adult"):
-        asyncio.run(source.query_by_route_async("PEK", "SHA", "2026-12-13", adults=2))
+        asyncio.run(source.query_by_route_async("PEK", "SHA", FUTURE_DATE, adults=2))
 
 
 def test_airchina_source_uses_shared_query_service():
     query = SimpleNamespace()
     query.inspect_airchina_experiment = AsyncMock(return_value=native_report())
     source = AirChinaSource(query_service=query, entry_mode="form")
-    records = asyncio.run(source.query_by_route_async("PEK", "SHA", "2026-12-13"))
+    records = asyncio.run(source.query_by_route_async("PEK", "SHA", FUTURE_DATE))
     assert len(records) == 1
     assert source.last_report["state"] == "reference_fares_observed"
     assert query.inspect_airchina_experiment.await_args.kwargs["entry_mode"] == "form"
@@ -171,20 +174,20 @@ def test_search_source_limits_tasks_to_airchina(monkeypatch):
     monkeypatch.setattr(flyclaw_module, "_execute_concurrent_queries", execute)
     monkeypatch.setattr(flyclaw_module, "_query_airchina_route", query)
     args = flyclaw_module.build_parser().parse_args([
-        "search", "--from", "PEK", "--to", "SHA", "--date", "2026-12-13", "--source", "airchina",
+        "search", "--from", "PEK", "--to", "SHA", "--date", FUTURE_DATE, "--source", "airchina",
     ])
     flyclaw_module.cmd_search(args)
-    assert captured["query"] == ("PEK", "SHA", "2026-12-13", 240)
+    assert captured["query"] == ("PEK", "SHA", FUTURE_DATE, 240)
 
 
 @pytest.mark.parametrize("extra", [
-    ["--return", "2026-12-20"], ["--children", "1"], ["--infants", "1"], ["--adults", "2"],
+    ["--return", FUTURE_RETURN], ["--children", "1"], ["--infants", "1"], ["--adults", "2"],
 ])
 def test_airchina_cli_never_silently_drops_trip_or_passengers(monkeypatch, extra):
     query = Mock()
     monkeypatch.setattr(flyclaw_module, "_query_airchina_route", query)
     args = flyclaw_module.build_parser().parse_args([
-        "search", "--from", "PEK", "--to", "SHA", "--date", "2026-12-13", "--source", "airchina",
+        "search", "--from", "PEK", "--to", "SHA", "--date", FUTURE_DATE, "--source", "airchina",
         *extra,
     ])
     with pytest.raises(ValueError):
@@ -197,11 +200,11 @@ def test_airchina_cli_passes_city_input_and_explicit_timeout(monkeypatch):
     monkeypatch.setattr(flyclaw_module, "_query_airchina_route", query)
     monkeypatch.setattr(flyclaw_module.route_cache, "save", lambda: None)
     args = flyclaw_module.build_parser().parse_args([
-        "search", "--from", "北京", "--to", "上海", "--date", "2026-12-13",
+        "search", "--from", "北京", "--to", "上海", "--date", FUTURE_DATE,
         "--source", "airchina", "--timeout", "35", "--cabin", "premium", "--stops", "any",
     ])
     flyclaw_module.cmd_search(args)
-    assert query.call_args.args == ("北京", "上海", "2026-12-13", 35)
+    assert query.call_args.args == ("北京", "上海", FUTURE_DATE, 35)
     assert query.call_args.kwargs["cabin"] == "premium"
     assert query.call_args.kwargs["stops"] == "any"
     assert query.call_args.kwargs["return_date"] is None
@@ -225,7 +228,7 @@ def test_airchina_cli_preserves_distinct_airport_pairs_and_reports_uncertainty(m
     monkeypatch.setattr(flyclaw_module.route_cache, "save", lambda: None)
     monkeypatch.setattr(flyclaw_module.route_cache, "update_from_records", lambda r: None)
     args = flyclaw_module.build_parser().parse_args([
-        "search", "--from", "PEK", "--to", "上海", "--date", "2026-12-13",
+        "search", "--from", "PEK", "--to", "上海", "--date", FUTURE_DATE,
         "--source", "airchina", "--output", "json", "--currency", "original",
     ])
     flyclaw_module.cmd_search(args)
