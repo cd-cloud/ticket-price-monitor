@@ -179,6 +179,37 @@ class WebUiValidationTests(unittest.TestCase):
                 recovered = client.get("/api/browser-profiles").json()["providers"][0]
                 self.assertEqual("missing", recovered["login_state"])
 
+    def test_disabled_platform_does_not_emit_login_hints_and_endpoints_work(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            raw["providers"]["airchina"] = {"enabled": False, "login_url": "https://example.test/ac", "search_url_template": "https://example.test/ac", "storage_state_file": "./runtime/ac.json"}
+            raw["routes"] = [{"origin": "SHA", "destination": "PEK", "departure_date": "2020-01-01", "providers": ["ctrip"]}]
+            config_path.write_text(json.dumps(raw), encoding="utf-8")
+
+            with TestClient(create_app(str(config_path))) as client:
+                enabled = client.post("/api/settings/platforms", json={"provider": "airchina", "enabled": True})
+                self.assertEqual(200, enabled.status_code)
+                self.assertTrue(client.get("/api/settings").json()["master_key"] is not None)
+                disabled = client.post("/api/settings/platforms", json={"provider": "airchina", "enabled": False})
+                self.assertEqual(200, disabled.status_code)
+
+                profiles = client.get("/api/browser-profiles").json()["providers"]
+                ac = next(p for p in profiles if p["provider"] == "airchina")
+                self.assertFalse(ac["chrome_enabled"])
+                self.assertEqual("disabled", ac["login_state"])
+
+                hints = client.get("/api/dashboard").json()["session_hints"]
+                self.assertFalse(any(h["provider"] == "airchina" for h in hints))
+                ctrip_hint = next(h for h in hints if h["provider"] == "ctrip")
+                self.assertTrue(ctrip_hint["needs_login"])
+
+                shift = client.post("/api/routes/shift-expired", json={"days": 30})
+                self.assertEqual(200, shift.status_code)
+                self.assertEqual(1, shift.json()["shifted"])
+                self.assertEqual(shift.json()["target_date"], shift.json()["routes"][0]["departure_date"])
+
     def test_browser_profile_clean_endpoint_can_switch_to_recovery(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

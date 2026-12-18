@@ -4,7 +4,7 @@ import { tailState } from "./store.js";
 import { ACTIVE_TAIL_JOB_STATUSES, AIRPORT_SUGGESTIONS, cabinLabel, formatCurrencyAmount, escapeHtml, notifyComplete } from "./common.js";
 import { formatQueryTime, providerLabel } from "./dashboard.js";
 import { tailConditionLabel, updateTailRunAction, updateTailResultContext, fetchTailSchedules, clearTailResultFilters, tailPlaceLabel, fetchTailCandidates } from "./tail_form.js";
-import { tailQuoteFresh, renderTailRouteTimeOverview, resetTailResultDisclosure, syncTailWorkspaceChrome, renderTailResults, tailResultConfidenceScore } from "./tail_results.js";
+import { tailQuoteFresh, renderTailOptionList, resetTailResultDisclosure, syncTailWorkspaceChrome, renderTailResults, tailResultConfidenceScore } from "./tail_results.js";
 import { updateWorkspaceTabs } from "./workspace.js";
 import { loginErrorActionHtml, renderLoginGuideBanner } from "./browser_profiles.js";
 export function replaceTailMarkup(container, html) {
@@ -76,13 +76,21 @@ export function tailBusy() {
 
 export function updateTailBusyControls() {
   const busy = tailBusy();
-  document.getElementById("tailRunBtn").disabled = busy;
+  const booting = Boolean(tailState.connection.booting);
+  document.getElementById("tailRunBtn").disabled = busy || booting;
   document.getElementById("tailQueryFields").disabled = busy;
   const loadTask = document.getElementById("tailLoadTaskBtn");
   if (loadTask) loadTask.disabled = busy;
   updateTailRunAction();
-  document.querySelectorAll("#tailResults [data-tail-action='recheck'], #tailJobSummary [data-tail-action]").forEach(button => {
-    button.disabled = busy && button.dataset.tailAction !== "continue";
+  document.querySelectorAll("#tailResults [data-tail-action='recheck'], #tailJobSummary [data-tail-action], #tailActiveRunBanner [data-tail-action]").forEach(button => {
+    const action = button.dataset.tailAction;
+    if (action === "select-active" || action === "continue") {
+      button.disabled = false;
+    } else if (action === "cancel") {
+      button.disabled = tailState.connection.unknown || tailState.connection.submitting;
+    } else {
+      button.disabled = busy;
+    }
   });
 }
 
@@ -104,7 +112,10 @@ export function renderTailJobPicker() {
 
 export async function selectTailJob(jobId) {
   tailState.job.selectedId = jobId;
-  if (tailState.job.activeId && tailState.job.selected?.job_id === tailState.job.activeId) renderTailJobProgress(tailState.job.selected);
+  renderTailActiveRunBanner();
+  if (tailState.job.activeId && tailState.job.selected?.job_id === tailState.job.activeId && jobId !== tailState.job.activeId) {
+    renderTailActiveRunBanner();
+  }
   tailState.results.request++; // Invalidate stale result requests immediately.
   tailState.results.loaded = false;
   tailState.results.items = [];
@@ -117,12 +128,16 @@ export async function selectTailJob(jobId) {
     const job = await tailGetJson(`/api/tail-discovery/jobs/${encodeURIComponent(jobId)}`);
     if (tailState.job.selectedId !== jobId) return;
     tailState.job.selected = job;
-    if (!tailState.job.activeId || job.job_id === tailState.job.activeId) renderTailJobProgress(job);
+    renderTailJobProgress(job);
+    renderTailActiveRunBanner();
     if (tailState.results.view === "history") {
       setTailResultView("current");
       return;
     }
-  } else tailState.job.selected = null;
+  } else {
+    tailState.job.selected = null;
+    renderTailActiveRunBanner();
+  }
   await fetchTailResults();
 }
 
@@ -131,7 +146,8 @@ export function setTailResultView(view) {
   tailState.results.view = view === "history" ? "history" : "current";
   if (typeof showTailError === "function") showTailError("");
   document.getElementById("tailConnectionStatus")?.toggleAttribute("hidden", !tailState.connection.unknown);
-  if (tailState.job.activeId && tailState.job.selected?.job_id === tailState.job.activeId) renderTailJobProgress(tailState.job.selected);
+  if (tailState.job.selected) renderTailJobProgress(tailState.job.selected);
+  renderTailActiveRunBanner();
   tailState.results.loaded = false;
   tailState.results.offset = 0;
   tailState.results.items = [];
@@ -183,17 +199,22 @@ export function updateTailPagination() {
 
 
 export async function initializeTailWorkspace() {
-  // Fail closed during boot: a page reload must not allow a second job before
-  // the server has confirmed whether one is still running.
-  tailState.connection.unknown = true;
+  // Hold new submissions until the server confirms whether a job is already running,
+  // but present a calm loading state instead of a disconnect warning on first load.
+  tailState.connection.booting = true;
+  tailState.connection.unknown = false;
   updateTailBusyControls();
   try {
     if (!tailState.form.candidatesLoaded) await fetchTailCandidates();
     await fetchTailSchedules().catch(() => {});
     await fetchTailJobs();
     await resumeLatestTailJob();
+    tailState.connection.booting = false;
+    tailState.connection.unknown = false;
+    updateTailBusyControls();
   }
   catch {
+    tailState.connection.booting = false;
     tailState.connection.unknown = true;
     updateTailBusyControls();
     document.getElementById("tailConnectionStatus").hidden = false;
@@ -219,9 +240,10 @@ export function pollTailDiscoveryJob(jobId, immediate = false) {
       status.textContent = "连接中断，后台状态待确认。已保留结果，正在自动重连；请勿重复搜索。";
       if (error.status === 404) {
         // A missing job is authoritative, unlike an offline/timeout response.
-        tailState.job.activeId = ""; tailState.connection.unknown = false;
+        tailState.job.activeId = ""; tailState.job.activeSnapshot = null; tailState.connection.unknown = false;
         status.textContent = "后台已找不到此任务。现有结果已保留，请更新列表或重新搜索。";
         updateTailCancelButton(null);
+        renderTailActiveRunBanner();
       }
       updateTailBusyControls();
       if (tailState.job.activeId) pollTailDiscoveryJob(jobId);
@@ -229,11 +251,15 @@ export function pollTailDiscoveryJob(jobId, immediate = false) {
     }
     tailState.job.pollFailures = 0; tailState.connection.unknown = false;
     document.getElementById("tailConnectionStatus").hidden = true;
-    if (tailState.job.selectedId === jobId) tailState.job.selected = job;
-    renderTailJobProgress(job);
-    updateTailCancelButton(job);
     const done = ![...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(job.status);
+    tailState.job.activeSnapshot = done ? null : job;
     if (done) tailState.job.activeId = "";
+    if (tailState.job.selectedId === jobId) {
+      tailState.job.selected = job;
+      renderTailJobProgress(job);
+    }
+    renderTailActiveRunBanner();
+    updateTailCancelButton(done ? null : job);
     updateTailBusyControls();
     if (job.status === "failed") showTailError(job.error || "查询受阻，已完成结果已保留。");
     // Quote failures do not alter a known running job's status.
@@ -245,10 +271,72 @@ export function pollTailDiscoveryJob(jobId, immediate = false) {
   }, immediate ? 0 : Math.min(30000, 3500 * 2 ** Math.min(tailState.job.pollFailures, 3)));
 }
 
-export function tailActiveContext(job) {
-  if (![...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(job.status)) return "";
-  const elsewhere = tailState.results.view === "history" || tailState.job.selectedId !== job.job_id;
-  return `<p class="tail-active-context">后台执行：${escapeHtml(tailConditionLabel(job.payload))}${elsewhere ? "；下方结果另有所属。" : ""}</p>`;
+export function tailRouteHeadline(payload = {}) {
+  const route = payload.origin && payload.transfer
+    ? `${tailPlaceLabel(payload.origin)} → ${tailPlaceLabel(payload.transfer)}`
+    : "路线未记录";
+  return [route, payload.departure_date || "日期未记录", payload.provider ? providerLabel(payload.provider) : ""]
+    .filter(Boolean).join(" · ");
+}
+
+export function tailJobCounterText(job) {
+  const progress = job?.progress || job?.result?.progress || {};
+  const attempts = progress.attempts || job?.result?.report?.attempts || [];
+  const queue = progress.queue?.items || job?.result?.queue?.items || [];
+  const attempted = progress.attempted ?? attempts.length;
+  const total = progress.total ?? progress.queue?.total ?? queue.length;
+  const saved = progress.saved ?? job?.result?.saved ?? 0;
+  const scope = job?.payload?.search_scope || (job?.result?.candidate_policy || progress.candidate_policy || {}).search_scope;
+  if (scope === "open") return `已保存 ${saved} 条报价 · 开放发现`;
+  if (scope === "hybrid") return `已完成 ${attempted} 个查询单元 · 保存 ${saved} 条报价`;
+  return `已查 ${attempted}${total ? ` / ${total}` : ""} 个尾段城市 · 保存 ${saved} 条报价`;
+}
+
+function activeTailJobSnapshot() {
+  const activeId = tailState.job.activeId;
+  if (!activeId) return null;
+  const candidates = [
+    tailState.job.activeSnapshot,
+    tailState.job.selected?.job_id === activeId ? tailState.job.selected : null,
+    ...(tailState.job.items || []).filter(item => item.job_id === activeId),
+  ].filter(Boolean);
+  const live = candidates.find(item => [...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(item.status));
+  if (!live) return null;
+  if (tailState.job.activeSnapshot?.job_id === activeId && live !== tailState.job.activeSnapshot) {
+    return {...live, progress: tailState.job.activeSnapshot.progress || live.progress};
+  }
+  return live;
+}
+
+export function renderTailActiveRunBanner() {
+  const banner = document.getElementById("tailActiveRunBanner");
+  if (!banner) return;
+  const job = activeTailJobSnapshot();
+  const elsewhere = tailState.results.view === "history"
+    || (Boolean(tailState.job.selectedId) && tailState.job.selectedId !== job?.job_id);
+  if (!job || !elsewhere) {
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+  const id = escapeHtml(job.job_id);
+  const stopping = job.status === "cancelling" || tailState.connection.unknown || tailState.connection.submitting;
+  banner.hidden = false;
+  replaceTailMarkup(banner, `
+    <span class="tail-active-dot" aria-hidden="true"></span>
+    <div class="tail-active-run-info">
+      <strong>后台正在查询：${escapeHtml(tailRouteHeadline(job.payload))}</strong>
+      <span>${escapeHtml(tailJobCounterText(job))}${tailState.results.view === "history" ? " · 当前在历史方案页" : " · 下方为另一任务的报价"}</span>
+    </div>
+    <div class="tail-active-run-actions">
+      <button type="button" class="primary compact" data-tail-action="select-active" data-job-id="${id}">回到此任务</button>
+      <button type="button" class="ghost compact danger" data-tail-action="cancel" data-job-id="${id}" ${stopping ? "disabled" : ""}>停止</button>
+    </div>
+  `);
+}
+
+export function tailActiveContext() {
+  return "";
 }
 
 export function renderTailJobProgress(job) {
@@ -293,17 +381,29 @@ export function renderTailJobProgress(job) {
   const condition = tailConditionLabel(p);
   const counter = scope === "open" ? `已保存 ${saved} 条报价 · 开放取样，非全量`
     : scope === "hybrid" ? `已完成 ${attempted} 个查询单元 · 保存 ${saved} 条报价 · 非全量`
-      : `已查 ${attempted}${total ? ` / ${total}` : ""} 个城市 · 保存 ${saved} 条报价`;
+      : `已查 ${attempted}${total ? ` / ${total}` : ""} 个尾段城市 · 保存 ${saved} 条报价`;
+  const cityShort = code => String(tailPlaceLabel(code) || code || "").replace(/\s*\([A-Z0-9_]+\)$/, "");
+  const rideRoute = p.origin && p.transfer ? `${cityShort(p.origin)} → ${cityShort(p.transfer)}` : "目标航段";
+  const runningText = running
+    ? running.destination === "__OPEN__"
+      ? `正在开放发现尾段城市（买到更远城市，只坐 ${rideRoute}）`
+      : `正在尝试尾段城市：${tailPlaceLabel(running.destination)}（买到${cityShort(running.destination)}，只坐 ${rideRoute}）`
+    : "";
+  const progressPct = !scope && total > 0 ? Math.min(100, Math.round((attempted / total) * 100))
+    : scope === "candidates" && total > 0 ? Math.min(100, Math.round((attempted / total) * 100)) : 0;
   container.hidden = false;
   replaceTailMarkup(container, `
     <div class="tail-job-head">
-      <strong>${escapeHtml(active ? "正在执行的任务" : "当前查看任务")} · ${escapeHtml(tailJobStatusLabel(job.status))}</strong>
+      <div class="tail-job-title">
+        <span class="tail-job-badge ${active ? "is-running" : ""}">${escapeHtml(tailJobStatusLabel(job.status))}</span>
+        <strong>${escapeHtml(tailRouteHeadline(p))}</strong>
+      </div>
       <span class="tail-job-counter" role="status">${escapeHtml(counter)}</span>
       ${primaryAction ? `<div class="tail-job-actions">${primaryAction}</div>` : ""}
     </div>
+    ${progressPct > 0 && active ? `<div class="tail-job-progress-track" aria-hidden="true"><span style="width:${progressPct}%"></span></div>` : ""}
     ${primaryAction && job.status !== "needs_verification" ? '<p class="tail-task-action-note">沿用此任务的原条件，保留已完成结果；不会使用正在编辑的新条件。</p>' : ""}
-    ${tailActiveContext(job)}
-    ${running ? `<p>正在查询：${escapeHtml(tailPlaceLabel(running.destination))}</p>` : ""}
+    ${runningText ? `<p class="tail-job-current-step">${escapeHtml(runningText)}</p>` : ""}
     ${job.status !== "finished" ? `<p class="tail-job-message">${escapeHtml(job.error || progress.message || "等待后台更新进度")}${loginErrorActionHtml(job.error, job.payload?.provider || "ctrip")}</p>` : ""}
     ${job.status === "needs_verification" ? '<p class="tail-warning">请在已打开的查询浏览器中人工完成验证，再点击继续。本页不会自动绕过验证。</p>' : ""}
     <details data-disclosure="job-${id}"><summary data-focus-key="job-details-${id}">任务详情与操作${failed ? ` · ${failed} 项待重试` : ""}</summary>
@@ -368,12 +468,15 @@ export function renderTailBatchProgress(job, container) {
       : "沿用原任务条件，继续未查项；已存结果保留。";
   container.hidden = false;
   replaceTailMarkup(container, `
-    <div class="tail-job-head"><strong>${active ? "正在执行任务" : "双平台任务"} · ${escapeHtml(tailJobStatusLabel(job.status))}</strong>
+    <div class="tail-job-head">
+      <div class="tail-job-title">
+        <span class="tail-job-badge ${active ? "is-running" : ""}">${escapeHtml(tailJobStatusLabel(job.status))}</span>
+        <strong>${escapeHtml(tailRouteHeadline(job.payload))}</strong>
+      </div>
       <span class="tail-job-counter" role="status">已保存 ${escapeHtml(String(progress.saved ?? job.result?.saved ?? 0))} 条报价</span>
       ${primaryAction ? `<div class="tail-job-actions">${primaryAction}</div>` : ""}</div>
     ${primaryAction && job.status !== "needs_verification" ? `<p class="tail-task-action-note">${recoveryNote}</p>` : ""}
     <p class="tail-job-message">${escapeHtml(job.error || progress.message || (active ? "正在创建携程与飞猪子任务…" : "双平台查询已结束"))}${loginErrorActionHtml(job.error, "ctrip")}</p>
-    ${tailActiveContext(job)}
     <div class="tail-provider-progress">${children.map(child => {
       const p = child.payload || {}, cp = child.progress || {};
       const scope = p.search_scope === "open" ? "开放发现 · 非全量" : p.search_scope === "hybrid" ? "开放 + 定向补查 · 非全量" : "候选城市查询";
@@ -474,7 +577,9 @@ export function updateTailCancelButton(job) {
   const active = Boolean(job?.job_id) && [...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(job.status);
   button.hidden = !active;
   button.disabled = !active || job.status === "cancelling";
-  button.textContent = job?.status === "cancelling" ? "正在停止…" : "停止查询";
+  const p = job?.payload || {};
+  const route = p.origin && p.transfer ? `（${tailPlaceLabel(p.origin)} → ${tailPlaceLabel(p.transfer)}）` : "";
+  button.textContent = job?.status === "cancelling" ? "正在停止…" : `停止查询${route}`;
 }
 
 export async function fetchTailResults({append = false, background = false} = {}) {
@@ -749,7 +854,7 @@ export async function loadTailHistoryJobResults(details) {
       return;
     }
     const state = rows.every(item => !tailQuoteFresh(item)) ? "stale" : "";
-    target.innerHTML = renderTailRouteTimeOverview(rows, state);
+    target.innerHTML = renderTailOptionList(rows, state);
   } catch (error) {
     details.dataset.loaded = "";
     target.innerHTML = `<p class="tail-warning">历史报价读取失败：${escapeHtml(error.message)}</p>`;
@@ -765,6 +870,7 @@ export function showTailError(message) {
 export function startTailJobPolling(job, immediate = true) {
   tailState.connection.submitting = false;
   tailState.job.activeId = job.job_id || "";
+  tailState.job.activeSnapshot = tailState.job.activeId ? job : null;
   tailState.job.selectedId = tailState.job.activeId;
   tailState.job.selected = job;
   tailState.job.pollFailures = 0;
@@ -773,6 +879,7 @@ export function startTailJobPolling(job, immediate = true) {
   document.getElementById("tailQueryEditor").open = false;
   renderTailJobPicker();
   renderTailJobProgress(job);
+  renderTailActiveRunBanner();
   updateTailCancelButton(job);
   updateTailBusyControls();
   resetTailResultDisclosure();
@@ -789,7 +896,17 @@ export async function handleTailJobAction(action, jobId) {
     ...(restart ? {body:JSON.stringify({mode:action})} : {}),
   });
   if (action !== "cancel") startTailJobPolling(data);
-  else { updateTailCancelButton(data); renderTailJobProgress(data); }
+  else {
+    const stillRunning = [...ACTIVE_TAIL_JOB_STATUSES, "cancelling"].includes(data.status);
+    tailState.job.activeSnapshot = stillRunning ? data : null;
+    if (!stillRunning) tailState.job.activeId = "";
+    if (tailState.job.selectedId === data.job_id) {
+      tailState.job.selected = data;
+      renderTailJobProgress(data);
+    }
+    renderTailActiveRunBanner();
+    updateTailCancelButton(stillRunning ? data : null);
+  }
   fetchTailJobs().catch(() => {});
 }
 

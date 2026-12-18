@@ -4,7 +4,7 @@ import { tailState } from "./store.js";
 import { AIRPORT_SUGGESTIONS, cabinLabel, escapeHtml, notifyComplete, confirmAction, normalizeCode } from "./common.js";
 import { formatDateInputValue } from "./route_form.js";
 import { formatQueryTime, providerLabel } from "./dashboard.js";
-import { tailGetJson, tailPostJob, tailBusy, updateTailBusyControls, selectTailJob, setTailResultView, pollTailDiscoveryJob, tailJobStatusLabel, updateTailCancelButton, fetchTailResults, renderTailHistoryJobs, loadTailHistoryJobResults, showTailError, startTailJobPolling, handleTailJobAction } from "./tail_jobs.js";
+import { tailGetJson, tailPostJob, tailBusy, updateTailBusyControls, selectTailJob, setTailResultView, pollTailDiscoveryJob, tailJobStatusLabel, updateTailCancelButton, fetchTailResults, renderTailHistoryJobs, loadTailHistoryJobResults, showTailError, startTailJobPolling, handleTailJobAction, renderTailActiveRunBanner } from "./tail_jobs.js";
 import { renderTailResults } from "./tail_results.js";
 export function tailFormFieldIds() {
   return ["tailOriginInput", "tailTransferInput", "tailDateInput", "tailProviderSelect",
@@ -201,24 +201,26 @@ export function updateTailRunAction() {
   const button = document.getElementById("tailRunBtn");
   const hint = document.getElementById("tailRunHint");
   if (!button) return;
+  const booting = Boolean(tailState.connection.booting);
   const busy = tailBusy();
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   const differs = Boolean(job && tailQueryDiffers(job.payload || {}, buildTailQueryPayload()));
   const edited = Boolean(differs && tailState.form.touched);
   button.classList.toggle("primary", !job || differs);
   button.classList.toggle("ghost", Boolean(job && !differs));
-  button.textContent = busy ? "查询进行中" : !job ? "开始查询"
+  button.textContent = booting ? "读取状态中…" : busy ? "查询进行中" : !job ? "开始查询"
     : !differs ? "使用表单条件重新查询" : edited ? "使用新条件查询" : "开始新查询";
   const view = document.getElementById("tailViewResultsBtn");
   if (view) {
     const emphasize = !busy && tailState.results.items.length > 0
-      && (tailState.results.view === "history" || !job || job.status === "finished");
+      && (tailState.results.view === "history" || Boolean(job && job.status === "finished"));
     view.classList.toggle("primary", emphasize);
     view.classList.toggle("ghost", !emphasize);
     view.textContent = "查看方案 ↓";
   }
   if (!hint) return;
-  hint.textContent = tailState.connection.unknown
+  hint.textContent = booting ? "正在读取后台任务状态，稍候即可开始查询。"
+    : tailState.connection.unknown
     ? "连接中断，后台状态待确认；请勿重复发起。"
     : busy ? "已完成的结果会逐步出现；停止查询会保留已保存结果。"
       : !job ? "填写我要乘坐的行程后开始查询；条件只保存在本机。"
@@ -288,8 +290,17 @@ export function updateTailResultContext() {
   snapshot.textContent = `${parts.join(" · ")}。任务未记录的设置无法比对；修改上方条件不会改写此任务。`;
   const hasAnyDraft = !document.getElementById("tailOriginInput")
     || Boolean(document.getElementById("tailOriginInput")?.value?.trim());
-  if (hasAnyDraft && tailQueryDiffers(p, buildTailQueryPayload())) {
-    notice.textContent = `${tailState.form.touched ? "查询条件已修改" : "上方待提交条件与此任务不同"}，下方仍为所选任务的结果。点击“使用新条件查询”才会使用新条件。`;
+  const draftPayload = buildTailQueryPayload();
+  if (hasAnyDraft && tailQueryDiffers(p, draftPayload)) {
+    const routeChanged = normalizeCode(draftPayload.origin || "") !== normalizeCode(p.origin || "")
+      || normalizeCode(draftPayload.transfer || "") !== normalizeCode(p.transfer || "")
+      || (draftPayload.departure_date || "") !== (p.departure_date || "");
+    const taskLabel = tailConditionLabel(p);
+    if (!routeChanged) {
+      notice.textContent = `筛选或平台条件已修改（尚未查询），下方仍为所选任务 ${taskLabel} 的结果；点击上方按钮才会按新条件查价。`;
+    } else {
+      notice.textContent = `查询条件已修改：表单为 ${tailConditionLabel(draftPayload)}（未查询）；下方仍为所选任务 ${taskLabel} 的结果。`;
+    }
     notice.hidden = false;
   }
 }
@@ -301,7 +312,8 @@ export function refreshTailAirportMeta() {
   });
 }
 
-export function loadSelectedTailJobConditions() {
+export function loadSelectedTailJobConditions(options) {
+  const openEditor = options?.openEditor !== false;
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   const payload = job?.payload || {};
   if (!job) return;
@@ -349,7 +361,7 @@ export function loadSelectedTailJobConditions() {
   updateTailCandidateSummary();
   updateTailFormSummary();
   saveTailForm();
-  document.getElementById("tailQueryEditor").open = true;
+  if (openEditor) document.getElementById("tailQueryEditor").open = true;
   updateTailResultContext();
 }
 
@@ -490,9 +502,8 @@ export function ensureTailDiscoveryPanel() {
       <div class="tail-title-group">
         <div class="tail-title-row">
           <h2>甩尾比价</h2>
-          <span class="tail-hero-tag">买全程 · 坐首段</span>
+          <span class="tail-hero-tag">直查联程 · 只坐首段</span>
         </div>
-        <p class="muted">查找「买到更远城市、只坐首段」的低价联程机票。</p>
       </div>
       <div class="tail-subnav" role="group" aria-label="甩尾发现子页面">
         <button type="button" data-tail-view="current" aria-pressed="true">查票比价</button>
@@ -632,6 +643,7 @@ export function ensureTailDiscoveryPanel() {
       </div>
     </form>
     <p id="tailConnectionStatus" role="status" hidden></p>
+    <div id="tailActiveRunBanner" class="tail-active-run-banner" role="status" hidden></div>
     <div id="tailJobSummary" class="tail-job-summary" hidden></div>
     <section class="tail-results-workspace" aria-label="甩尾查询结果">
       <div class="tail-results-heading">
@@ -645,7 +657,7 @@ export function ensureTailDiscoveryPanel() {
           <label id="tailJobPickerLabel">切换查看任务（最近 20 个）<select id="tailJobPicker"><option value="">尚无任务</option></select></label>
         </div>
         <details id="tailTaskContextDetails">
-          <summary><span>查看该任务的完整查询条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
+          <summary><span>任务查询条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
           <p id="tailTaskConditions" class="muted"></p>
           <p id="tailResultScopeNote" class="muted">本次结果仅属于所选任务；继续任务会包含此前已完成的结果。</p>
         </details>
@@ -682,7 +694,7 @@ export function ensureTailDiscoveryPanel() {
         <span id="tailSummary" role="status">尚未开始查询</span>
       </div>
       <p id="tailListError" class="tail-warning" role="alert" hidden></p>
-      <p id="tailSafetyNote" class="tail-safety-note">这里只显示已加载的部分报价，没查到不代表没有。不同行程或计价口径不直接比价；航段核对不代表价格有效或可出票。</p>
+      <p id="tailSafetyNote" class="tail-safety-note">价格为已存参考价，实时出票与库存以平台页面为准。</p>
       <div id="tailResults" class="tail-results"></div>
       <div class="tail-pagination"><span id="tailPageNote" class="muted"></span><button id="tailLoadMoreBtn" type="button" class="ghost" hidden>加载更多已保存报价</button></div>
     </section>
@@ -756,6 +768,9 @@ export function ensureTailDiscoveryPanel() {
     if (historyJob) {
       setTailResultView("current");
       await selectTailJob(historyJob.dataset.historySelectJob).catch(error => showTailError(error.message));
+      if (!tailState.form.touched && tailState.job.selected?.job_id === historyJob.dataset.historySelectJob) {
+        loadSelectedTailJobConditions({ openEditor: false });
+      }
       return;
     }
     const choice = event.target.closest("[data-candidates]");
@@ -783,6 +798,13 @@ export function ensureTailDiscoveryPanel() {
     const action = button.dataset.tailAction;
     if (action === "clear-filters") { clearTailResultFilters(); return; }
     if (action === "goto-history") { setTailResultView("history"); return; }
+    if (action === "select-active") {
+      const targetId = button.dataset.jobId || tailState.job.activeId;
+      if (!targetId) return;
+      if (tailState.results.view === "history") setTailResultView("current");
+      await selectTailJob(targetId).catch(error => showTailError(error.message));
+      return;
+    }
     if (action === "load-task") {
       if (!tailBusy()) loadSelectedTailJobConditions();
       return;

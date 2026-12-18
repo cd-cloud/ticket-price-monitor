@@ -23,6 +23,7 @@
         <div class="panel">
           <div class="panel-head">
             <h2 id="routeFormHeading">新增监控航线</h2>
+      <p class="muted panel-subtitle">设置要监控的航线、目标价与自动查询规则。</p>
             <button id="resetRouteBtn" class="ghost compact" type="button" hidden>清空表单</button>
           </div>
           <div id="routeEditBanner" class="route-edit-banner" hidden>
@@ -190,7 +191,10 @@
 
       <section class="panel">
         <div class="panel-head task-panel-head">
-          <h2>查询任务</h2>
+          <div>
+            <h2>查询任务</h2>
+            <p class="muted panel-subtitle">查看各航线最近报价与查询记录；修改航线日期和监控规则请到「航线配置」。</p>
+          </div>
           <div class="actions">
             <button id="runAllBtn" class="primary" type="button">立即查询全部</button>
             <button id="cancelRunBtn" class="ghost danger" type="button" hidden>停止查询</button>

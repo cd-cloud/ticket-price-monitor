@@ -342,5 +342,32 @@ class SettingsServiceTests(unittest.TestCase):
                     os.environ["FLYAI_API_KEY"] = old_env_key
 
 
+    def test_platform_enable_toggle_persists_and_validates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            config_path = tmp / "config.json"
+            write_config(config_path, tmp)
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            raw["providers"]["airchina"] = {"enabled": False, "login_url": "https://example.test/ac", "search_url_template": "https://example.test/ac", "storage_state_file": str(tmp / "runtime" / "ac.json")}
+            config_path.write_text(json.dumps(raw), encoding="utf-8")
+            manager = ConfigManager(config_path=config_path, env_path=tmp / ".env")
+            service = SettingsService(
+                config_manager=manager,
+                notification_service=NotificationService(manager),
+                launch_agents_dir=tmp / "LaunchAgents",
+            )
+            platforms = {p["name"]: p for p in service.platforms_status()}
+            self.assertFalse(platforms["airchina"]["enabled"])
+            service.set_provider_enabled("airchina", True)
+            self.assertTrue(manager.load().providers["airchina"].enabled)
+            self.assertFalse(service.credentials_status() is None)
+            service.set_provider_enabled("airchina", False)
+            self.assertFalse(manager.load().providers["airchina"].enabled)
+            with self.assertRaises(ValueError):
+                service.set_provider_enabled("unknown_platform", True)
+            with self.assertRaises(ValueError):
+                service.set_provider_enabled("ctrip", "yes")
+
+
 if __name__ == "__main__":
     unittest.main()

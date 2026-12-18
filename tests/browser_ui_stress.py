@@ -259,12 +259,11 @@ async def run(output: Path):
             await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.results.view === 'current' && m.tailState.results.items.length === 200)")
             slow_quotes["enabled"] = False
             metrics["slow_response_view_switch"] = True
-            await page.locator(".tail-overview-item > summary").first.click()
-            visible_details = page.locator(".tail-overview-item[open] .tail-details").first
+            visible_details = page.locator(".tail-option-card .tail-details").first
             await visible_details.locator("summary").first.click()
             assert await visible_details.evaluate("el => el.open")
             await page.evaluate("import('/static/app/tail_jobs.js').then(m => m.fetchTailResults({background:true}))")
-            assert await page.locator(".tail-overview-item[open] .tail-details").first.evaluate("el => el.open")
+            assert await page.locator(".tail-option-card .tail-details").first.evaluate("el => el.open")
 
             for index in range(20):
                 await page.evaluate("import('/static/app/workspace.js').then(m => { m.setWorkspaceTab('tasks', {persist:false}); m.setWorkspaceTab('tail', {persist:false}); })")

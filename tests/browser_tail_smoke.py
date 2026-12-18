@@ -160,9 +160,10 @@ async def run(output: Path):
             assert await page.locator("button[data-tail-action='explore']").is_hidden()
             assert "2027-06-20" in await page.locator("#tailResultIdentity").inner_text()
             assert "已停止，可继续" in await page.locator("#tailTaskContextSummary").inner_text()
-            assert "完整购票行程" in await page.locator(".tail-itinerary-option").first.text_content()
+            assert "买到" in await page.locator(".tail-option-card").first.text_content()
+            assert "只坐" in await page.locator(".tail-option-card").first.text_content()
             assert await page.locator(".tail-decision-difference").count() == 0
-            assert "航段已核对" in await page.locator(".tail-quote-state").first.text_content()
+            assert "航段已核对" in await page.locator(".tail-option-card").first.text_content()
             assert "primary" in await page.locator("button[data-tail-action='resume']").get_attribute("class")
             assert await page.locator("button[data-tail-action='resume']").inner_text() == "继续此任务"
             assert "primary" in await page.locator("#tailRunBtn").get_attribute("class")
@@ -200,13 +201,10 @@ async def run(output: Path):
             assert "primary" in await page.locator("button[data-tail-action='resume']").get_attribute("class")
             await page.locator("#tailViewResultsBtn").click()
             assert await page.locator("#tailResultsHeading").evaluate("el => el === document.activeElement")
-            assert await page.locator(".tail-flight-group").count() == 1
-            assert await page.locator(".tail-route-overview").count() == 1
-            assert await page.locator(".tail-overview-item").count() == 1
-            assert not await page.locator(".tail-overview-item").evaluate("el => el.open")
-            assert "4 条路线 · 4 条报价" in await page.locator(".tail-overview-item > summary").inner_text()
-            overview_top = await page.locator(".tail-overview-item").evaluate("el => el.getBoundingClientRect().top")
-            assert overview_top < 900, f"compact overview starts too low: {overview_top}"
+            assert await page.locator(".tail-option-card").count() == 4
+            assert await page.locator(".tail-overview-item").count() == 0
+            cards_top = await page.locator(".tail-option-card").first.evaluate("el => el.getBoundingClientRect().top")
+            assert cards_top < 900, f"flat option cards start too low: {cards_top}"
             assert await page.locator("#tailProviderSelect").input_value() == "both"
             assert not await page.locator("#tailSearchSettings").get_attribute("open")
             assert not await page.locator("#tailFilters").get_attribute("open")
@@ -215,14 +213,10 @@ async def run(output: Path):
             assert await page.evaluate("import('/static/app/tail_form.js').then(m => m.buildTailQueryPayload().max_provider_calls)") == 20
             await page.screenshot(path=str(output / "tail-desktop.png"), full_page=True)
             subnav_box_current = await page.locator(".tail-subnav").bounding_box()
-            await page.locator(".tail-overview-item > summary").first.click()
-            assert await page.locator(".tail-overview-item").evaluate("el => el.open")
-            await page.locator(".tail-alternatives > summary").first.click()
-            await page.locator(".tail-details > summary").first.click()
+            await page.locator(".tail-option-card .tail-details > summary").first.click()
+            assert await page.locator(".tail-option-card .tail-details").first.evaluate("el => el.open")
             await page.evaluate("import('/static/app/tail_jobs.js').then(m => m.fetchTailResults())")
-            assert await page.locator(".tail-overview-item").evaluate("el => el.open")
-            assert await page.locator(".tail-alternatives").first.evaluate("el => el.open")
-            assert await page.locator(".tail-details").first.evaluate("el => el.open")
+            assert await page.locator(".tail-option-card .tail-details").first.evaluate("el => el.open")
             await page.locator("[data-tail-view='history']").click()
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 5")
             await page.wait_for_function("document.querySelectorAll('#tailHistoryPanel .tail-history-job').length >= 1")
@@ -247,12 +241,12 @@ async def run(output: Path):
             assert abs(subnav_box_history["x"] - subnav_box_current["x"]) < 2
             assert abs(subnav_box_history["height"] - subnav_box_current["height"]) < 2
             await page.locator(".tail-history-job > summary").first.click()
-            await page.wait_for_function("document.querySelector('.tail-history-job-results .tail-overview-item')")
-            assert await page.locator(".tail-history-job-results .tail-overview-item").count() == 1
+            await page.wait_for_function("document.querySelector('.tail-history-job-results .tail-option-card')")
+            assert await page.locator(".tail-history-job-results .tail-option-card").count() == 4
             history_body = await page.locator(".tail-history-job-body").first.inner_text()
             assert "查询条件" in history_body and "出发日期" in history_body and "尾段城市" in history_body
             await page.locator(".tail-history-job > summary").first.click()
-            assert await page.locator("#tailResults .tail-flight-group").count() == 2
+            assert await page.locator("#tailResults .tail-option-card").count() >= 2
             assert await page.locator("#tailResultIdentity").is_hidden()
             assert not await page.locator("#tailResults .tail-stale-group").evaluate("el => el.open")
             await page.locator("#tailResultFilters > summary").click()
@@ -374,18 +368,23 @@ async def run(output: Path):
             await page.locator("[data-tail-view='current']").click()
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 4")
             assert await page.locator("#tailJobSummary").is_visible()
-            assert "下方结果另有所属" not in await page.locator("#tailJobSummary").inner_text()
+            assert await page.locator("#tailActiveRunBanner").is_hidden()
             await page.locator("#tailTaskContextDetails > summary").click()
             await page.locator("#tailJobPicker").select_option("offline-demo")
             await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.job.selected?.job_id === 'offline-demo')")
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 4")
-            job_context = await page.locator("#tailJobSummary").inner_text()
-            assert "后台执行：" in job_context and "下方结果另有所属" in job_context, job_context
+            assert await page.locator("#tailActiveRunBanner").is_visible()
+            banner_text = await page.locator("#tailActiveRunBanner").inner_text()
+            assert "后台正在查询" in banner_text and "下方为另一任务的报价" in banner_text, banner_text
+            selected_card = await page.locator("#tailJobSummary").inner_text()
+            assert "已停止，可继续" in selected_card and "继续此任务" in selected_card, selected_card
             assert "当前结果：北京 (BJS) → 上海 (SHA)" in await page.locator("#tailResultIdentity").inner_text()
             live["quote_error"] = False
-            await page.evaluate("import('/static/app/tail_jobs.js').then(m => m.selectTailJob('live'))")
-            assert await page.evaluate("import('/static/app/store.js').then(m => m.tailState.job.selectedId)") == "live"
-            assert "下方结果另有所属" not in await page.locator("#tailJobSummary").inner_text()
+            await page.locator("#tailActiveRunBanner [data-tail-action='select-active']").click()
+            await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.job.selectedId === 'live' && m.tailState.job.selected?.job_id === 'live')")
+            assert await page.locator("#tailActiveRunBanner").is_hidden()
+            running_card = await page.locator("#tailJobSummary").inner_text()
+            assert "北京 (BJS) → 上海 (SHA)" in running_card and "尾段城市" in running_card, running_card
             await page.locator("#tailJobPicker").select_option("offline-demo")
             await page.wait_for_function("import('/static/app/store.js').then(m => m.tailState.job.selected?.job_id === 'offline-demo')")
             await page.locator("#tailTaskContextDetails > summary").click()
@@ -435,12 +434,11 @@ async def run(output: Path):
                     assert await preview.locator("#tailDiscoveryPanel").is_visible()
                     assert await navigation.input_value() == "tail"
                     assert await preview.locator(".tail-result-tools").evaluate("el => getComputedStyle(el).position === 'static'")
-                    assert await preview.locator(".tail-result-summary").first.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length === 1")
-                    assert await preview.locator(".tail-result-decision").first.evaluate("el => getComputedStyle(el).display === 'flex' && getComputedStyle(el).flexWrap === 'wrap'")
-                    assert await preview.locator(".tail-result-card").first.evaluate("""el => {
-                        const route = el.querySelector('.tail-result-main').getBoundingClientRect();
-                        const price = el.querySelector('.tail-price').getBoundingClientRect();
-                        return price.top >= route.bottom - 1;
+                    assert await preview.locator(".tail-quote-inline").first.evaluate("el => getComputedStyle(el).display === 'grid' && getComputedStyle(el).gridTemplateColumns.split(' ').length === 1")
+                    assert await preview.locator(".tail-option-card").first.evaluate("""el => {
+                        const legs = el.querySelector('.tail-option-legs-summary').getBoundingClientRect();
+                        const quotes = el.querySelector('.tail-option-quotes').getBoundingClientRect();
+                        return quotes.top >= legs.bottom - 1;
                     }""")
                     await preview.locator("#tailQueryEditor > summary").click()
                     assert await preview.locator(".tail-basic-grid").evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length === 1")
@@ -460,9 +458,9 @@ async def run(output: Path):
                 await preview.locator("#tailViewResultsBtn").click()
                 assert await preview.locator("#tailResultsHeading").evaluate("el => el === document.activeElement")
                 # Read-only refresh must not jump back to the form or reopen settings.
-                before = await preview.locator(".tail-overview-item").first.evaluate("el => el.getBoundingClientRect().top")
+                before = await preview.locator(".tail-option-card").first.evaluate("el => el.getBoundingClientRect().top")
                 await preview.evaluate("import('/static/app/tail_jobs.js').then(m => m.fetchTailResults({background:true}))")
-                after = await preview.locator(".tail-overview-item").first.evaluate("el => el.getBoundingClientRect().top")
+                after = await preview.locator(".tail-option-card").first.evaluate("el => el.getBoundingClientRect().top")
                 assert abs(before-after) < 3
                 assert not await preview.locator("#tailQueryEditor").evaluate("el => el.open")
                 await preview.close()
@@ -479,16 +477,12 @@ async def run(output: Path):
             assert len(actions) == 2, "invalid input must not dispatch a query"
             await page.evaluate("document.querySelector('#tailPassengersInput').value='1'")
             assert await page.locator(".tail-result-card").count() > 0, await page.locator("#tailResults").inner_text()
-            if not await page.locator(".tail-overview-item").first.evaluate("el => el.open"):
-                await page.locator(".tail-overview-item > summary").first.click()
             await page.locator("button[data-tail-action='recheck']").first.click()
             await page.wait_for_function("document.querySelector('#tailRunBtn').disabled === false")
             assert any(path.endswith("/recheck") for path, _ in actions)
             await page.locator("#tailTaskContextDetails > summary").click()
             await page.locator("#tailJobPicker").select_option("offline-demo")
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 4")
-            if not await page.locator(".tail-overview-item").first.evaluate("el => el.open"):
-                await page.locator(".tail-overview-item > summary").first.click()
             live["recheck_error"] = True
             await page.locator("button[data-tail-action='recheck']").first.click()
             await page.wait_for_function("document.querySelector('#completionToast')?.textContent.includes('模拟复核失败')")
@@ -520,26 +514,18 @@ async def run(output: Path):
             assert dual["payload"]["search_scope"] == "candidates"
             assert await page.locator("#tailRunBtn").is_disabled()
             assert await page.locator("#tailRunBtn").inner_text() == "查询进行中"
-            assert await page.locator(".tail-flight-group").count() == 1, await page.locator(".tail-flight-group").evaluate_all("els => els.map(el => ({key:el.dataset.stableKey, text:el.innerText}))")
+            assert await page.locator(".tail-option-card").count() == 4
+            assert await page.locator(".tail-overview-item").count() == 0
             assert await page.locator(".tail-result-card").count() == 5
-            assert await page.locator(".tail-itinerary-option").count() == 4
-            await page.locator(".tail-overview-item > summary").first.click()
-            shared = page.locator(".tail-itinerary-option.has-multiple-providers")
+            shared = page.locator(".tail-option-card.has-multiple-providers")
             assert await shared.count() == 1
-            assert "厦门 (XMN)" in await shared.locator(".tail-itinerary-heading").inner_text()
-            assert "广州 (CAN)" not in await shared.locator(".tail-itinerary-heading").inner_text()
-            assert "同行程平台独立报价" in await shared.locator(".tail-itinerary-heading").inner_text()
+            assert "只坐" in await shared.locator(".tail-option-ride").inner_text()
             assert await shared.locator(".tail-result-card").count() == 2
             assert await shared.locator(".tail-result-card[data-provider='ctrip']").count() == 1
             assert await shared.locator(".tail-result-card[data-provider='feizhu']").count() == 1
-            single = page.locator(".tail-itinerary-option:not(.has-multiple-providers)")
+            single = page.locator(".tail-option-card:not(.has-multiple-providers)")
             assert await single.count() == 3
-            await page.locator(".tail-alternatives > summary").click()
-            assert await single.first.locator(".tail-missing-provider").is_visible()
-            missing_text = await single.first.locator(".tail-missing-provider").inner_text()
-            assert missing_text == "飞猪暂无同行程报价", missing_text
-            await page.locator(".tail-alternatives > summary").click()
-            assert "按完整行程比较" in await page.locator(".tail-flight-best").inner_text()
+            assert "按完整行程比较" not in await page.locator("#tailResults").inner_text()
             quick = page.locator("#tailProviderQuickFilter")
             assert await quick.is_visible()
             assert "全部 5" in await quick.inner_text()

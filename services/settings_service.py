@@ -71,11 +71,43 @@ class SettingsService:
     def plist_path(self) -> Path:
         return self.launch_agents_dir / f"{LAUNCH_AGENT_LABEL}.plist"
 
+    def platforms_status(self) -> list[dict[str, Any]]:
+        from domain.providers import PROVIDERS
+
+        config = self.config_manager.load()
+        labels = {"ctrip": "携程", "feizhu": "飞猪 (FlyAI)", "airchina": "国航官网", "priceline": "Priceline"}
+        result: list[dict[str, Any]] = []
+        for name in ("ctrip", "feizhu", "airchina", "priceline"):
+            definition = PROVIDERS.get(name)
+            if definition is None:
+                continue
+            provider = config.providers.get(name)
+            result.append({
+                "name": name,
+                "label": labels.get(name, definition.display_name),
+                "enabled": bool(provider.enabled) if provider else False,
+                "has_handler": bool(definition.has_handler),
+            })
+        return result
+
+    def set_provider_enabled(self, provider: str, enabled: bool) -> list[dict[str, Any]]:
+        if type(enabled) is not bool:
+            raise ValueError("enabled 必须为布尔值。")
+        normalized = str(provider or "").strip().lower()
+        if not any(item["name"] == normalized for item in self.platforms_status()):
+            raise ValueError("未知的平台。")
+        try:
+            self.config_manager.update_provider_config(normalized, {"enabled": enabled})
+        except ConfigConflictError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return self.platforms_status()
+
     def overview(self) -> dict[str, Any]:
         config = self.config_manager.load()
         return {
             "master_key": self.master_key_status(),
             "credentials": self.credentials_status(),
+            "platforms": self.platforms_status(),
             "notifications": self.notifications.public_settings(),
             "autostart": self.autostart_status(),
             "runtime": {

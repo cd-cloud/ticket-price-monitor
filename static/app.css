@@ -4839,3 +4839,745 @@ body[data-workspace="tail"] .workspace-tabs button { min-height: 36px; padding: 
     justify-content: flex-start;
   }
 }
+
+
+/* Clear route identity for running / selected tail tasks and background runs. */
+#tailDiscoveryPanel .tail-job-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+#tailDiscoveryPanel .tail-job-title > strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+#tailDiscoveryPanel .tail-job-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #eef1ef;
+  color: #4b5953;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+#tailDiscoveryPanel .tail-job-badge.is-running {
+  background: #e0f2ee;
+  color: #0f766e;
+}
+
+#tailDiscoveryPanel .tail-job-progress-track {
+  height: 4px;
+  margin: 8px 0 4px;
+  border-radius: 999px;
+  background: #e6eeea;
+  overflow: hidden;
+}
+
+#tailDiscoveryPanel .tail-job-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0f766e, #14b8a6);
+  transition: width .35s ease;
+}
+
+#tailDiscoveryPanel .tail-job-current-step {
+  margin: 6px 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f766e;
+  line-height: 1.6;
+}
+
+#tailActiveRunBanner.tail-active-run-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 8px 0 10px;
+  padding: 10px 14px;
+  border: 1px solid rgba(15, 118, 110, 0.24);
+  border-radius: 12px;
+  background: #f0faf6;
+}
+
+#tailActiveRunBanner .tail-active-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #0f766e;
+  box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.14);
+}
+
+#tailActiveRunBanner .tail-active-run-info {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+#tailActiveRunBanner .tail-active-run-info strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0b5e57;
+  overflow-wrap: anywhere;
+}
+
+#tailActiveRunBanner .tail-active-run-info span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#tailActiveRunBanner .tail-active-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Consolidate result identity, task switcher and condition details into one compact bar. */
+@media (min-width: 761px) {
+  #tailDiscoveryPanel .tail-result-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+  }
+  #tailDiscoveryPanel #tailResultIdentity {
+    flex: 1 1 auto;
+    min-width: 200px;
+  }
+  #tailDiscoveryPanel #tailDraftNotice {
+    flex: 1 1 100%;
+    order: 5;
+  }
+  #tailDiscoveryPanel .tail-job-switcher {
+    flex: 0 1 340px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #tailDiscoveryPanel #tailJobPickerLabel {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: none;
+    flex: 1 1 auto;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  #tailDiscoveryPanel #tailJobPicker {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 36px;
+    font-size: 12px;
+  }
+  #tailDiscoveryPanel #tailTaskContextDetails {
+    flex: 0 0 auto;
+  }
+  #tailDiscoveryPanel #tailTaskContextDetails > summary {
+    padding: 4px 0;
+    min-height: 36px;
+    font-size: 12px;
+  }
+  #tailDiscoveryPanel #tailTaskContextDetails[open] {
+    flex: 1 1 100%;
+    order: 6;
+  }
+}
+
+@media (max-width: 640px) {
+  #tailActiveRunBanner .tail-active-run-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  #tailActiveRunBanner .tail-active-run-actions .primary {
+    flex: 1 1 auto;
+  }
+}
+
+
+/* Global disabled-state affordance: never make a non-interactive button look clickable. */
+button:disabled,
+[role="button"]:disabled,
+input:disabled,
+select:disabled {
+  opacity: .48;
+  cursor: not-allowed !important;
+  pointer-events: auto;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+button.secondary:disabled {
+  background: #f1f3f1;
+  color: var(--muted) !important;
+}
+
+button.link-btn:disabled {
+  color: var(--muted) !important;
+  text-decoration: none;
+}
+
+
+/* Platform enable chips in settings */
+.platform-toggle-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+
+.platform-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid rgba(45, 60, 53, 0.14);
+  border-radius: 999px;
+  background: #f5f6f4;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.platform-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #b6beb9;
+}
+
+.platform-chip.is-on {
+  border-color: rgba(15, 118, 110, 0.32);
+  background: #eaf6f2;
+  color: #0b5e57;
+}
+
+.platform-chip.is-on .platform-chip-dot {
+  background: #0f766e;
+}
+
+.settings-subhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.settings-subhead .muted {
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.settings-platform-toggles-wrap {
+  padding: 6px 0 10px;
+  border-bottom: 1px solid rgba(45, 60, 53, 0.08);
+  margin-bottom: 10px;
+}
+
+/* Expired route batch-shift banner (routes / tasks workspaces only) */
+.expired-shift-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid rgba(45, 60, 53, 0.12);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+body:not([data-workspace="routes"]):not([data-workspace="tasks"]) #expiredShiftBar {
+  display: none !important;
+}
+
+.expired-shift-info {
+  display: grid;
+  gap: 2px;
+}
+
+.expired-shift-info strong {
+  font-size: 13px;
+}
+
+.expired-shift-info span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.expired-shift-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panel-subtitle {
+  margin: 3px 0 0;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.task-panel-head > div:first-child {
+  min-width: 0;
+}
+
+/* Mobile login guide collapse */
+.login-guide-expand-btn {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  .login-guide-expand-btn {
+    display: inline-flex !important;
+  }
+  #loginGuideBanner:not(.is-expanded) .login-guide-collapsible {
+    display: none;
+  }
+  #loginGuideBanner .login-guide-body {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 32px;
+  }
+  #loginGuideBanner:not(.is-expanded) .login-guide-actions {
+    width: auto;
+    margin-left: auto;
+  }
+  #loginGuideBanner:not(.is-expanded) .login-guide-actions .primary {
+    width: auto;
+    min-height: 36px;
+    flex: 0 0 auto;
+  }
+}
+
+/* Tail workspace compact density pass */
+#tailDiscoveryPanel {
+  padding: 14px 18px;
+}
+
+#tailDiscoveryPanel .panel-head {
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+}
+
+#tailDiscoveryPanel .panel-head h2 {
+  font-size: 18px;
+}
+
+#tailDiscoveryPanel .tail-query-editor > summary {
+  padding: 0 2px 6px;
+}
+
+#tailDiscoveryPanel .tail-basic-grid {
+  border-radius: 14px;
+}
+
+#tailDiscoveryPanel .tail-ota-field {
+  min-height: 66px;
+  padding: 8px 14px 6px;
+}
+
+#tailDiscoveryPanel .tail-basic-grid label.tail-ota-field {
+  padding: 8px 14px 6px;
+}
+
+#tailDiscoveryPanel .tail-origin-field {
+  padding-right: 20px !important;
+}
+
+#tailDiscoveryPanel .tail-destination-field {
+  padding-left: 20px !important;
+}
+
+#tailDiscoveryPanel .tail-basic-grid input,
+#tailDiscoveryPanel .tail-basic-grid select {
+  min-height: 28px;
+  font-size: 16px;
+}
+
+#tailDiscoveryPanel .tail-basic-grid .airport-meta {
+  margin-top: 0;
+  font-size: 10px;
+  min-height: 0;
+}
+
+#tailDiscoveryPanel .tail-basic-grid .airport-meta:empty {
+  display: none;
+}
+
+#tailDiscoveryPanel .tail-date-field-wrap {
+  padding: 6px 12px 8px;
+}
+
+#tailDiscoveryPanel .tail-quick-dates {
+  margin-top: 2px;
+}
+
+#tailDiscoveryPanel .tail-options-grid {
+  margin-top: 8px;
+}
+
+#tailDiscoveryPanel .tail-settings > summary.accordion-button {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+#tailDiscoveryPanel .tail-settings-grid {
+  padding: 4px 14px 12px;
+  gap: 10px 14px;
+}
+
+#tailDiscoveryPanel .tail-run-actions {
+  padding: 8px 0 0;
+  gap: 8px 10px;
+}
+
+#tailDiscoveryPanel #tailRunBtn {
+  min-height: 44px;
+  padding: 0 26px;
+  font-size: 14px;
+}
+
+#tailRunHint {
+  font-size: 12px;
+}
+
+#tailDiscoveryPanel .tail-job-summary {
+  margin: 6px 0;
+  padding: 8px 12px;
+}
+
+#tailDiscoveryPanel .tail-job-progress-track {
+  margin: 6px 0 2px;
+}
+
+#tailDiscoveryPanel .tail-job-current-step {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+#tailDiscoveryPanel .tail-results-workspace {
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+#tailDiscoveryPanel .tail-result-tools {
+  padding: 4px 8px;
+  top: 76px;
+}
+
+#tailDiscoveryPanel .tail-safety-note {
+  margin: 0;
+  padding: 2px 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+#tailDiscoveryPanel .tail-results-meta {
+  padding: 4px 0;
+}
+
+/* Flat option cards: every itinerary visible without outer accordions */
+#tailDiscoveryPanel .tail-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 2px 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#tailDiscoveryPanel .tail-list-heading > span {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+#tailDiscoveryPanel .tail-list-heading > small {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+#tailDiscoveryPanel .tail-option-card {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(45, 60, 53, 0.11);
+  border-radius: 12px;
+  background: #ffffff;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+#tailDiscoveryPanel .tail-option-card:hover {
+  border-color: rgba(15, 118, 110, 0.25);
+  box-shadow: 0 4px 14px rgba(31, 42, 38, 0.04);
+}
+
+#tailDiscoveryPanel .tail-option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+#tailDiscoveryPanel .tail-option-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+#tailDiscoveryPanel .tail-option-dest-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#tailDiscoveryPanel .tail-option-title > strong {
+  font-size: 16px;
+  font-weight: 750;
+  color: var(--text);
+}
+
+#tailDiscoveryPanel .tail-option-ride {
+  font-size: 12px;
+  color: #4f5d57;
+  background: #f1f4f2;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+#tailDiscoveryPanel .tail-option-prices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+#tailDiscoveryPanel .tail-option-prices > span {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+#tailDiscoveryPanel .tail-option-prices small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+#tailDiscoveryPanel .tail-option-prices strong {
+  font-size: 20px;
+  font-weight: 750;
+  color: #c2410c;
+  font-variant-numeric: tabular-nums;
+}
+
+#tailDiscoveryPanel .tail-option-legs-summary {
+  display: grid;
+  gap: 2px;
+  margin: 5px 0 8px;
+}
+
+#tailDiscoveryPanel .tail-option-legs-summary p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+#tailDiscoveryPanel .tail-option-legs-summary p strong {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #e8f5f1;
+  color: #0f766e;
+  font-size: 10px;
+}
+
+#tailDiscoveryPanel .tail-option-quotes {
+  border-top: 1px dashed rgba(45, 60, 53, 0.1);
+  padding-top: 2px;
+}
+
+#tailDiscoveryPanel .tail-quote-inline {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 0 2px;
+  border: 0;
+}
+
+#tailDiscoveryPanel .tail-quote-inline-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+#tailDiscoveryPanel .tail-quote-provider {
+  font-size: 12px;
+  font-weight: 650;
+  color: #0f766e;
+}
+
+#tailDiscoveryPanel .tail-quote-price {
+  font-size: 18px;
+  font-weight: 750;
+  color: #c2410c;
+}
+
+#tailDiscoveryPanel .tail-quote-inline-main small {
+  font-size: 11px;
+}
+
+#tailDiscoveryPanel .tail-quote-inline-meta small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+#tailDiscoveryPanel .tail-quote-inline .tail-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+#tailDiscoveryPanel .tail-quote-inline .tail-review-actions .compact {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+#tailDiscoveryPanel .tail-quote-inline .tail-details {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  border-top: 0;
+}
+
+#tailDiscoveryPanel .tail-quote-inline .tail-details > summary {
+  padding: 2px 0 0;
+  min-height: 24px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+#tailDiscoveryPanel .tail-stale-body {
+  padding: 8px 10px 10px;
+}
+
+#tailDiscoveryPanel .tail-stale-group > summary {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid rgba(45, 60, 53, 0.1);
+  border-radius: 10px;
+  background: #faf8f3;
+}
+
+@media (max-width: 760px) {
+  #tailDiscoveryPanel .tail-quote-inline {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 8px 0 6px;
+  }
+  #tailDiscoveryPanel .tail-quote-inline .tail-review-actions {
+    justify-content: flex-start;
+  }
+  #tailDiscoveryPanel .tail-quote-inline .tail-review-actions .compact {
+    min-height: 38px;
+  }
+}
+
+
+/* Prevent login-guide action buttons from overflowing ultra-narrow viewports. */
+.login-guide-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 360px) {
+  #loginGuideBanner:not(.is-expanded) .login-guide-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  #loginGuideBanner:not(.is-expanded) .login-guide-actions .primary {
+    flex: 1 1 auto;
+  }
+}
+
+
+/* Final polish on result toolbar density and inline review actions. */
+#tailDiscoveryPanel .tail-result-tools > .tail-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+#tailDiscoveryPanel .tail-result-tools > .tail-control select {
+  width: auto;
+  min-width: 158px;
+  min-height: 34px;
+  margin: 0;
+  font-size: 12px;
+}
+
+#tailDiscoveryPanel #tailResultFilters > summary {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+#tailDiscoveryPanel .tail-quote-inline .tail-review-link {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(15, 118, 110, 0.35);
+  border-radius: 999px;
+  color: #0f766e;
+  font-weight: 650;
+  background: #f2faf7;
+  text-decoration: none;
+  line-height: 1.4;
+}
+
+#tailDiscoveryPanel .tail-query-editor > summary #tailQuerySummary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tailDiscoveryPanel .tail-query-editor > summary::after {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (min-width: 761px) {
+  #tailDiscoveryPanel #tailTaskContextDetails > summary {
+    white-space: nowrap;
+    gap: 8px;
+  }
+}

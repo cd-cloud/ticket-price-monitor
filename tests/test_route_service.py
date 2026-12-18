@@ -409,6 +409,41 @@ class RouteServiceTests(unittest.TestCase):
             self.assertTrue(service.delete_route_group(result["group_id"]))
             self.assertEqual([], service.list_routes())
 
+    def test_shift_expired_routes_preserves_duration_skips_future_and_dedupes(self) -> None:
+        from datetime import date, datetime, timedelta
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            raw["routes"] = [
+                {"origin": "SHA", "destination": "PEK", "departure_date": "2020-05-20"},
+                {"origin": "SHA", "destination": "PEK", "departure_date": "2020-05-21"},
+                {"origin": "PEK", "destination": "SIN", "departure_date": "2020-05-01", "return_date": "2020-05-04"},
+                {"origin": "CAN", "destination": "HGH", "departure_date": FUTURE_DATE},
+            ]
+            config_path.write_text(json.dumps(raw), encoding="utf-8")
+            service, _ = self.make_service(config_path)
+            rebound: list[tuple[list[str], str]] = []
+            service.rebind_snapshots = lambda keys, new_key: rebound.append((keys, new_key))
+
+            result = service.shift_expired_routes(days=30)
+            self.assertEqual(3, result["shifted"])
+            target = (date.today() + timedelta(days=30)).isoformat()
+            self.assertEqual(target, result["target_date"])
+
+            loaded = service.get_config().routes
+            route_keys = [r.route_key for r in loaded]
+            self.assertEqual(len(route_keys), len(set(route_keys)), "two expired SHA->PEK must dedupe after shifting to same date")
+            self.assertTrue(any(r.destination == "HGH" and r.departure_date == FUTURE_DATE for r in loaded))
+
+            round_trip = next(r for r in loaded if r.destination == "SIN")
+            self.assertEqual(target, round_trip.departure_date)
+            dep = datetime.strptime(round_trip.departure_date, "%Y-%m-%d").date()
+            ret = datetime.strptime(round_trip.return_date, "%Y-%m-%d").date()
+            self.assertEqual(3, (ret - dep).days, "round-trip duration must stay 3 nights")
+            self.assertTrue(rebound)
+
 
 if __name__ == "__main__":
     unittest.main()

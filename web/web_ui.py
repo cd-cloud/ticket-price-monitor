@@ -39,6 +39,16 @@ class EnabledPayload(BaseModel):
     enabled: StrictBool
 
 
+class PlatformEnabledPayload(BaseModel):
+    provider: StrictStr = Field(min_length=1, max_length=30)
+    enabled: StrictBool
+
+
+class ShiftExpiredPayload(BaseModel):
+    days: int = Field(default=30, ge=1, le=365)
+    group_id: StrictStr | None = Field(default=None, max_length=80)
+
+
 class BackupPayload(BaseModel):
     backup: StrictBool = False
 
@@ -249,6 +259,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict:
         return {"ok": True}
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Response:
+        return Response(status_code=204)
 
     @app.get("/api/experiments/airchina")
     async def airchina_experiments(limit: int = Query(20, ge=1, le=100)) -> dict:
@@ -692,6 +706,15 @@ def create_app(config_path: str | None = None) -> FastAPI:
         except KeyError:
             raise HTTPException(status_code=404, detail="Route group not found")
 
+    @app.post("/api/routes/shift-expired")
+    async def shift_expired_routes(payload: ShiftExpiredPayload) -> dict:
+        try:
+            return await asyncio.to_thread(service.shift_expired_routes, payload.days, payload.group_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ConfigConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
     @app.delete("/api/routes/{route_key:path}")
     async def delete_route(route_key: str) -> dict:
         try:
@@ -799,6 +822,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
     async def set_autostart(payload: EnabledPayload) -> dict:
         try:
             return {"autostart": await asyncio.to_thread(service.set_autostart, payload.enabled)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/settings/platforms")
+    async def set_platform_enabled(payload: PlatformEnabledPayload) -> dict:
+        try:
+            return {"platforms": await asyncio.to_thread(
+                service.set_provider_enabled, payload.provider, payload.enabled
+            )}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         except RuntimeError as exc:

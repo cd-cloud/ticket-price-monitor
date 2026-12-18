@@ -11,6 +11,7 @@ export const loginGuideState = {
   dismissedSignature: "",
   resolvedProvider: "",
   resolvedBlockedAt: "",
+  stepsExpanded: false,
 };
 
 export function isLoginBlockError(text) {
@@ -120,6 +121,9 @@ export function ensureLoginGuideBanner() {
       startProviderLogin(provider).catch((error) => {
         notifyComplete(error?.message || "打开登录窗口失败", { kind: "warning", durationMs: 4600 });
       });
+    } else if (action === "toggle-steps") {
+      loginGuideState.stepsExpanded = !loginGuideState.stepsExpanded;
+      renderLoginGuideBanner();
     } else if (action === "refresh") {
       fetchBrowserProfiles().then(() => {
         const guide = currentLoginGuide();
@@ -167,6 +171,7 @@ export function renderLoginGuideBanner() {
   const waiting = guide.mode === "waiting";
   banner.dataset.mode = guide.mode;
   banner.dataset.provider = guide.provider;
+  banner.classList.toggle("is-expanded", Boolean(loginGuideState.stepsExpanded));
   banner.hidden = false;
   const iconSvg = waiting
     ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
@@ -175,16 +180,19 @@ export function renderLoginGuideBanner() {
     <div class="login-guide-icon" aria-hidden="true">${iconSvg}</div>
     <div class="login-guide-body">
       <strong>${escapeHtml(guide.title)}</strong>
-      <p>${escapeHtml(guide.description)}</p>
-      ${waiting ? "" : `
-        <ol class="login-guide-steps">
-          <li><span>1</span>点击右侧「立即登录${escapeHtml(guide.label)}」</li>
-          <li><span>2</span>在新弹出的 Chrome 窗口扫码 / 短信登录</li>
-          <li><span>3</span>关闭该窗口，页面自动恢复</li>
-        </ol>
-      `}
+      <div class="login-guide-collapsible">
+        <p>${escapeHtml(guide.description)}</p>
+        ${waiting ? "" : `
+          <ol class="login-guide-steps">
+            <li><span>1</span>点击「立即登录${escapeHtml(guide.label)}」</li>
+            <li><span>2</span>在新弹出的 Chrome 窗口扫码 / 短信登录</li>
+            <li><span>3</span>关闭该窗口，页面自动恢复</li>
+          </ol>
+        `}
+      </div>
     </div>
     <div class="login-guide-actions">
+      ${waiting ? "" : `<button type="button" class="ghost compact login-guide-expand-btn" data-login-guide-action="toggle-steps" aria-expanded="${loginGuideState.stepsExpanded ? "true" : "false"}">${loginGuideState.stepsExpanded ? "收起步骤" : "操作步骤"}</button>`}
       ${waiting
         ? `<button type="button" class="primary compact" data-login-guide-action="refresh" data-provider="${escapeHtml(guide.provider)}">我已完成，刷新状态</button>
            <button type="button" class="ghost compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">重新打开窗口</button>`
@@ -364,6 +372,9 @@ export function renderBrowserProfiles(data) {
 
 export function profileStateInfo(item) {
   const profile = item.chrome_profile || {};
+  if (item.login_state === "disabled" || item.chrome_enabled === false) {
+    return { label: "平台未启用", tone: "idle", locked: false };
+  }
   if (profile.locked || item.login_state === "locked") {
     return { label: "Chrome 打开中（请先关闭窗口）", tone: "warn", locked: true };
   }
@@ -401,6 +412,7 @@ export function renderBrowserProfileCard(item) {
         <span class="profile-status ${info.tone}">${escapeHtml(info.label)}</span>
       </div>
       ${activityHtml}
+      ${item.login_state === "disabled" ? '<p class="muted profile-open-guide">该平台当前已停用，可在「设置 → 查询平台启用」中开启。</p>' : ""}
       ${info.locked ? `<p class="profile-open-guide">Chrome 窗口仍在打开：请在该窗口完成登录后正常关闭窗口，页面会自动检测并更新状态。</p>` : ""}
       <div class="profile-actions">
         <button class="primary compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">登录 / 打开浏览器</button>

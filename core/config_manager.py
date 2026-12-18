@@ -524,6 +524,33 @@ class ConfigManager:
                 self._config_cache = None
                 return self.config_path
 
+    def update_provider_config(self, provider: str, updates: dict[str, Any]) -> Path:
+        with self.lock:
+            with interprocess_lock(self._config_lock_path):
+                if not self.config_path.exists():
+                    raise FileNotFoundError(f"Missing config file: {self.config_path}.")
+                raw, current_fingerprint = _read_json_with_fingerprint(self.config_path)
+                if (
+                    self._loaded_fingerprint is not None
+                    and current_fingerprint != self._loaded_fingerprint
+                ):
+                    self._config_cache = None
+                    raise ConfigConflictError("Config changed in another process; reload and retry the update.")
+                providers = raw.get("providers") if isinstance(raw.get("providers"), dict) else {}
+                entry = providers.get(provider) if isinstance(providers.get(provider), dict) else None
+                if entry is None:
+                    example_path = ROOT / "config.example.json"
+                    example = _read_json(example_path).get("providers", {}) if example_path.exists() else {}
+                    entry = dict(example.get(provider) or {})
+                entry.update(updates)
+                providers[provider] = entry
+                raw["providers"] = providers
+                encoded = json.dumps(raw, ensure_ascii=False, indent=2).encode("utf-8")
+                _atomic_write_bytes(self.config_path, encoded, mode=0o600)
+                self._loaded_fingerprint = hashlib.sha256(encoded).hexdigest()
+                self._config_cache = None
+                return self.config_path
+
     @staticmethod
     def _validate_route_providers(routes: list[RouteQuery], providers: dict[str, ProviderConfig]) -> None:
         configured = set(providers)

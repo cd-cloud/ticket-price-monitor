@@ -437,6 +437,8 @@ import { confirmAction } from "./app/common.js";
       results.appendChild(box);
     }
     const session = job.session_evidence;
+    const entry = job.entry_evidence || report.entry_evidence;
+    const entryDetails = diagnosticDetails("session-entry", "会话与表单排障详情", diagnosticOpen.has("session-entry"));
     if (session) {
       const p = document.createElement("p");
       const states = {opening:"正在打开", in_use:"任务使用中", retained:"任务结束时保留",
@@ -449,13 +451,13 @@ import { confirmAction } from "./app/common.js";
         access_validated:"访问状态可复用", manual_session_prepared:"人工准备登录态",
       };
       p.textContent = `会话记录：${sessionLabels[session.mode] || "未知模式"} · ${session.reused ? "本次已复用" : "本次新建"} · ${reasons[session.reason] || (session.retention_reason ? "已保留会话" : "原因未知")} · ${states[session.state] || "状态未知"}${session.use_number ? ` · 本会话第 ${session.use_number} 次任务` : ""}${session.retention_reason ? ` · 保留原因：${retentionLabels[session.retention_reason] || session.retention_reason}` : ""}。这是任务记录，不保证浏览器目前仍打开，也不代表验证状态或票价有效。`;
-      results.appendChild(p);
+      entryDetails.appendChild(p);
     }
-    const entry = job.entry_evidence || report.entry_evidence;
     if (entry) {
       const summary = document.createElement("p");
       summary.textContent = `表单入口：${entry.result_page_observed ? "已到达预期结果页（非查价成功）" : entry.submit_attempted ? "已尝试提交，未确认到达结果页；不会重提" : "尚未提交"} · 阶段：${entryStages[entry.stage] || entry.stage} · 原因：${entryReasons[entry.reason] || entry.reason}${entry.failed_stage ? ` · 停止于：${entryStages[entry.failed_stage] || entry.failed_stage}` : ""}`;
       results.appendChild(summary);
+      entryDetails.appendChild(summary.cloneNode(true));
       if (entry.airport_step) {
         const steps = {locating_input:"定位输入框", opening_picker:"展开机场选择器",
           waiting_picker:"等待机场选择器就绪", filling_input:"填写机场码",
@@ -466,25 +468,26 @@ import { confirmAction } from "./app/common.js";
         const count = v => Number.isInteger(v) && v >= 0 ? String(v) : "未知";
         const p = document.createElement("p");
         p.textContent = `机场诊断：${a.side === "origin" ? "出发" : a.side === "destination" ? "到达" : "未知"} · 最后步骤：${steps[entry.airport_step] || "未知"}；最近采样步骤：${steps[a.step] || "未知"}。输入等于目标机场码：${bool(a.input_matches)}；焦点在输入框：${bool(a.input_focused)}；可编辑：${bool(a.input_enabled)}；已选中目标：${bool(a.selected_matches)}。候选（容器内/整页）：${count(a.scoped_candidates)}/${count(a.page_candidates)}；精确匹配：${count(a.scoped_exact)}/${count(a.page_exact)}。计数截断：${bool(a.counts_capped)}；验证提示：${bool(a.verification)}；访问限制：${bool(a.blocked)}；弹窗：${bool(a.dialog_present)}。仅统计已知结构，整页匹配仅用于诊断，不扩大点击范围。`;
-        results.appendChild(p);
+        entryDetails.appendChild(p);
         const readiness = document.createElement("p");
         readiness.textContent = `机场控件就绪诊断：匹配容器 ${count(a.root_count)} 个；可见输入框 ${count(a.input_count)} 个；选择器已展开且有候选数据：${bool(a.picker_ready)}。只观察页面公开控件，不读取内部状态。`;
-        results.appendChild(readiness);
+        entryDetails.appendChild(readiness);
       }
       if (entry.mode === "results") {
         const detail = document.createElement("p");
         const signals = {loading_visible:"出现加载提示", previous_rows_cleared:"旧列表已清空"};
         detail.textContent = `结果页续查：旧列表校验${entry.baseline_validated ? "通过（仅作基线）" : "未通过"}；${entry.refresh_observed ? signals[entry.refresh_signal] || "已观察刷新" : "未观察到刷新"}。未调用回首页或刷新；官网自身是否更换文档参见生命周期记录。`;
-        results.appendChild(detail);
+        entryDetails.appendChild(detail);
       }
       const checkNames = {one_way:"单程", origin:"出发机场", destination:"到达机场", departure_date:"日期",
         passengers:"普通 1 成人", special_passengers:"无特殊乘客", overlays_closed:"选择控件已关闭", submit:"查询按钮"};
       if (Object.keys(entry.checks || {}).length) {
         const checks = document.createElement("p");
         checks.textContent = `提交前核对：${Object.entries(entry.checks).map(([k,v]) => `${checkNames[k] || k} ${v === true ? "✓" : "未通过"}`).join("；")}。`;
-        results.appendChild(checks);
+        entryDetails.appendChild(checks);
       }
     }
+    if (entryDetails.childElementCount > 1) results.appendChild(entryDetails);
     const evidence = report.wait_evidence || job.diagnostics;
     if (evidence && Object.hasOwn(evidence, "last_observation")) {
       const box = diagnosticDetails("reading", "读取诊断（最近采样，不代表当前官网状态）", diagnosticOpen.has("reading"));

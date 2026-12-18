@@ -76,6 +76,7 @@ export function formatAutoQueryStatus(item) {
 }
 
 export function taskMatchesView(task) {
+  if (dashboardState.activeTaskView === "expired") return Boolean(task.is_expired);
   if (dashboardState.activeTaskView === "auto") return Boolean(task.auto_query_enabled) && !task.is_expired;
   if (dashboardState.activeTaskView === "multi_city") return task.route_type === "multi_city";
   if (dashboardState.activeTaskView === "unqueried") return !task.latest_price && !task.stale_latest_price && !task.is_expired;
@@ -683,6 +684,7 @@ export function ensureTaskViewTabs() {
   tabs.innerHTML = `
     <button type="button" data-task-view="all">全部</button>
     <button type="button" data-task-view="auto">自动查询</button>
+    <button type="button" data-task-view="expired">已过期</button>
     <button type="button" data-task-view="multi_city">多程</button>
     <button type="button" data-task-view="unqueried">未查询</button>
   `;
@@ -697,6 +699,61 @@ export function ensureTaskViewTabs() {
   });
 }
 
+export function renderExpiredShiftBar(tasks = []) {
+  if (typeof document === "undefined") return;
+  let bar = document.getElementById("expiredShiftBar");
+  if (!bar) {
+    const anchor = document.getElementById("loginGuideBanner") || document.getElementById("workspaceTabs");
+    if (!anchor) return;
+    bar = document.createElement("div");
+    bar.id = "expiredShiftBar";
+    bar.className = "expired-shift-bar";
+    bar.hidden = true;
+    anchor.insertAdjacentElement("afterend", bar);
+    bar.addEventListener("click", (event) => {
+      const btn = event.target.closest?.("button[data-shift-expired]");
+      if (!btn || btn.disabled) return;
+      shiftExpiredDates(Number(btn.dataset.shiftExpired), bar).catch(() => {});
+    });
+  }
+  const expiredCount = tasks.filter((task) => task.is_expired).length;
+  bar.hidden = expiredCount === 0;
+  if (!expiredCount) { bar.innerHTML = ""; bar.dataset.signature = ""; return; }
+  const signature = `expired-${expiredCount}`;
+  if (bar.dataset.signature === signature) return;
+  bar.dataset.signature = signature;
+  bar.innerHTML = `
+    <div class="expired-shift-info">
+      <strong>${expiredCount} 项监控航线日期已过</strong>
+      <span>查询与自动监控已暂停；可一键顺延到未来日期出发（保持往返 / 多程天数间隔不变）。</span>
+    </div>
+    <div class="expired-shift-actions">
+      <button type="button" class="ghost compact" data-shift-expired="7">顺延至 7 天后</button>
+      <button type="button" class="primary compact" data-shift-expired="30">顺延至 30 天后</button>
+      <button type="button" class="ghost compact" data-shift-expired="60">顺延至 60 天后</button>
+    </div>
+  `;
+}
+
+export async function shiftExpiredDates(days, bar) {
+  const buttons = bar ? [...bar.querySelectorAll("button")] : [];
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    const response = await fetchApi("/api/routes/shift-expired", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ days }),
+    });
+    if (!response.ok) throw new Error(await responseErrorMessage(response, "顺延日期失败"));
+    const result = await response.json();
+    await fetchDashboard();
+    notifyComplete(result.shifted ? `已将 ${result.shifted} 条过期航线顺延至 ${result.target_date} 出发` : "没有需要顺延的过期航线");
+  } catch (error) {
+    notifyComplete(error?.message || "顺延日期失败", { kind: "warning", durationMs: 4600 });
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
 export function renderTaskViewTabs(tasks) {
   ensureTaskViewTabs();
   const tabs = document.getElementById("taskViewTabs");
@@ -704,6 +761,7 @@ export function renderTaskViewTabs(tasks) {
   const counts = {
     all: tasks.length,
     auto: tasks.filter((task) => task.auto_query_enabled).length,
+    expired: tasks.filter((task) => task.is_expired).length,
     multi_city: tasks.filter((task) => task.route_type === "multi_city").length,
     unqueried: tasks.filter((task) => !task.latest_price && !task.stale_latest_price && !task.is_expired).length,
   };
@@ -1375,6 +1433,7 @@ export function renderDashboard(data) {
   renderResultChangeSummary(data.run_feedback || {});
   renderRoutes(data.routes || []);
   renderLoginGuideBanner();
+  renderExpiredShiftBar(data.tasks || []);
   renderSessionHints(data.session_hints || []);
   updateWorkspaceTabs();
   const overviewDetails = document.getElementById("dashboardOverviewDetails");

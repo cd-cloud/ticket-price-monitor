@@ -482,11 +482,6 @@ class TailDiscoveryService:
                 def set_tail_call_budget(self, budget):
                     self._runner.call_budget = budget
 
-                async def query_tail_baseline(self, requested_provider: str, **kwargs: Any) -> dict[str, object] | None:
-                    if requested_provider != provider_name:
-                        raise RuntimeError(f"Unexpected provider {requested_provider!r}.")
-                    return await self._runner.query_baseline(**kwargs)
-
             yield DirectTailDiscoveryClient(self.config)
             return
 
