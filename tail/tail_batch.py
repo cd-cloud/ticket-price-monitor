@@ -34,7 +34,8 @@ class TailBatchRunner:
         self.repo = manager.repository
 
     async def run(self, payload, progress_callback=None, cancel_checker=None,
-                  verification_continue_checker=None, *, lease: ExecutionLease | None = None):
+                  verification_continue_checker=None, *, lease: ExecutionLease | None = None,
+                  cooldown_skip_checker=None):
         plans = payload.get("_batch_children")
         if not payload.get("_job_id") or not isinstance(plans, list) or len(plans) != 2:
             raise ValueError("联合查询需要通过 submit_tail_discovery 创建父任务。")
@@ -42,10 +43,10 @@ class TailBatchRunner:
         with admission_context as admission:
             if admission is None:
                 raise RuntimeError("已有查询正在运行，请稍后再试。")
-            return await self._run_admitted(payload, progress_callback, cancel_checker, verification_continue_checker)
+            return await self._run_admitted(payload, progress_callback, cancel_checker, verification_continue_checker, cooldown_skip_checker)
 
     async def _run_admitted(self, payload, progress_callback=None, cancel_checker=None,
-                            verification_continue_checker=None):
+                            verification_continue_checker=None, cooldown_skip_checker=None):
         plans = payload["_batch_children"]
         children = {}
 
@@ -115,6 +116,7 @@ class TailBatchRunner:
                     progress_callback=progress_callback_child,
                     cancel_checker=cancel_checker,
                     verification_continue_checker=verification_continue_checker if provider == "ctrip" else None,
+                    cooldown_skip_checker=(lambda name=provider: cooldown_skip_checker(name)) if cooldown_skip_checker else None,
                 )
                 report = result.get("report") or {}
                 status = ("cancelled" if result.get("cancelled") else "paused" if result.get("stop_reason")

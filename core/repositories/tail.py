@@ -138,6 +138,27 @@ class TailRepositoryMixin:
                     "UPDATE tail_discovery_results SET raw_payload=? WHERE id=?",
                     (json.dumps(sanitize_payload_urls(raw), ensure_ascii=False), recheck_result_id),
                 )
+                if ids:
+                    referencing = conn.execute(
+                        """
+                        SELECT c.job_id, c.destination, c.result_ids
+                        FROM tail_candidate_checkpoints AS c, json_each(c.result_ids) AS j
+                        WHERE CAST(j.value AS INTEGER) = ? AND c.job_id <> ?
+                        """,
+                        (recheck_result_id, root_job_id),
+                    ).fetchall()
+                    for ref_row in referencing:
+                        old_ids = json.loads(ref_row["result_ids"] or "[]")
+                        merged_ids: list[int] = []
+                        for item_id in old_ids:
+                            candidates = ids if int(item_id) == int(recheck_result_id) else [int(item_id)]
+                            for candidate_id in candidates:
+                                if candidate_id not in merged_ids:
+                                    merged_ids.append(candidate_id)
+                        conn.execute(
+                            "UPDATE tail_candidate_checkpoints SET result_ids=?, updated_at=? WHERE job_id=? AND destination=?",
+                            (json.dumps(merged_ids), self.now_iso(), ref_row["job_id"], ref_row["destination"]),
+                        )
             conn.execute(
                 """INSERT INTO tail_candidate_checkpoints
                    (job_id,destination,fingerprint,status,attempt,result_ids,updated_at)
@@ -798,6 +819,7 @@ class TailRepositoryMixin:
                 """
                 SELECT * FROM tail_discovery_jobs
                 WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._parent_job_id') ELSE NULL END IS NULL
+                  AND COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.mode') END, '') <> 'recheck'
                 ORDER BY updated_at DESC, created_at DESC, rowid DESC
                 LIMIT 1
                 """
@@ -810,6 +832,7 @@ class TailRepositoryMixin:
                 """
                 SELECT * FROM tail_discovery_jobs
                 WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._parent_job_id') ELSE NULL END IS NULL
+                  AND COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.mode') END, '') <> 'recheck'
                 ORDER BY updated_at DESC, created_at DESC, rowid DESC
                 LIMIT ?
                 """,

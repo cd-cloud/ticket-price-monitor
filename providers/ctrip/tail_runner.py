@@ -358,7 +358,9 @@ class CtripTailDiscoveryRunner:
                                     "query_generation": match.get("query_generation"),
                                     "candidate_sources": attempt.get("candidate_sources"),
                                     "loading_evidence": attempt.get("loading_evidence"),
-                                    "quote_terms": quote_terms("ctrip", passengers, self.app_config.default_currency),
+                                    "quote_terms": quote_terms("ctrip", passengers, self.app_config.default_currency,
+                                                                price_basis="per_person",
+                                                                priced_passengers=1 if passengers == 1 else None),
                                     "backend_attempts": attempt.get("backend_attempts", [f"{metadata.browser_backend}: ok"])},
                             })
                         attempt.update(status="matched", phase="matched", price=min(m["total_price"] for m in matches))

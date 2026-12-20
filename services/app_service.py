@@ -378,6 +378,9 @@ class FlightPriceApplication:
         self.refresh_config()
         return self.tail_discovery_manager.restart_job(job_id, mode)
 
+    def skip_tail_cooldown(self, job_id: str, provider: str | None = None) -> dict[str, Any]:
+        return self.tail_discovery_manager.skip_tail_cooldown(job_id, provider=provider)
+
     def recheck_tail_result(self, result_id: int) -> dict[str, Any]:
         self.refresh_config()
         return self.tail_discovery_manager.recheck_result(result_id)

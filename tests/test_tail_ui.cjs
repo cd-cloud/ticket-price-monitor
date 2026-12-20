@@ -75,10 +75,11 @@ async function ui() {
     getElementById: id => elements[id],
     querySelector: () => elements.candidates,
     querySelectorAll: () => [],
-    createElement: () => ({innerHTML: '', textContent: '', className: '', setAttribute() {}, appendChild() {}}),
+    createElement: () => ({innerHTML: '', textContent: '', className: '', setAttribute() {}, appendChild() {}, addEventListener() {}, classList: {toggle() {}}}),
+    body: {appendChild() {}},
     addEventListener() {},
   };
-  const windowStub = {innerHeight: 900, scrollBy() {}, addEventListener() {}};
+  const windowStub = {innerHeight: 900, scrollBy() {}, addEventListener() {}, setTimeout, clearTimeout};
   const localStorageStub = {getItem: () => null, setItem() {}};
   const fetchStub = async () => ({ok: true, status: 200, json: async () => ({}), text: async () => '{}'});
   const harness = await createEsmContext({
@@ -108,7 +109,7 @@ async function ui() {
   ctx.updateWorkspaceTabs = () => {};
   ctx.updateTailBusyControls = () => {};
   assignTailState(ctx, {tailResultView: 'history', tailResultsLoaded: true, tailSelectedJobId: 'job'});
-  return {ctx, elements};
+  return {ctx, elements, harness, documentStub};
 }
 
 function quote(extra={}) {
@@ -172,6 +173,144 @@ test('tail boot phase shows calm loading label instead of disconnect warning', a
   ctx.tailState.connection.booting = false;
   ctx.updateTailRunAction();
   assert.notEqual(elements.tailRunBtn.textContent, '读取状态中…');
+});
+
+test('single quote recheck stays inline without switching selected job or clearing other results', async () => {
+  const {ctx, elements} = await ui();
+  elements.tailJobSummary = {innerHTML: '', hidden: false};
+  elements.tailResults = {innerHTML: ''};
+  elements.tailListError = {textContent: '', hidden: true};
+  elements.tailActionError = {textContent: '', hidden: true};
+  elements.tailLoadMoreBtn = {disabled: false, hidden: true};
+  elements.tailPageNote = {textContent: ''};
+  elements.tailDateFilter = elements.tailDateFilter || {value: ''};
+  const q1 = quote({id: 11, itinerary_key: 'it-a', first_leg_key: 'CA1001', destination: 'CAN', price: 700});
+  const q2 = quote({id: 22, itinerary_key: 'it-b', first_leg_key: 'CA1003', destination: 'SZX', price: 720});
+  const q3 = quote({id: 33, itinerary_key: 'it-c', first_leg_key: 'CA1005', destination: 'HGH', price: 810});
+  ctx.tailState.results.view = 'current';
+  ctx.tailState.job.selectedId = 'job-main';
+  ctx.tailState.job.activeId = '';
+  ctx.tailState.job.selected = {job_id: 'job-main', status: 'finished', payload: {provider: 'feizhu'}};
+  ctx.tailState.results.items = [q1, q2, q3];
+  ctx.tailState.results.loaded = true;
+
+  const freshRechecked = quote({id: 99, itinerary_key: 'it-a', first_leg_key: 'CA1001', destination: 'CAN', price: 555});
+  const okJson = body => ({ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body)});
+  const originalFetch = globalThis.fetch;
+  let midFlightHtml = '';
+  let midFlightSubmitting = null;
+  ctx.fetch = globalThis.fetch = async (url, options = {}) => {
+    const u = String(url);
+    if (u.includes('/results/11/recheck')) {
+      return okJson({job_id: 'recheck-1', status: 'running'});
+    }
+    if (u.includes('/jobs/recheck-1')) {
+      if (!midFlightHtml) {
+        midFlightHtml = elements.tailResults.innerHTML;
+        midFlightSubmitting = ctx.tailState.connection.submitting;
+      }
+      return okJson({job_id: 'recheck-1', status: 'finished', payload: {provider: 'feizhu', mode: 'recheck'}});
+    }
+    if (u.includes('job_id=recheck-1')) return okJson({results: [freshRechecked], has_more: false, next_offset: 1});
+    if (u.includes('/api/tail-discovery/results')) return okJson({results: [{...q1, recheck_outcome: {status: 'found', result_ids: [99]}}, q2, q3], has_more: false, next_offset: 3});
+    return okJson({jobs: []});
+  };
+  try {
+    await ctx.startInlineTailRecheck('11');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(ctx.tailState.job.selectedId, 'job-main', 'selected job must stay unchanged after recheck');
+  assert.equal(ctx.tailState.job.activeId, '', 'inline recheck must not hijack global activeId');
+  assert.equal(midFlightSubmitting, false, 'inline recheck must not set global submitting flag');
+  assert.match(midFlightHtml, /复核中…/, 'rechecking card shows inline progress');
+  assert.ok((midFlightHtml.match(/data-tail-action="recheck"[^>]*disabled/g) || []).length >= 3, 'all recheck buttons disabled while one recheck runs');
+  assert.deepEqual(ctx.tailState.results.items.map(i => i.id), [99, 22, 33], 'rechecked quote replaces original in place');
+  assert.equal(elements.tailActionError.textContent, '', 'recheck must not report an error');
+  assert.equal(ctx.tailState.results.recheckingIds.size, 0);
+});
+
+test('cooldown countdown renders and invalid until never leaves an active timer', async () => {
+  const {ctx, elements} = await ui();
+  const until = new Date(Date.now() + 65000).toISOString();
+  elements.tailCooldownCountdown = {dataset: {until}, textContent: ''};
+  try {
+    ctx.syncCooldownTimer();
+    assert.ok(tailStateTimer(ctx) !== null, 'valid countdown starts interval');
+    assert.match(elements.tailCooldownCountdown.textContent, /^\d{2}:\d{2}$/);
+  } finally {
+    if (tailStateTimer(ctx)) clearInterval(tailStateTimer(ctx));
+    ctx.tailState.job.cooldownTimer = null;
+  }
+  elements.tailCooldownCountdown = {dataset: {until: 'not-a-date'}, textContent: ''};
+  ctx.syncCooldownTimer();
+  assert.equal(tailStateTimer(ctx), null, 'invalid until does not create interval');
+});
+
+function tailStateTimer(ctx) {
+  return ctx.tailState.job.cooldownTimer;
+}
+
+test('skip cooldown button stays enabled while job is running (real busy controls)', async () => {
+  const {ctx, elements, harness, documentStub} = await ui();
+  harness.resetOverride('app/tail_jobs.js', 'updateTailBusyControls');
+  ctx.updateTailRunAction = () => {};
+  elements.tailRunBtn = {disabled: false};
+  elements.tailQueryFields = {disabled: false};
+  elements.tailLoadTaskBtn = {disabled: false};
+  const skipButton = {dataset: {tailAction: 'skip-cooldown'}, disabled: true};
+  const resumeButton = {dataset: {tailAction: 'resume'}, disabled: false};
+  documentStub.querySelectorAll = selector => selector.includes("data-tail-action") ? [skipButton, resumeButton] : [];
+  ctx.tailState.job.activeId = 'running-job';
+  ctx.tailState.connection.submitting = false;
+  ctx.tailState.connection.unknown = false;
+  ctx.updateTailBusyControls();
+  assert.equal(skipButton.disabled, false, 'skip cooldown must be clickable during active cooling');
+  assert.equal(resumeButton.disabled, true, 'resume of other tasks stays disabled while busy');
+  ctx.tailState.connection.unknown = true;
+  ctx.updateTailBusyControls();
+  assert.equal(skipButton.disabled, true, 'skip cooldown disabled when connection unknown');
+});
+
+test('run button becomes continue-job when form matches a paused task with pending work', async () => {
+  const {ctx, elements} = await ui();
+  elements.tailRunBtn = {textContent: '', dataset: {}, classList: {toggle() {}}};
+  elements.tailRunHint = {textContent: ''};
+  for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value: ''};
+  elements.tailOriginInput.value = 'BJS'; elements.tailTransferInput.value = 'SHA';
+  elements.tailDateInput.value = '2027-06-20'; elements.tailProviderSelect.value = 'ctrip';
+  elements.tailCabinSelect.value = 'economy'; elements.tailPassengersInput.value = '1';
+  elements.tailSearchScopeInput.value = 'candidates'; elements.tailFilterScopeInput.value = 'first_leg';
+  ctx.tailState.form.touched = false;
+  ctx.tailState.connection.booting = false;
+  ctx.tailState.connection.submitting = false;
+  ctx.tailState.connection.unknown = false;
+  ctx.tailState.job.activeId = '';
+  ctx.tailState.job.selectedId = 'job-p';
+  const payload = {
+    provider: 'ctrip', origin: 'BJS', transfer: 'SHA', departure_date: '2027-06-20',
+    search_scope: 'candidates', cabin: 'economy', passengers: 1, filter_scope: 'first_leg',
+  };
+  ctx.tailState.job.selected = {job_id: 'job-p', status: 'paused', payload, progress: {queue: {items: [{destination: 'CAN', status: 'matched'}, {destination: 'SZX', status: 'pending'}]}}};
+  // Align payload fields with defaults produced by buildTailQueryPayload
+  ctx.tailState.job.selected.payload = ctx.buildTailQueryPayload();
+  ctx.updateTailRunAction();
+  assert.equal(elements.tailRunBtn.textContent, '继续此任务');
+});
+
+test('job picker labels include saved count and seconds so two tasks are distinguishable', async () => {
+  const {ctx, elements} = await ui();
+  elements.tailJobPicker = {innerHTML: '', value: ''};
+  ctx.tailState.job.items = [
+    {job_id: 'abc111', status: 'cancelled', created_at: '2026-12-18T23:40:10+08:00', payload: {origin: 'BJS', transfer: 'SHA', departure_date: '2027-06-20'}, progress: {saved: 2}},
+    {job_id: 'abc222', status: 'cancelled', created_at: '2026-12-18T23:40:48+08:00', payload: {origin: 'BJS', transfer: 'SHA', departure_date: '2027-06-20'}, progress: {saved: 9}},
+  ];
+  ctx.tailState.job.selected = null;
+  ctx.tailState.job.selectedId = '';
+  ctx.renderTailJobPicker();
+  assert.match(elements.tailJobPicker.innerHTML, /已存 2 条/);
+  assert.match(elements.tailJobPicker.innerHTML, /已存 9 条/);
+  assert.notEqual(elements.tailJobPicker.innerHTML.match(/<option[^>]*>(.*?)<\/option>/g)[0], elements.tailJobPicker.innerHTML.match(/<option[^>]*>(.*?)<\/option>/g)[1]);
 });
 
 test('open destination controls hide candidates and reset on unsupported platform',async()=>{
@@ -863,7 +1002,7 @@ test('query progress and task switching keep route identity clear between backgr
 
   // Draft notice names both the form route and the viewed result route.
   elements.tailOriginInput.value='CTU';elements.tailTransferInput.value='SHA';
-  elements.tailDateInput.value='2026-12-25';elements.tailProviderSelect.value='ctrip';
+  elements.tailDateInput.value='2099-12-25';elements.tailProviderSelect.value='ctrip';
   elements.tailCabinSelect.value='economy';elements.tailPassengersInput.value='1';
   ctx.tailState.form.touched=true;
   ctx.updateTailResultContext();
@@ -1086,6 +1225,45 @@ test('running polling refreshes saved results before task completion; quote fail
   ctx.pollTailDiscoveryJob('running',true);await timers[0].fn();
   assert.equal(resultCalls,1);assert.equal(ctx.tailState.job.activeId,'running');
   assert.equal(ctx.tailState.connection.unknown,false);assert.equal(timers.filter(t=>t.delay!==15000).length,2);
+});
+
+test('superseded poll tick cannot overwrite completion or schedule extra chains',async()=>{
+  const {ctx,elements}=await ui();elements.tailConnectionStatus={hidden:true,textContent:''};
+  const timers=[];let jobCalls=0,releaseFirst;
+  assignTailState(ctx,{activeTailJobId:'j1',activeTailJobTimer:null,tailSelectedJobId:'j1',tailResultView:'current',
+    tailPollFailures:0,tailConnectionUnknown:false,setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length},
+    clearTimeout:()=>{},renderTailJobProgress:()=>{},renderTailActiveRunBanner:()=>{},updateTailCancelButton:()=>{},
+    updateTailBusyControls:()=>{},fetchTailResults:async()=>{},fetchTailJobs:async()=>{},showTailError:()=>{}});
+  ctx.tailState.job.pollSeq=0;ctx.tailState.job.activeSnapshot=null;
+  ctx.fetch=async url=>{
+    if (String(url).includes('/jobs/j1')) {
+      jobCalls++;
+      if (jobCalls===1) return new Promise(r=>{releaseFirst=()=>r({ok:true,status:200,json:async()=>({job_id:'j1',status:'running',progress:{attempted:2}})})});
+      return {ok:true,status:200,json:async()=>({job_id:'j1',status:'finished',progress:{attempted:4}})};
+    }
+    return {ok:true,status:200,json:async()=>({jobs:[]})};
+  };
+  ctx.pollTailDiscoveryJob('j1',true);
+  const t1=timers.find(t=>t.delay===0);
+  const p1=t1.fn();
+  ctx.pollTailDiscoveryJob('j1',true);
+  const t2=timers.filter(t=>t.delay===0).pop();
+  await t2.fn();
+  assert.equal(ctx.tailState.job.activeId,'');
+  assert.equal(ctx.tailState.job.activeSnapshot,null);
+  releaseFirst();
+  await p1;
+  assert.equal(ctx.tailState.job.activeId,'');
+  assert.equal(ctx.tailState.job.activeSnapshot,null);
+  assert.equal(timers.filter(t=>t.delay===0||t.delay===3500).length,2,'stale tick must not schedule a third poll chain');
+});
+
+test('starting or resuming job polling never touches conditions editor open state', () => {
+  const src = fs.readFileSync(path.join(staticDir, 'app/tail_jobs.js'), 'utf8');
+  const start = src.indexOf('export function startTailJobPolling');
+  const end = src.indexOf('export async function handleTailJobAction', start);
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(src.slice(start, end), /tailQueryEditor/);
 });
 
 test('404 is distinguished from temporary disconnect and releases vanished job',async()=>{

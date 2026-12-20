@@ -94,6 +94,7 @@ export function renderTailOptionList(items, state = "") {
         <div class="tail-option-title">
           <span class="tail-option-dest-label">买到</span><strong>${escapeHtml(tailPlaceLabel(destination))}</strong>
           <span class="tail-option-ride">只坐 ${escapeHtml(rideRoute)}</span>
+          <span class="tail-option-date">${escapeHtml(first.departure_date || "日期未定")}</span>
           <span class="tail-status ${valid && fresh ? "verified" : "review"}">${valid ? (fresh ? "航段已核对" : "较早检索") : "航段待核实"}</span>
         </div>
         ${featured.length > 1 ? `<span class="muted tail-option-platform-count">${featured.length} 个平台有报价</span>` : ""}
@@ -109,26 +110,34 @@ export function renderTailOptionList(items, state = "") {
   }).join("");
 }
 
+export function tailShortTermsLabel(terms, item) {
+  terms = terms || {};
+  const basis = terms.price_basis === "per_person"
+    ? (Number(item.passengers || terms.requested_passengers || 1) > 1 ? `${Number(item.passengers || terms.requested_passengers)}人价` : "单人价")
+    : terms.price_basis === "party_total" ? "整单总价" : "";
+  const tax = terms.tax_included === true ? "含税" : terms.tax_included === false ? "不含税" : "税费未确认";
+  if (basis) return `${basis} · ${tax}`;
+  return terms.tax_included === true || terms.tax_included === false ? `${tax} · 人数以页面为准` : "计价口径以页面为准";
+}
+
 export function renderTailQuoteInline(item, index) {
   const key = escapeHtml(String(item.id || item.itinerary_key || `${item.destination}-${index}`));
   const reviewUrl = safeTailReviewUrl(item.review_url || item.search_url || item.raw_payload?.search_url || item.raw_payload?.url || "");
-  const valid = (item.validation?.status || item.raw_payload?.validation?.status) === "valid";
-  const fresh = tailQuoteFresh(item);
-  const status = valid ? "航段已核对 · 价格未复核" : "航段或报价待核实";
   const observedLabel = item.observed_at ? `检索 ${formatQueryTime(item.observed_at)}` : "检索时间未知";
-  const passengers = item.quote_terms?.requested_passengers || item.passengers;
-  const terms = `${{per_person:"每人", party_total:"全体乘客总价"}[item.quote_terms?.price_basis] || "每人/总价未确认"} · ${item.quote_terms?.tax_included === true ? "含税" : item.quote_terms?.tax_included === false ? "不含税" : "税费未确认"} · ${passengers ? `${passengers} 人` : "人数未知"}`;
-  return `<article class="tail-result-card tail-quote-inline" data-provider="${escapeHtml(item.provider || "unknown")}">
+  const terms = tailShortTermsLabel(item.quote_terms, item);
+  const isRechecking = Boolean(tailState.results.recheckingIds?.has(String(item.id)));
+  const recheckDisabled = isRechecking || Boolean(tailState.results.recheckingIds?.size);
+  return `<article class="tail-result-card tail-quote-inline ${isRechecking ? "is-rechecking" : ""}" data-provider="${escapeHtml(item.provider || "unknown")}">
     <div class="tail-quote-inline-main">
       <span class="tail-quote-provider">${escapeHtml(providerLabel(item.provider))}</span>
       <strong class="tail-quote-price">${escapeHtml(formatCurrencyAmount(item.currency, item.price))}</strong>
-      <small class="muted">${escapeHtml(terms)}${item.provider === "feizhu" ? " · 总价未核实" : ""}</small>
+      <small class="muted">${escapeHtml(terms)}</small>
     </div>
     <div class="tail-quote-inline-meta">
-      <small>${escapeHtml(status)} · ${escapeHtml(observedLabel)}</small>
+      <small>${isRechecking ? "复核中… · " : ""}${escapeHtml(observedLabel)}</small>
     </div>
     <div class="tail-review-actions">
-      ${item.id ? `<button type="button" class="ghost compact" data-tail-action="recheck" data-result-id="${key}" data-focus-key="recheck-${key}">重新查此行程</button>` : ""}
+      ${item.id ? `<button type="button" class="ghost compact" data-tail-action="recheck" data-result-id="${key}" data-focus-key="recheck-${key}" ${recheckDisabled ? "disabled" : ""}>${isRechecking ? "复核中…" : "重新查此行程"}</button>` : ""}
       ${reviewUrl ? `<a class="ghost compact tail-review-link" href="${escapeHtml(reviewUrl)}" target="_blank" rel="noopener noreferrer">去${escapeHtml(providerLabel(item.provider))}核实</a>` : ""}
     </div>
     ${item.recheck_outcome?.status === "failed" ? "<p class='tail-recheck-note'>最近复核失败，旧价待确认</p>" : ""}
@@ -137,8 +146,7 @@ export function renderTailQuoteInline(item, index) {
       <summary data-focus-key="quote-details-${key}">行程与票规详情</summary>
       <p>${escapeHtml(tailQuoteTermsLabel(item.quote_terms))}</p>
       ${item.search_metadata?.system_message ? `<p>平台提示：${escapeHtml(item.search_metadata.system_message)}</p>` : ""}
-      ${item.provider === "feizhu" ? `<p>平台 ${escapeHtml(item.quote_terms?.source_price_field || "ticketPrice")} · 整段总价未核实。</p>` : ""}
-      <p>出票、行李、票规与后续行程影响需自行复核。</p>
+      ${item.quote_terms?.source_price_field ? `<p>平台价格字段：${escapeHtml(item.quote_terms.source_price_field)}</p>` : ""}
       <div class="tail-leg-list">${renderTailLegList(item)}</div>
     </details>
   </article>`;
@@ -299,16 +307,17 @@ export function renderTailResults(results) {
       let markup = "";
       if (freshItems.length) {
         const destCount = new Set(freshItems.map(item => item.destination).filter(Boolean)).size;
+        const hiddenCount = Math.max(0, results.length - visible.length);
         markup += `<section class="tail-state-section tail-option-list">
-          <h3 class="tail-list-heading">可选方案 <span>${destCount} 个尾段城市 · ${freshItems.length} 条平台报价</span></h3>
-          ${renderTailOptionList(freshItems)}
+          <h3 class="tail-list-heading">可选方案 <span>${destCount} 个尾段城市 · ${freshItems.length} 条平台报价${hiddenCount ? ` · 已去重/筛选 ${hiddenCount} 条` : ""}</span></h3>
+          ${tailState.results.view === "history" ? renderTailHistoryRouteGroups(freshItems) : renderTailOptionList(freshItems)}
         </section>`;
       }
       if (staleItems.length) {
         const open = !freshItems.length || document.getElementById("tailTrustInput")?.value === "stale" ? " open" : "";
         markup += `<details class="tail-state-section tail-stale-group" data-disclosure="stale-results"${open}>
           <summary data-focus-key="stale-results">较早检索的报价 <span>${staleItems.length} 条</span><small>检索时间较早，点击展开查看或重新查此行程</small></summary>
-          <div class="tail-stale-body">${renderTailOptionList(staleItems, "stale")}</div>
+          <div class="tail-stale-body">${tailState.results.view === "history" ? renderTailHistoryRouteGroups(staleItems) : renderTailOptionList(staleItems, "stale")}</div>
         </details>`;
       }
       replaceTailMarkup(container, markup);
@@ -316,6 +325,16 @@ export function renderTailResults(results) {
   }
   if (typeof updateTailBusyControls === "function") updateTailBusyControls();
   updateWorkspaceTabs();
+}
+
+export function renderTailHistoryRouteGroups(items) {
+  return groupTailResultsByRoute(items).flatMap(group => group.dateGroups.map(dateGroup => {
+    const routeLabel = `${tailPlaceLabel(group.origin)} → ${tailPlaceLabel(group.transfer)}`;
+    return `<section class="tail-history-route-block">
+      <h4 class="tail-history-route-title">${escapeHtml(routeLabel)} <small>${escapeHtml(dateGroup.date)}</small></h4>
+      ${renderTailOptionList(dateGroup.items)}
+    </section>`;
+  })).join("");
 }
 
 export function groupTailResultsByRoute(results) {

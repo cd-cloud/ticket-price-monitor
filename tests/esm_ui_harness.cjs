@@ -131,18 +131,20 @@ async function createEsmContext(globals = {}, modules = DEFAULT_MODULES) {
 
   const sandbox = {
     URL, URLSearchParams, Date, AbortController, Intl, JSON, Number, String, Boolean, Array, Set, Map,
-    console, setTimeout, clearTimeout,
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
     ...globals,
   };
+  const holdersByName = new Map();
   for (const [name, value] of Object.entries(namespace)) {
     if (typeof value === 'function') {
-      let current = value;
+      const holder = { fn: value, original: value };
+      holdersByName.set(name, holder);
       Object.defineProperty(sandbox, name, {
         configurable: true,
         enumerable: true,
-        get: () => current,
+        get: () => holder.fn,
         set(next) {
-          current = next;
+          holder.fn = next;
           const rel = ownerByName.get(name);
           if (!caseOverrides.has(rel)) caseOverrides.set(rel, {});
           caseOverrides.get(rel)[name] = next;
@@ -160,6 +162,11 @@ async function createEsmContext(globals = {}, modules = DEFAULT_MODULES) {
     setOverride(rel, name, fn) {
       if (!caseOverrides.has(rel)) caseOverrides.set(rel, {});
       caseOverrides.get(rel)[name] = fn;
+    },
+    resetOverride(rel, name) {
+      if (caseOverrides.has(rel)) delete caseOverrides.get(rel)[name];
+      const holder = holdersByName.get(name);
+      if (holder) holder.fn = holder.original;
     },
     cleanup() {
       overridesByCase.delete(caseId);

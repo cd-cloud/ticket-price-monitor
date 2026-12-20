@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import logging
 import random
 import math
@@ -59,14 +60,20 @@ class TailDiscoveryService:
         self.safe_batch_size = safe_batch_size
 
     async def run(self, payload: dict[str, Any], progress_callback=None, cancel_checker=None,
-                  verification_continue_checker=None, *, lease: ExecutionLease | None = None) -> dict[str, Any]:
+                  verification_continue_checker=None, *, lease: ExecutionLease | None = None,
+                  cooldown_skip_checker=None) -> dict[str, Any]:
         request = normalize_tail_discovery_request(payload)
         with self.coordinator.admit("tail_discovery", lease=lease) as admission:
             if admission is None:
                 raise RuntimeError("A query run is already in progress.")
-            return await self._run(request, payload, progress_callback, cancel_checker, verification_continue_checker)
+            run_kwargs = {}
+            if cooldown_skip_checker is not None:
+                parameters = inspect.signature(self._run).parameters
+                if "cooldown_skip_checker" in parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+                    run_kwargs["cooldown_skip_checker"] = cooldown_skip_checker
+            return await self._run(request, payload, progress_callback, cancel_checker, verification_continue_checker, **run_kwargs)
 
-    async def _run(self, request, payload, progress_callback, cancel_checker, verification_continue_checker):
+    async def _run(self, request, payload, progress_callback, cancel_checker, verification_continue_checker, *, cooldown_skip_checker=None):
         started = monotonic()
         deadline = started + request.max_minutes * 60 if request.max_minutes else math.inf
         job_id = str(payload.get("_job_id") or uuid.uuid4().hex)
@@ -402,10 +409,19 @@ class TailDiscoveryService:
                                         stop_reason = "candidate_budget"
                                         break
                                 cooldown = random.randint(5, 10) if provider == "feizhu" else random.randint(90, 180)
-                                publish(message=f"批次冷却 {cooldown} 秒，已完成结果已保存")
+                                cooldown_until = (datetime.now(timezone.utc) + timedelta(seconds=cooldown)).isoformat()
+                                publish(message=f"批次间防限流冷却 {cooldown} 秒，已完成结果已保存",
+                                        cooling=True, cooldown_seconds=cooldown, cooldown_until=cooldown_until)
+                                skipped = False
                                 while cooldown > 0 and not should_stop():
+                                    if cooldown_skip_checker and cooldown_skip_checker():
+                                        skipped = True
+                                        break
                                     await asyncio.sleep(min(1, cooldown))
                                     cooldown -= 1
+                                done_message = ("已跳过冷却，继续查询下一批" if skipped else
+                                                "冷却结束，继续查询下一批" if not should_stop() else "已结束冷却等待")
+                                publish(message=done_message, cooling=False, cooldown_until=None)
                 await bounded(execute())
         except asyncio.TimeoutError:
             stop_reason = "time_budget"

@@ -5368,6 +5368,17 @@ body:not([data-workspace="routes"]):not([data-workspace="tasks"]) #expiredShiftB
   border-radius: 6px;
 }
 
+#tailDiscoveryPanel .tail-option-date {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #0b5e57;
+  background: rgba(15, 118, 110, 0.08);
+  padding: 2px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
 #tailDiscoveryPanel .tail-option-prices {
   display: flex;
   flex-wrap: wrap;
@@ -5579,5 +5590,103 @@ body:not([data-workspace="routes"]):not([data-workspace="tasks"]) #expiredShiftB
   #tailDiscoveryPanel #tailTaskContextDetails > summary {
     white-space: nowrap;
     gap: 8px;
+  }
+}
+
+
+/* Cooldown countdown box and inline recheck / compact mobile quote cards. */
+.tail-cooldown-box {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  border-radius: 10px;
+  background: #f3faf7;
+}
+
+.tail-cooldown-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: 13px;
+  color: #0b5e57;
+}
+
+.tail-cooldown-row strong {
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+}
+
+.tail-cooldown-box small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tail-quote-provider {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#tailDiscoveryPanel .tail-quote-inline-main {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+#tailDiscoveryPanel .tail-quote-inline.is-rechecking {
+  background: rgba(15, 118, 110, 0.04);
+  border-radius: 8px;
+}
+
+.tail-history-route-block {
+  margin-bottom: 12px;
+}
+
+.tail-history-route-title {
+  margin: 8px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.tail-history-route-title small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  #tailDiscoveryPanel .tail-option-card {
+    padding: 8px 10px;
+    margin-bottom: 6px;
+  }
+  #tailDiscoveryPanel .tail-option-title {
+    gap: 3px 6px;
+    align-items: center;
+  }
+  #tailDiscoveryPanel .tail-option-title > strong {
+    font-size: 15px;
+  }
+  #tailDiscoveryPanel .tail-option-ride,
+  #tailDiscoveryPanel .tail-option-date {
+    font-size: 11px;
+    padding: 1px 6px;
+  }
+  #tailDiscoveryPanel .tail-option-title .tail-status {
+    font-size: 10px;
+    padding: 1px 6px;
+  }
+  #tailDiscoveryPanel .tail-option-legs-summary {
+    margin: 4px 0 6px;
+  }
+  #tailDiscoveryPanel .tail-option-legs-summary p {
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  #tailDiscoveryPanel .tail-quote-inline-main small {
+    flex-basis: 100%;
+    font-size: 11px;
   }
 }

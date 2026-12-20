@@ -504,6 +504,43 @@ class ExtraQuoteRegressionTests(unittest.TestCase):
             self.assertEqual("stale", public_quote_metadata(row)["freshness"])
             self.assertEqual("inconclusive", row["raw_payload"]["recheck_outcome"]["status"])
 
+    def test_found_recheck_repoints_original_checkpoint_to_fresh_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = PriceRepository(Path(tmp)/"test.db"); repo.initialize()
+            record = {"job_id":"job-main","queue_key":"q","origin":"BJS","transfer":"SHA","destination":"CAN",
+                      "departure_date":DATE,"cabin":"economy","status":"matched"}
+            old_ids = repo.checkpoint_tail_candidate(
+                root_job_id="job-main", fingerprint="q", attempt=record, results=[annotate_quote(quote(price=700))])
+            old_id = old_ids[0]
+            other_old_ids = repo.checkpoint_tail_candidate(
+                root_job_id="job-other", fingerprint="q2", attempt={**record, "job_id": "job-other"},
+                results=[annotate_quote(quote(price=700))])
+            import json as _json
+            with repo.connect() as conn:
+                conn.execute(
+                    "INSERT INTO tail_candidate_checkpoints (job_id,destination,fingerprint,status,attempt,result_ids,updated_at) VALUES (?,?,?,?,?,?,?)",
+                    ("job-sharing-old", "CAN", "q3", "matched", "{}", _json.dumps([old_id]), repo.now_iso()),
+                )
+
+            recheck_offer = annotate_quote(quote(price=555), rechecked=True)
+            new_ids = repo.checkpoint_tail_candidate(
+                root_job_id="recheck-job", fingerprint="qr",
+                attempt={**record, "job_id": "recheck-job"}, results=[recheck_offer], recheck_result_id=old_id)
+
+            self.assertEqual(1, len(new_ids))
+            self.assertNotEqual(old_id, new_ids[0])
+            main_rows = repo.fetch_tail_discovery_results(checkpoint_job_id="job-main")
+            self.assertEqual([new_ids[0]], [r["id"] for r in main_rows])
+            self.assertEqual("fresh", public_quote_metadata(main_rows[0])["freshness"])
+
+            old_row = repo.fetch_tail_result(old_id)
+            self.assertEqual("found", old_row["raw_payload"]["recheck_outcome"]["status"])
+            self.assertEqual(new_ids, old_row["raw_payload"]["recheck_outcome"]["result_ids"])
+            self.assertEqual("stale", public_quote_metadata(old_row)["freshness"])
+
+            self.assertEqual(other_old_ids, [r["id"] for r in repo.fetch_tail_discovery_results(checkpoint_job_id="job-other")])
+            self.assertEqual([new_ids[0]], [r["id"] for r in repo.fetch_tail_discovery_results(checkpoint_job_id="job-sharing-old")])
+
 
 class CliCancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_waits_for_child_exit(self):
