@@ -4,7 +4,7 @@ import { tailState } from "./store.js";
 import { AIRPORT_SUGGESTIONS, cabinLabel, escapeHtml, notifyComplete, confirmAction, normalizeCode } from "./common.js";
 import { formatDateInputValue } from "./route_form.js";
 import { formatQueryTime, providerLabel } from "./dashboard.js";
-import { tailGetJson, tailPostJob, tailBusy, updateTailBusyControls, selectTailJob, setTailResultView, pollTailDiscoveryJob, tailJobStatusLabel, updateTailCancelButton, fetchTailResults, renderTailHistoryJobs, loadTailHistoryJobResults, showTailError, startTailJobPolling, handleTailJobAction, renderTailActiveRunBanner } from "./tail_jobs.js";
+import { tailGetJson, tailPostJob, tailBusy, updateTailBusyControls, selectTailJob, setTailResultView, pollTailDiscoveryJob, tailJobStatusLabel, updateTailCancelButton, fetchTailResults, renderTailHistoryJobs, loadTailHistoryJobResults, showTailError, startTailJobPolling, handleTailJobAction, renderTailActiveRunBanner, startInlineTailRecheck } from "./tail_jobs.js";
 import { renderTailResults } from "./tail_results.js";
 export function tailFormFieldIds() {
   return ["tailOriginInput", "tailTransferInput", "tailDateInput", "tailProviderSelect",
@@ -197,6 +197,13 @@ export function tailDraftHasAnyValue() {
   return Boolean((origin?.value || "").trim() && (transfer?.value || "").trim() && (date?.value || "").trim());
 }
 
+export function tailJobCanResume(job) {
+  if (!job) return false;
+  const st = String(job.status || "");
+  if (!["paused", "interrupted", "cancelled", "partial"].includes(st)) return false;
+  return true;
+}
+
 export function updateTailRunAction() {
   const button = document.getElementById("tailRunBtn");
   const hint = document.getElementById("tailRunHint");
@@ -206,10 +213,12 @@ export function updateTailRunAction() {
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   const differs = Boolean(job && tailQueryDiffers(job.payload || {}, buildTailQueryPayload()));
   const edited = Boolean(differs && tailState.form.touched);
-  button.classList.toggle("primary", !job || differs);
-  button.classList.toggle("ghost", Boolean(job && !differs));
+  const canResume = Boolean(job && !busy && !tailState.connection.unknown && !booting && !differs && tailJobCanResume(job));
+  button.classList.toggle("primary", canResume || !job || differs);
+  button.classList.toggle("ghost", Boolean(job && !differs && !canResume));
   button.textContent = booting ? "读取状态中…" : busy ? "查询进行中" : !job ? "开始查询"
-    : !differs ? "使用表单条件重新查询" : edited ? "使用新条件查询" : "开始新查询";
+    : canResume ? "继续此任务"
+      : !differs ? "使用表单条件重新查询" : edited ? "使用新条件查询" : "开始新查询";
   const view = document.getElementById("tailViewResultsBtn");
   if (view) {
     const emphasize = !busy && tailState.results.items.length > 0
@@ -218,11 +227,21 @@ export function updateTailRunAction() {
     view.classList.toggle("ghost", !emphasize);
     view.textContent = "查看方案 ↓";
   }
+  if (typeof document !== "undefined") {
+    document.querySelectorAll("#tailJobSummary button[data-tail-action='resume']").forEach(btn => {
+      btn.classList.toggle("primary", !canResume);
+      btn.classList.toggle("ghost", canResume);
+    });
+    document.querySelectorAll("#tailJobSummary .tail-task-action-note").forEach(note => {
+      note.hidden = canResume;
+    });
+  }
   if (!hint) return;
   hint.textContent = booting ? "正在读取后台任务状态，稍候即可开始查询。"
     : tailState.connection.unknown
     ? "连接中断，后台状态待确认；请勿重复发起。"
     : busy ? "已完成的结果会逐步出现；停止查询会保留已保存结果。"
+      : canResume ? "沿用该任务已完成的进度继续查询剩余城市，不重复查询已完成项。"
       : !job ? "填写我要乘坐的行程后开始查询；条件只保存在本机。"
         : tailState.results.view === "history" ? "当前浏览历史方案；新查询使用上方表单条件，不改变历史结果。"
           : edited ? "将使用已修改的条件开始新查询；下方仍为原任务结果。"
@@ -805,6 +824,27 @@ export function ensureTailDiscoveryPanel() {
       await selectTailJob(targetId).catch(error => showTailError(error.message));
       return;
     }
+    if (action === "recheck") {
+      await startInlineTailRecheck(button.dataset.resultId);
+      return;
+    }
+    if (action === "skip-cooldown") {
+      const jobId = button.dataset.jobId || tailState.job.activeId;
+      if (!jobId) return;
+      button.disabled = true;
+      try {
+        const data = await tailPostJob(`/api/tail-discovery/jobs/${encodeURIComponent(jobId)}/skip-cooldown`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(button.dataset.provider ? { provider: button.dataset.provider } : {}),
+        });
+        notifyComplete(data.skip_ignored ? (data.skip_message || "冷却已结束，已刷新状态") : "已跳过冷却等待，继续查询下一批");
+      } catch (error) {
+        showTailError(error.message || "跳过冷却失败");
+      } finally {
+        if (tailState.job.activeId) pollTailDiscoveryJob(tailState.job.activeId, true);
+      }
+      return;
+    }
     if (action === "load-task") {
       if (!tailBusy()) loadSelectedTailJobConditions();
       return;
@@ -817,10 +857,7 @@ export function ensureTailDiscoveryPanel() {
     button.disabled = true;
     showTailError("");
     try {
-      if (action === "recheck") {
-        const data = await tailPostJob(`/api/tail-discovery/results/${encodeURIComponent(button.dataset.resultId)}/recheck`);
-        startTailJobPolling(data);
-      } else await handleTailJobAction(action, button.dataset.jobId);
+      await handleTailJobAction(action, button.dataset.jobId);
     } catch (error) { showTailError(error.message); }
     finally { button.disabled = Boolean(tailState.job.activeId); }
   });
@@ -829,7 +866,6 @@ export function ensureTailDiscoveryPanel() {
     button.addEventListener("click", () => applyTailQuickDate(button.dataset.tailQuickDate));
   });
   document.getElementById("tailCancelBtn").addEventListener("click", () => cancelActiveTailJob().catch(error => showTailError(error.message)));
-  document.querySelector("#tailQueryEditor > summary").addEventListener("click", () => { tailState.form.touched = true; });
   document.getElementById("tailRefreshBtn").addEventListener("click", () => fetchTailResults().catch(() => {}));
   document.getElementById("tailViewResultsBtn").addEventListener("click", () => {
     const heading = document.getElementById("tailResultsHeading");
@@ -1038,6 +1074,18 @@ export async function runTailDiscovery() {
   const button = document.getElementById("tailRunBtn");
   const cancelButton = document.getElementById("tailCancelBtn");
   if (tailBusy()) return;
+  const currentJob = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
+  if (currentJob && !tailQueryDiffers(currentJob.payload || {}, buildTailQueryPayload()) && tailJobCanResume(currentJob)) {
+    button.disabled = true;
+    try {
+      await handleTailJobAction("resume", currentJob.job_id);
+    } catch (error) {
+      showTailError(error.message || "继续任务失败");
+    } finally {
+      updateTailBusyControls();
+    }
+    return;
+  }
   showTailError("");
   button.disabled = true;
   tailState.connection.submitting = true;

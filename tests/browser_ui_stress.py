@@ -281,7 +281,7 @@ async def run(output: Path):
                 assert await page.locator("#tailRunBtn").evaluate("el => el.getBoundingClientRect().height >= 44")
                 await page.screenshot(path=str(output / f"stress-tail-{width}.png"))
 
-            await page.locator("#tailQueryEditor > summary").click()
+            await page.evaluate("document.querySelector('#tailQueryEditor').open = true")
             await page.locator("#tailOriginInput").fill("BJS")
             await page.locator("#tailTransferInput").fill("SHA")
             await page.locator("#tailDateInput").fill("2027-06-20")

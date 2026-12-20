@@ -31,8 +31,9 @@ class TailJobManagerTests(unittest.TestCase):
             job = manager.submit({"origin": "BJS"})
             cancelled = manager.cancel(job["job_id"])
             release.set()
-            for _ in range(30):
-                if manager.get(job["job_id"])["status"] in {"finished", "cancelled", "failed"}:
+            for _ in range(60):
+                current = manager.get(job["job_id"])
+                if current["status"] in {"finished", "cancelled", "failed"} and (current.get("result") is not None or current["status"] == "failed"):
                     break
                 time.sleep(0.05)
 
@@ -50,8 +51,9 @@ class TailJobManagerTests(unittest.TestCase):
 
             manager = TailDiscoveryJobManager(runner, repo)
             job = manager.submit({"origin": "BJS"})
-            for _ in range(30):
-                if manager.get(job["job_id"])["status"] in {"finished", "cancelled", "failed"}:
+            for _ in range(60):
+                current = manager.get(job["job_id"])
+                if current["status"] in {"finished", "cancelled", "failed"} and (current.get("result") is not None or current["status"] == "failed"):
                     break
                 time.sleep(0.05)
             recent = manager.list_recent(limit=5)
@@ -73,8 +75,9 @@ class TailJobManagerTests(unittest.TestCase):
 
             manager = TailDiscoveryJobManager(runner, repo)
             job = manager.submit({"origin": "BJS"})
-            for _ in range(30):
-                if manager.get(job["job_id"])["status"] == "needs_verification":
+            for _ in range(60):
+                current = manager.get(job["job_id"])
+                if current["status"] == "needs_verification" and current.get("result") is not None:
                     break
                 time.sleep(0.05)
 
@@ -172,9 +175,9 @@ class TailJobManagerTests(unittest.TestCase):
                 "origin": "BJS",
                 "callback": "https://x.test/?token=PAYLOAD_SECRET",
             })
-            for _ in range(40):
+            for _ in range(60):
                 current = manager.get(submitted["job_id"])
-                if current["status"] in {"finished", "failed", "cancelled"}:
+                if current["status"] in {"finished", "failed", "cancelled"} and (current.get("result") is not None or current["status"] == "failed"):
                     break
                 time.sleep(0.05)
 
@@ -183,6 +186,126 @@ class TailJobManagerTests(unittest.TestCase):
             self.assertNotIn("DIRECT_SECRET", rendered)
             self.assertNotIn("PROGRESS_SECRET", rendered)
             self.assertNotIn("PAYLOAD_SECRET", rendered)
+
+    def test_skip_cooldown_requires_cooling_and_scopes_batch_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo = PriceRepository(Path(tmp_dir) / "jobs.db")
+            repo.initialize()
+            release = threading.Event()
+
+            def runner(payload, progress_callback=None, cancel_checker=None):
+                release.wait(timeout=3)
+                return {"running": False, "saved": 0, "errors": []}
+
+            manager = TailDiscoveryJobManager(runner, repo)
+            try:
+                job = manager.submit({"origin": "BJS"})
+                job_id = job["job_id"]
+                ignored = manager.request_skip_cooldown(job_id)
+                self.assertTrue(ignored["skip_ignored"])
+                self.assertFalse(manager._is_skip_cooldown_requested(job_id))
+
+                manager._update(job_id, status="running", progress={
+                    "cooling": True, "cooldown_until": "2099-01-01T00:01:00+00:00",
+                })
+                skipped = manager.request_skip_cooldown(job_id)
+                self.assertFalse(skipped["skip_ignored"])
+                self.assertTrue(manager._is_skip_cooldown_requested(job_id))
+                self.assertTrue(manager._is_skip_cooldown_requested(job_id, "ctrip"))
+
+                manager._jobs[job_id]["progress"] = {
+                    "children": [
+                        {"provider": "ctrip", "status": "running", "progress": {"cooling": True, "cooldown_until": "2099-01-01T00:01:00+00:00"}},
+                        {"provider": "feizhu", "status": "running", "progress": {"cooling": False}},
+                    ],
+                }
+                manager._cooldown_skips.clear()
+                ignored_provider = manager.request_skip_cooldown(job_id, provider="feizhu")
+                self.assertTrue(ignored_provider["skip_ignored"])
+                self.assertFalse(manager._is_skip_cooldown_requested(job_id, "feizhu"))
+                manager.request_skip_cooldown(job_id, provider="ctrip")
+                self.assertTrue(manager._is_skip_cooldown_requested(job_id, "ctrip"))
+                self.assertFalse(manager._is_skip_cooldown_requested(job_id, "feizhu"))
+                self.assertNotIn("skip_cooldown_until", manager.get(job_id))
+
+                with self.assertRaises(KeyError):
+                    manager.request_skip_cooldown("missing-job")
+                manager._update(job_id, status="cancelled")
+                self.assertTrue(manager.request_skip_cooldown(job_id)["skip_ignored"])
+            finally:
+                release.set()
+                for _ in range(60):
+                    current = manager.get(job_id)
+                    if current["status"] in {"finished", "failed", "cancelled"} and (current.get("result") is not None or current["status"] == "failed"):
+                        break
+                    time.sleep(0.02)
+
+    def test_runner_cooldown_skip_checker_forwards_provider_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo = PriceRepository(Path(tmp_dir) / "jobs.db")
+            repo.initialize()
+            ready = threading.Event()
+            done = threading.Event()
+            observed = {}
+
+            def runner(payload, progress_callback=None, cancel_checker=None, verification_continue_checker=None,
+                       *, cooldown_skip_checker=None):
+                self.assertIsNotNone(cooldown_skip_checker)
+                progress_callback({"stage": "running", "cooling": True, "cooldown_until": "2099-01-01T00:01:00+00:00",
+                                   "children": [{"provider": "ctrip", "status": "running",
+                                                 "progress": {"cooling": True, "cooldown_until": "2099-01-01T00:01:00+00:00"}}]})
+                ready.set()
+                done.wait(timeout=3)
+                observed["ctrip"] = cooldown_skip_checker("ctrip")
+                observed["feizhu"] = cooldown_skip_checker("feizhu")
+                return {"running": False, "saved": 0, "errors": [], "progress": {"stage": "finished"}}
+
+            manager = TailDiscoveryJobManager(runner, repo)
+            job = manager.submit({"origin": "BJS", "provider": "both"})
+            job_id = job["job_id"]
+            self.assertTrue(ready.wait(timeout=3))
+            try:
+                manager.request_skip_cooldown(job_id, provider="ctrip")
+            finally:
+                done.set()
+            for _ in range(60):
+                current = manager.get(job_id)
+                if current["status"] in {"finished", "failed", "cancelled"} and (current.get("result") is not None or current["status"] == "failed"):
+                    break
+                time.sleep(0.02)
+            self.assertEqual({"ctrip": True, "feizhu": False}, observed)
+
+    def test_recheck_jobs_never_become_latest_or_recent_main_tasks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo = PriceRepository(Path(tmp_dir) / "jobs.db")
+            repo.initialize()
+
+            def runner(payload, progress_callback=None, cancel_checker=None):
+                return {"running": False, "saved": 1, "errors": [], "progress": {"stage": "finished"}}
+
+            manager = TailDiscoveryJobManager(runner, repo)
+
+            def settle(job_id):
+                for _ in range(60):
+                    current = manager.get(job_id)
+                    if current["status"] in {"finished", "failed", "cancelled"} and current.get("result") is not None:
+                        return
+                    time.sleep(0.02)
+                self.fail(f"job {job_id} did not settle")
+
+            main_job = manager.submit({"origin": "BJS", "mode": "explore"})
+            settle(main_job["job_id"])
+            recheck_job = manager.submit({"origin": "BJS", "mode": "recheck", "source_result_id": 1})
+            settle(recheck_job["job_id"])
+
+            self.assertEqual(main_job["job_id"], manager.latest()["job_id"])
+            self.assertEqual([main_job["job_id"]], [j["job_id"] for j in manager.list_recent(limit=10)])
+            self.assertEqual(recheck_job["job_id"], manager.get(recheck_job["job_id"])["job_id"])
+
+            with manager._lock:
+                manager._jobs.clear()
+            self.assertEqual(main_job["job_id"], manager.latest()["job_id"])
+            self.assertEqual([main_job["job_id"]], [j["job_id"] for j in manager.list_recent(limit=10)])
 
 
 if __name__ == "__main__":

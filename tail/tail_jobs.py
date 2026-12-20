@@ -1,6 +1,7 @@
 import logging
 import inspect
 import threading
+import time
 import uuid
 from copy import deepcopy
 from collections import Counter
@@ -75,6 +76,7 @@ class TailDiscoveryJobManager:
         self._repository = repository
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._cooldown_skips: dict[str, tuple[float, str]] = {}
 
     @staticmethod
     def _safe_job(job: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -135,14 +137,15 @@ class TailDiscoveryJobManager:
 
     def latest(self) -> dict[str, Any] | None:
         with self._lock:
-            if not self._jobs:
+            main_jobs = [job for job in self._jobs.values() if (job.get("payload") or {}).get("mode") != "recheck"]
+            if not main_jobs:
                 return self._safe_job(
                     self._normalize_persisted_job(self._repository.latest_tail_discovery_job())
                 )
             # Timestamps have one-second precision. A retry/dual submission in
             # the same second must not restore an older completed task and
             # unlock the UI while the new parent is still active.
-            _, latest_job = max(enumerate(self._jobs.values()), key=lambda pair: (
+            _, latest_job = max(enumerate(main_jobs), key=lambda pair: (
                 pair[1].get("status") in {"queued", "running", "needs_verification", "cancelling"},
                 str(pair[1].get("created_at") or ""), pair[0],
             ))
@@ -154,9 +157,13 @@ class TailDiscoveryJobManager:
             for item in self._repository.fetch_tail_discovery_jobs(limit=limit)
         ]
         with self._lock:
-            merged = {str(item.get("job_id")): item for item in persisted if item.get("job_id")}
+            merged = {
+                str(item.get("job_id")): item for item in persisted
+                if item.get("job_id") and (item.get("payload") or {}).get("mode") != "recheck"
+            }
             for job in self._jobs.values():
-                merged[str(job.get("job_id"))] = dict(job)
+                if (job.get("payload") or {}).get("mode") != "recheck":
+                    merged[str(job.get("job_id"))] = dict(job)
         items = sorted(
             merged.values(),
             key=lambda item: str(item.get("updated_at") or item.get("created_at") or ""),
@@ -203,6 +210,34 @@ class TailDiscoveryJobManager:
             job["updated_at"] = now_iso()
             self._persist(job)
             return self._safe_job(job)
+
+    def request_skip_cooldown(self, job_id: str, provider: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                raise KeyError(job_id)
+            if job.get("status") not in {"queued", "running"}:
+                return {**self._safe_job(job), "skip_ignored": True, "skip_message": "任务已结束或正在停止，无需跳过冷却。"}
+            progress = job.get("progress") or {}
+            children = progress.get("children") or (job.get("result") or {}).get("children") or []
+            target_provider = str(provider or "").strip()
+            if children:
+                matching = [c for c in children if not target_provider or c.get("provider") == target_provider]
+                cooling_rows = [
+                    c for c in matching
+                    if c.get("status") == "running"
+                    and (c.get("progress") or {}).get("cooling")
+                    and (c.get("progress") or {}).get("cooldown_until")
+                ]
+                if not cooling_rows:
+                    return {**self._safe_job(job), "skip_ignored": True, "skip_message": "冷却刚好结束，正在继续查询。"}
+                scoped_provider = str(cooling_rows[0].get("provider") or target_provider)
+            else:
+                if not (progress.get("cooling") and progress.get("cooldown_until")):
+                    return {**self._safe_job(job), "skip_ignored": True, "skip_message": "冷却刚好结束，正在继续查询。"}
+                scoped_provider = ""
+            self._cooldown_skips[job_id] = (time.monotonic() + 3.0, scoped_provider)
+            return {**self._safe_job(job), "skip_ignored": False}
 
     @staticmethod
     def _normalize_persisted_job(job: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -299,6 +334,19 @@ class TailDiscoveryJobManager:
             self._persist(job)
             return True
 
+    def _is_skip_cooldown_requested(self, job_id: str, provider: str | None = None) -> bool:
+        with self._lock:
+            entry = self._cooldown_skips.get(job_id)
+            if not entry:
+                return False
+            expires_at, scoped_provider = entry
+            if time.monotonic() >= expires_at:
+                self._cooldown_skips.pop(job_id, None)
+                return False
+            if scoped_provider and provider and scoped_provider != provider:
+                return False
+            return True
+
     def _run_job(self, job_id: str, payload: dict[str, Any], lease: ExecutionLease | None = None) -> None:
         self._update(
             job_id,
@@ -333,11 +381,11 @@ class TailDiscoveryJobManager:
                     if item.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
                 ]
                 max_args = 4 if accepts_varargs else len(positional)
-                if lease is not None and (
-                    "lease" in signature.parameters
-                    or any(item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters)
-                ):
+                has_var_kw = any(item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters)
+                if lease is not None and ("lease" in signature.parameters or has_var_kw):
                     runner_kwargs["lease"] = lease
+                if "cooldown_skip_checker" in signature.parameters or has_var_kw:
+                    runner_kwargs["cooldown_skip_checker"] = lambda provider=None: self._is_skip_cooldown_requested(job_id, provider)
             except Exception:
                 max_args = 4
             result = self._runner(*runner_args[:max_args], **runner_kwargs)

@@ -3,9 +3,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from services.app_service import FlightPriceApplication
 from web.web_ui import create_app
 
 
@@ -352,3 +354,27 @@ class TailApiValidationTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             submitted = submit.call_args.args[0]
             self.assertEqual(normalize_tail_discovery_request(submitted).candidates, [OPEN_DESTINATION])
+
+    def test_skip_tail_cooldown_route_maps_errors_and_provider(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+
+            def fake_skip(self, job_id, provider=None):
+                if job_id == "missing":
+                    raise KeyError(job_id)
+                if job_id == "idle":
+                    return {"job_id": job_id, "skip_ignored": True}
+                return {"job_id": job_id, "provider": provider, "skip_ignored": False}
+
+            with TestClient(create_app(str(config_path))) as client, \
+                 patch.object(FlightPriceApplication, "skip_tail_cooldown", fake_skip):
+                missing = client.post("/api/tail-discovery/jobs/missing/skip-cooldown", json={})
+                idle = client.post("/api/tail-discovery/jobs/idle/skip-cooldown", json={})
+                ok = client.post("/api/tail-discovery/jobs/j1/skip-cooldown", json={"provider": "ctrip"})
+
+            self.assertEqual(missing.status_code, 404)
+            self.assertEqual(idle.status_code, 200)
+            self.assertTrue(idle.json()["skip_ignored"])
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json(), {"job_id": "j1", "provider": "ctrip", "skip_ignored": False})

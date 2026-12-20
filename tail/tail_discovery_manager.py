@@ -51,6 +51,7 @@ class TailDiscoveryManager:
         verification_continue_checker: Callable[[], bool] | None = None,
         *,
         lease: ExecutionLease | None = None,
+        cooldown_skip_checker: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         return self.run_tail_discovery_blocking(
             payload,
@@ -58,6 +59,7 @@ class TailDiscoveryManager:
             cancel_checker=cancel_checker,
             verification_continue_checker=verification_continue_checker,
             lease=lease,
+            cooldown_skip_checker=cooldown_skip_checker,
         )
 
     def refresh_config(self, config: AppConfig) -> None:
@@ -78,6 +80,7 @@ class TailDiscoveryManager:
         verification_continue_checker: Callable[[], bool] | None = None,
         *,
         lease: ExecutionLease | None = None,
+        cooldown_skip_checker: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         service = TailBatchRunner(self) if payload.get("provider") == "both" else self.make_service()
         summary = await service.run(
@@ -86,6 +89,7 @@ class TailDiscoveryManager:
             cancel_checker=cancel_checker,
             verification_continue_checker=verification_continue_checker,
             lease=lease,
+            cooldown_skip_checker=cooldown_skip_checker,
         )
         if not summary.get("running") and self.on_finished:
             self.on_finished(int(summary.get("saved", 0) or 0), list(summary.get("errors") or []))
@@ -99,6 +103,7 @@ class TailDiscoveryManager:
         verification_continue_checker: Callable[[], bool] | None = None,
         *,
         lease: ExecutionLease | None = None,
+        cooldown_skip_checker: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         return asyncio.run(
             self.run_tail_discovery(
@@ -107,8 +112,12 @@ class TailDiscoveryManager:
                 cancel_checker=cancel_checker,
                 verification_continue_checker=verification_continue_checker,
                 lease=lease,
+                cooldown_skip_checker=cooldown_skip_checker,
             )
         )
+
+    def skip_tail_cooldown(self, job_id: str, provider: str | None = None) -> dict[str, Any]:
+        return self.job_manager.request_skip_cooldown(job_id, provider=provider)
 
     def submit_tail_discovery(self, payload: dict[str, Any]) -> dict[str, Any]:
         payload = {key: value for key, value in payload.items() if not key.startswith("_")}

@@ -6,7 +6,7 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from core.data_storage import PriceRepository
 from tail.tail_discovery_service import TailDiscoveryService, apply_tail_baseline, negative_cache_signature
@@ -323,6 +323,107 @@ class TailDiscoveryServiceTests(unittest.TestCase):
         self.assertEqual("pending", queue_items[0]["status"])
         self.assertEqual("cancelled_before_query", queue_items[0]["last_phase"])
         self.assertEqual("retryable_failed", queue_items[1]["status"])
+
+    def _make_service(self, tmp_dir: str) -> TailDiscoveryService:
+        repository = PriceRepository(Path(tmp_dir) / "tail.db")
+        repository.initialize()
+        return TailDiscoveryService(
+            config=SimpleNamespace(
+                providers={"ctrip": SimpleNamespace(enabled=True)},
+                default_currency="CNY",
+            ),
+            config_manager=SimpleNamespace(load_credentials=lambda allow_missing=True: {}),
+            repository=repository,
+            run_lock=threading.Lock(),
+            queue_file=Path(tmp_dir) / "queue.json",
+            safe_batch_size=1,
+        )
+
+    def test_cooldown_skip_checker_skips_wait_without_cancelling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service = self._make_service(tmp_dir)
+            batches = []
+            progress_events = []
+            checks = iter([False, True])
+
+            class Automation:
+                async def discover_tail_routes(self, provider_name, **kwargs):
+                    candidates = list(kwargs["candidates"])
+                    batches.append(candidates)
+                    return {
+                        "results": [], "errors": [],
+                        "attempts": [{"destination": candidates[0], "status": "no_match",
+                                      "phase": "batch", "method": "fake", "error": None}],
+                    }
+
+            @asynccontextmanager
+            async def fake_client(provider_name, overrides):
+                yield Automation()
+
+            sleep_mock = AsyncMock()
+            with patch.object(service, "_tail_discovery_client", fake_client), \
+                 patch("tail.tail_discovery_service.random.randint", return_value=120), \
+                 patch("asyncio.sleep", sleep_mock):
+                result = asyncio.run(service.run(
+                    {
+                        "provider": "ctrip", "origin": "BJS", "transfer": "SHA",
+                        "departure_date": "2099-01-01", "cabin": "economy",
+                        "candidates": ["CAN", "SZX"], "search_scope": "candidates",
+                        "max_candidates": 0, "max_provider_calls": 0,
+                    },
+                    progress_callback=lambda progress: progress_events.append(dict(progress)),
+                    cooldown_skip_checker=lambda: next(checks),
+                ))
+
+            self.assertFalse(result["cancelled"])
+            self.assertNotEqual(result["stop_reason"], "cancelled")
+            self.assertEqual(batches, [["CAN"], ["SZX"]])
+            self.assertEqual(sleep_mock.await_count, 1)
+            cooling_on = [e for e in progress_events if e.get("cooling")]
+            cooling_off = [e for e in progress_events if e.get("cooling") is False]
+            self.assertTrue(cooling_on and cooling_on[0].get("cooldown_until"))
+            self.assertTrue(cooling_off and cooling_off[-1].get("message") == "已跳过冷却，继续查询下一批")
+
+    def test_cooldown_full_wait_completes_and_clears_cooling_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service = self._make_service(tmp_dir)
+            batches = []
+            progress_events = []
+
+            class Automation:
+                async def discover_tail_routes(self, provider_name, **kwargs):
+                    candidates = list(kwargs["candidates"])
+                    batches.append(candidates)
+                    return {
+                        "results": [], "errors": [],
+                        "attempts": [{"destination": candidates[0], "status": "no_match",
+                                      "phase": "batch", "method": "fake", "error": None}],
+                    }
+
+            @asynccontextmanager
+            async def fake_client(provider_name, overrides):
+                yield Automation()
+
+            sleep_mock = AsyncMock()
+            with patch.object(service, "_tail_discovery_client", fake_client), \
+                 patch("tail.tail_discovery_service.random.randint", return_value=3), \
+                 patch("asyncio.sleep", sleep_mock):
+                result = asyncio.run(service.run(
+                    {
+                        "provider": "ctrip", "origin": "BJS", "transfer": "SHA",
+                        "departure_date": "2099-01-01", "cabin": "economy",
+                        "candidates": ["CAN", "SZX"], "search_scope": "candidates",
+                        "max_candidates": 0, "max_provider_calls": 0,
+                    },
+                    progress_callback=lambda progress: progress_events.append(dict(progress)),
+                    cooldown_skip_checker=lambda: False,
+                ))
+
+            self.assertFalse(result["cancelled"])
+            self.assertEqual(batches, [["CAN"], ["SZX"]])
+            self.assertEqual(sleep_mock.await_count, 3)
+            cooling_off = [e for e in progress_events if e.get("cooling") is False]
+            self.assertTrue(cooling_off and cooling_off[-1].get("message") == "冷却结束，继续查询下一批")
 
 
 if __name__ == "__main__":
