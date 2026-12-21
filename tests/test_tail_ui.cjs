@@ -313,6 +313,20 @@ test('job picker labels include saved count and seconds so two tasks are disting
   assert.notEqual(elements.tailJobPicker.innerHTML.match(/<option[^>]*>(.*?)<\/option>/g)[0], elements.tailJobPicker.innerHTML.match(/<option[^>]*>(.*?)<\/option>/g)[1]);
 });
 
+test('candidate summary previews actual city names without nested card jargon', async () => {
+  const {ctx, elements} = await ui();
+  elements.tailCandidateSummary = {textContent: '', innerHTML: ''};
+  elements.tailSearchSummary = {textContent: ''};
+  ctx.tailState.form.candidateNames = {CAN: '广州', SZX: '深圳', XMN: '厦门'};
+  ctx.tailState.form.candidatesManual = true;
+  ctx.document.querySelectorAll = sel => sel.includes(':checked')
+    ? [{value: 'CAN'}, {value: 'SZX'}, {value: 'XMN'}] : [{value: 'CAN'}, {value: 'SZX'}, {value: 'XMN'}];
+  ctx.updateTailCandidateSummary();
+  assert.match(elements.tailCandidateSummary.textContent, /广州、深圳、厦门/);
+  assert.match(elements.tailCandidateSummary.textContent, /共 3 个 · 自定义勾选/);
+  assert.equal(elements.tailCandidateSummary.innerHTML, '', 'uses plain text content without inner card markup');
+});
+
 test('open destination controls hide candidates and reset on unsupported platform',async()=>{
   const {ctx,elements}=await ui();
   ctx.updateTailSearchScope();
@@ -413,13 +427,14 @@ test('selected task conditions can be loaded back into the query form without hi
   const {ctx,elements}=await ui();
   const ids=['tailOriginInput','tailTransferInput','tailDateInput','tailProviderSelect','tailFeizhuScopeInput',
     'tailCabinSelect','tailQueryMaxPriceInput','tailDepartureTimeStartInput','tailDepartureTimeEndInput',
-    'tailAirlineInput','tailFilterScopeInput','tailPassengersInput','tailSearchScopeInput',
+    'tailAirlineSelect','tailAirlineInput','tailFilterScopeInput','tailPassengersInput','tailSearchScopeInput',
     'tailCandidateProfileSelect','tailModeInput'];
   for (const id of ids) elements[id]={value:'',disabled:false};
+  elements.tailAirlineSelect.options=[{value:''},{value:'MU'},{value:'CA'}];
   elements.tailQueryEditor={open:false};
   assignTailState(ctx,{tailSelectedJobId:'job',tailSelectedJob:{job_id:'job',payload:{
     origin:'JHG',transfer:'CTU',departure_date:'2027-01-03',provider:'feizhu',cabin:'economy',max_price:800,
-    departure_time_start:'08:00',departure_time_end:'20:00',preferred_airlines:['MU'],filter_scope:'first_leg',
+    departure_time_start:'08:00',departure_time_end:'20:00',preferred_airlines:['MU'],filter_scope:'all_legs',
     passengers:1,search_scope:'candidates',candidates:['KMG','TAO'],max_candidates:6,max_minutes:10,
     target_results:0,max_baseline_queries:1,max_followup_candidates:0,max_provider_calls:0,
   }}});
@@ -431,7 +446,10 @@ test('selected task conditions can be loaded back into the query form without hi
   assert.equal(elements.tailTransferInput.value,'CTU');
   assert.equal(elements.tailDateInput.value,'2027-01-03');
   assert.equal(elements.tailProviderSelect.value,'feizhu');
-  assert.equal(elements.tailQueryMaxPriceInput.value,'800');
+  assert.equal(elements.tailQueryMaxPriceInput.value,'');
+  assert.equal(elements.tailDepartureTimeStartInput.value,'');
+  assert.equal(elements.tailFilterScopeInput.value,'first_leg');
+  assert.equal(elements.tailAirlineSelect.value,'MU');
   assert.equal(elements.tailAirlineInput.value,'MU');
   assert.equal(elements.tailBudgetCitiesInput,undefined);
   assert.equal(elements.tailCallBudgetInput,undefined);
@@ -835,10 +853,10 @@ test('form summary renders route, filters and dual-provider search scope',async(
   const canBox={value:'CAN',checked:true};
   ctx.document.querySelectorAll=sel=>sel.includes(':checked')?[canBox]:[canBox];
   ctx.updateTailFormSummary();
-  assert.equal(elements.tailSearchSummary.textContent,'携程 1 城市 · 飞猪开放发现');
+  assert.equal(elements.tailSearchSummary.textContent,'携程查 1 个 · 飞猪自动找尾段');
   elements.tailProviderSelect.value='feizhu';elements.tailSearchScopeInput.value='open';
   ctx.updateTailFormSummary();
-  assert.equal(elements.tailSearchSummary.textContent,'开放发现 · 非全量');
+  assert.equal(elements.tailSearchSummary.textContent,'自动找尾段（非全量）');
 });
 
 test('complete itinerary groups align providers only with matching evidence and terms',async()=>{
@@ -935,7 +953,7 @@ test('batch progress shows sibling success and failure, escapes errors and offer
   ctx.tailState.job.activeId='';ctx.tailState.job.activeSnapshot=null;
   job.status='needs_verification';ctx.renderTailJobProgress(job);
   assert.match(elements.tailJobSummary.innerHTML,/class="primary compact" data-tail-action="continue"/);
-  assert.match(elements.tailJobSummary.innerHTML,/飞猪无需等待/);
+  assert.match(elements.tailJobSummary.innerHTML,/飞猪子任务不受影响/);
 });
 
 test('query progress and task switching keep route identity clear between background and selected tasks',async()=>{
@@ -1009,6 +1027,44 @@ test('query progress and task switching keep route identity clear between backgr
   assert.equal(elements.tailDraftNotice.hidden,false);
   assert.match(elements.tailDraftNotice.textContent,/表单为 .*CTU → SHA/,'notice should name the edited form route');
   assert.match(elements.tailDraftNotice.textContent,/所选任务.*CTU → HGH/,'notice should name the viewed result route');
+});
+
+test('task condition snapshot hides fixed defaults and load-task button only shows on draft diff', async () => {
+  const {ctx, elements} = await ui();
+  for (const id of ['tailResultIdentity','tailDraftNotice','tailTaskConditions','tailTaskContextSummary','tailLoadTaskBtn']) elements[id] = {};
+  for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value: ''};
+  elements.tailOriginInput.value = 'BJS'; elements.tailTransferInput.value = 'SHA';
+  elements.tailDateInput.value = '2099-06-20'; elements.tailProviderSelect.value = 'ctrip';
+  elements.tailCabinSelect.value = 'economy_plus'; elements.tailPassengersInput.value = '1';
+  elements.tailSearchScopeInput.value = 'candidates';
+  ctx.document.querySelectorAll = sel => sel.includes(':checked') ? [{value: 'CAN'}, {value: 'SZX'}] : [];
+  const payload = {...ctx.buildTailQueryPayload(), max_price: null, max_minutes: 0, max_candidates: 0, target_results: 0};
+  assignTailState(ctx, {tailResultView: 'current', tailSelectedJobId: 'a', tailSelectedJob: {job_id: 'a', payload}, tailFormTouched: false});
+  ctx.tailState.form.candidateNames = {CAN: '广州', SZX: '深圳'};
+  ctx.updateTailResultContext();
+  assert.equal(elements.tailLoadTaskBtn.hidden, true);
+  const text = elements.tailTaskConditions.textContent;
+  assert.match(text, /广州、深圳/);
+  for (const noise of ['时间上限', '查询城市上限', '停止目标', '查询价格上限', '起飞时间：不限', '未记录', '任务未记录', '预算']) {
+    assert.ok(!text.includes(noise), `snapshot must not contain noise: ${noise} in ${text}`);
+  }
+  elements.tailDateInput.value = '2099-06-21';
+  ctx.updateTailResultContext();
+  assert.equal(elements.tailLoadTaskBtn.hidden, false, 'load-task button appears once form date differs');
+  assert.ok(elements.tailDraftNotice.textContent.includes('2099-06-21') && elements.tailDraftNotice.textContent.includes('2099-06-20'),
+    'date diff notice shows both dates explicitly');
+  elements.tailDateInput.value = '2099-06-20';
+  // Legacy non-default filters are still surfaced compactly to explain old results.
+  ctx.tailState.job.selected = {job_id: 'a', payload: {...payload, max_price: 800, departure_time_start: '08:00'}};
+  ctx.updateTailResultContext();
+  assert.match(elements.tailTaskConditions.textContent, /当时价格上限 ¥800/);
+  assert.match(elements.tailTaskConditions.textContent, /当时起飞时段 08:00/);
+  // Cancel button uses compact city names without airport codes.
+  ctx.tailPlaceLabel = code => ({BJS: '北京 (BJS)', SHA: '上海 (SHA)'}[code] || code);
+  elements.tailCancelBtn = {hidden: false, disabled: false, textContent: ''};
+  ctx.updateTailCancelButton({job_id: 'a', status: 'running', payload: {origin: 'BJS', transfer: 'SHA'}});
+  assert.match(elements.tailCancelBtn.textContent, /北京.*上海/);
+  assert.ok(!elements.tailCancelBtn.textContent.includes('(BJS)'));
 });
 
 test('dual recovery separates failed providers from pending work and escapes provider names',async()=>{
@@ -1341,20 +1397,48 @@ test('refresh preserves paginated depth and append removes duplicate IDs',async(
 
 test('saved conditions use a fixed allowlist and ignore credential-like fields',async()=>{
   const {ctx,elements}=await ui();
+  for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value:''};
   elements.tailOriginInput={value:'BJS'};elements.tailCandidateProfileSelect={value:''};
   let saved;
   const canBox={value:'CAN',checked:true};
   ctx.document.querySelectorAll=sel=>sel.includes(':checked')?[canBox]:[canBox];
   assignTailState(ctx,{tailCandidatesManual:true,tailCandidateProfileOverride:'',tailSavedCandidates:null,
     localStorage:{setItem:(key,value)=>{saved=JSON.parse(value)},
-      getItem:()=>JSON.stringify({fields:{tailOriginInput:'SHA',api_key:'not-a-credential'},manual:true,candidates:['SZX']})}});
+      getItem:()=>JSON.stringify({fields:{tailOriginInput:'SHA',api_key:'not-a-credential',tailQueryMaxPriceInput:'800',
+        tailDepartureTimeStartInput:'08:00',tailFilterScopeInput:'all_legs',tailAirlineInput:'XX',tailAirlineSelect:'CA'},
+        manual:true,candidates:['SZX']})}});
   globalThis.localStorage=ctx.localStorage;
   loadFunctions(ctx,['tailFormFieldIds','saveTailForm','restoreTailForm']);
   ctx.saveTailForm();assert.equal(saved.fields.tailOriginInput,'BJS');
   assert.equal(saved.fields.api_key,undefined);
   ctx.restoreTailForm();assert.equal(elements.tailOriginInput.value,'SHA');
+  assert.equal(elements.tailQueryMaxPriceInput.value,'');
+  assert.equal(elements.tailDepartureTimeStartInput.value,'');
+  assert.equal(elements.tailFilterScopeInput.value,'first_leg');
+  assert.equal(elements.tailAirlineSelect.value,'CA');
+  assert.equal(elements.tailAirlineInput.value,'CA');
   assert.equal(ctx.tailState.form.candidatesManual,true);
   assert.deepEqual(Array.from(ctx.tailState.form.savedCandidates),['SZX']);
+});
+
+test('buildTailQueryPayload pins retired filters to defaults and reads airline from select',async()=>{
+  const {ctx,elements}=await ui();
+  for (const id of ctx.tailFormFieldIds()) elements[id] ||= {value:''};
+  Object.assign(elements.tailOriginInput,{value:'BJS'});
+  elements.tailTransferInput.value='SHA';elements.tailDateInput.value='2099-06-20';
+  elements.tailCabinSelect.value='economy';elements.tailPassengersInput.value='2';
+  elements.tailAirlineSelect.value='MU';elements.tailAirlineInput.value='XX';
+  elements.tailSearchScopeInput.value='candidates';elements.tailFilterScopeInput.value='all_legs';
+  elements.tailQueryMaxPriceInput.value='800';elements.tailDepartureTimeStartInput.value='08:00';
+  elements.tailDepartureTimeEndInput.value='20:00';
+  ctx.document.querySelectorAll=sel=>sel.includes(':checked')?[{value:'CAN'}]:[{value:'CAN'}];
+  const payload=ctx.buildTailQueryPayload();
+  assert.equal(payload.max_price,null);
+  assert.equal(payload.departure_time_start,'');
+  assert.equal(payload.departure_time_end,'');
+  assert.equal(payload.filter_scope,'first_leg');
+  assert.equal(payload.preferred_airlines,'MU');
+  assert.equal(payload.passengers,2);
 });
 
 test('refresh does not silently clear a date filter absent from the latest batch',async()=>{

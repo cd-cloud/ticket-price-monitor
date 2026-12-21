@@ -1,4 +1,3 @@
-import { airportCodeDisplayText } from "../airport_ui.js";
 import { fetchApi } from "./api.js";
 import { tailState } from "./store.js";
 import { ACTIVE_TAIL_JOB_STATUSES, AIRPORT_SUGGESTIONS, cabinLabel, formatCurrencyAmount, escapeHtml, notifyComplete } from "./common.js";
@@ -197,9 +196,10 @@ export function setTailResultView(view) {
   const panel = document.getElementById("tailDiscoveryPanel");
   if (panel) panel.dataset.resultView = tailState.results.view;
   if (typeof syncTailWorkspaceChrome === "function") syncTailWorkspaceChrome();
-  document.getElementById("tailResultScopeNote").textContent = tailState.results.view === "history"
-    ? "先按历史任务查看查过的路线和结果概况；下方仍可浏览全部已保存报价。"
-    : "仅所选任务的已保存报价（含继续任务的此前结果）；更新列表不重新查价。";
+  const scopeNote = document.getElementById("tailResultScopeNote");
+  if (scopeNote) scopeNote.textContent = tailState.results.view === "history"
+    ? "上方按任务回顾查询记录，下方汇总跨任务已保存报价。"
+    : "只显示该任务已保存的报价；改上方条件后需点击查询才会重查。";
   if (tailState.results.view === "history") {
     fetchTailHistoryJobs().catch(() => {
       const historyList = document.getElementById("tailHistoryPanel");
@@ -216,8 +216,8 @@ export function setTailResultView(view) {
 export function updateTailPagination() {
   document.getElementById("tailLoadMoreBtn").hidden = !tailState.results.hasMore;
   document.getElementById("tailPageNote").textContent = tailState.results.hasMore
-    ? `已加载 ${tailState.results.items.length} 条，尚有更多。筛选和排序仅作用于已加载报价。`
-    : tailState.results.items.length ? `已加载 ${tailState.results.items.length} 条保存报价；不代表平台全量库存。` : "";
+    ? `已加载 ${tailState.results.items.length} 条，可继续加载更多`
+    : "";
 }
 
 
@@ -404,8 +404,7 @@ export function renderTailJobProgress(job) {
     actions += action("explore", "重新查询此任务");
   }
   const p = job.payload || {};
-  const condition = tailConditionLabel(p);
-  const counter = scope === "open" ? `已保存 ${saved} 条报价 · 开放取样，非全量`
+  const counter = scope === "open" ? `已保存 ${saved} 条报价 · 自动找尾段（非全量）`
     : scope === "hybrid" ? `已完成 ${attempted} 个查询单元 · 保存 ${saved} 条报价 · 非全量`
       : `已查 ${attempted}${total ? ` / ${total}` : ""} 个尾段城市 · 保存 ${saved} 条报价`;
   const cityShort = code => String(tailPlaceLabel(code) || code || "").replace(/\s*\([A-Z0-9_]+\)$/, "");
@@ -440,15 +439,11 @@ export function renderTailJobProgress(job) {
     ${primaryAction && job.status !== "needs_verification" ? '<p class="tail-task-action-note">沿用此任务的原条件，保留已完成结果；不会使用正在编辑的新条件。</p>' : ""}
     ${cooldownHtml || (runningText ? `<p class="tail-job-current-step">${escapeHtml(runningText)}</p>` : "")}
     ${job.status !== "finished" && (!cooling || job.error) ? `<p class="tail-job-message">${escapeHtml(job.error || (!cooling ? progress.message : "") || "等待后台更新进度")}${loginErrorActionHtml(job.error, job.payload?.provider || "ctrip")}</p>` : ""}
-    ${job.status === "needs_verification" ? '<p class="tail-warning">请在已打开的查询浏览器中人工完成验证，再点击继续。本页不会自动绕过验证。</p>' : ""}
-    <details data-disclosure="job-${id}"><summary data-focus-key="job-details-${id}">任务详情与操作${failed ? ` · ${failed} 项待重试` : ""}</summary>
-      <p class="muted">${escapeHtml(condition)}</p>
-      ${job.status === "finished" ? `<p class="tail-job-message">${escapeHtml(progress.message || "任务已完成；已保存报价仍需复核。")}</p>` : ""}
-      ${actions ? `<div class="tail-job-actions">${actions}</div><p class="muted">以上操作使用此任务的原条件，不使用正在编辑的新条件。</p>` : ""}
-      <details data-disclosure="cities-${id}"><summary>城市进度与检索依据</summary>
-        ${renderTailPriorities(policy)}
-        <div class="tail-job-candidates">${items.map(renderTailJobCandidate).join("") || '<p class="muted">暂无城市明细。</p>'}</div>
-      </details>
+    ${job.status === "needs_verification" ? '<p class="tail-warning">请在已打开的查询浏览器中完成验证，再点击「继续」。</p>' : ""}
+    <details data-disclosure="job-${id}"><summary data-focus-key="job-details-${id}">${items.length ? "城市进度与操作" : "任务操作"}${failed ? ` · ${failed} 项待重试` : ""}</summary>
+      ${items.length ? `<div class="tail-job-candidates">${items.map(renderTailJobCandidate).join("")}</div>` : '<p class="muted">暂无城市明细。</p>'}
+      ${renderTailPriorities(policy)}
+      ${actions ? `<div class="tail-job-actions">${actions}</div>` : ""}
     </details>`);
   updateTailResultContext();
   renderLoginGuideBanner();
@@ -536,21 +531,20 @@ export async function startInlineTailRecheck(resultId) {
   }
 }
 
-export function renderTailPriorities(policy, inline = false) {
+export function renderTailPriorities(policy) {
   if (policy.ranking !== "contextual_history_v1") return "";
   const pending = policy.next_candidates || [];
   const rows = (pending.length ? pending : (policy.priority_trace || []).slice(-10)).slice(0, 10);
   const calls = policy.provider_calls || {};
-  const content = `<p class="muted">${policy.provider_calls_supported === false
-    ? "携程浏览器调用数未计量，请使用城市数和运行时间预算。"
-    : `本轮平台调用尝试 ${escapeHtml(String(calls.used || 0))} / ${calls.limit ? escapeHtml(String(calls.limit)) : "不限"}，含初始基准、开放/定向搜索及同航班补查；不代表平台扣费次数。`}每批更新排序，保留新城市探索机会。</p>
-    <strong>历史优先级与调用预算（规则估计，非可售保证）</strong>
-    <strong>${pending.length ? "待查城市的优先顺序" : "最近已查询城市的决策依据"}</strong>
-    <ol>${rows.map(row => `<li><strong>${escapeHtml(airportCodeDisplayText(row.destination))}</strong>：${escapeHtml((row.reasons || []).join("；"))}</li>`).join("")}</ol>
-    ${!rows.length ? '<p class="muted">暂无定向候选；开放查询未返回不代表无航线。</p>' : ""}`;
-  if (inline) return `<section class="tail-priority-details">${content}</section>`;
-  return `<details class="tail-priority-details" data-disclosure="priorities">
-    <summary>历史优先级与调用预算（规则估计，非可售保证）</summary>${content}</details>`;
+  const metaText = policy.provider_calls_supported === false
+    ? "按历史表现动态调整顺序（规则估计，非可售保证）。"
+    : `本轮平台调用尝试 ${escapeHtml(String(calls.used || 0))} / ${calls.limit ? escapeHtml(String(calls.limit)) : "不限"} 次；顺序按历史表现估计（规则估计，非可售保证）。`;
+  return `<section class="tail-priority-details">
+    <p class="muted">${metaText}</p>
+    <strong>${pending.length ? "待查城市的排序依据" : "最近查询城市的排序依据"}</strong>
+    <ol>${rows.map(row => `<li><strong>${escapeHtml(tailPlaceLabel(row.destination))}</strong>：${escapeHtml((row.reasons || []).join("；"))}</li>`).join("")}</ol>
+    ${!rows.length ? '<p class="muted">暂无排序记录。</p>' : ""}
+  </section>`;
 }
 
 export function renderTailBatchProgress(job, container) {
@@ -598,7 +592,7 @@ export function renderTailBatchProgress(job, container) {
     ${coolingChild ? `<div class="tail-cooldown-box"><div class="tail-cooldown-row"><span>${escapeHtml(providerLabel(coolingChild.provider))} 批次间冷却中 · 剩余 <strong id="tailCooldownCountdown" data-until="${escapeHtml(coolingChild.progress.cooldown_until)}">--:--</strong>（其他平台结果可先查看）</span><button type="button" class="ghost compact" data-tail-action="skip-cooldown" data-job-id="${id}" data-provider="${escapeHtml(coolingChild.provider || "")}">跳过等待，继续查</button></div></div>` : ""}
     <div class="tail-provider-progress">${children.map(child => {
       const p = child.payload || {}, cp = child.progress || {};
-      const scope = p.search_scope === "open" ? "开放发现 · 非全量" : p.search_scope === "hybrid" ? "开放 + 定向补查 · 非全量" : "候选城市查询";
+      const scope = p.search_scope === "open" ? "自动找尾段" : p.search_scope === "hybrid" ? "自动找 + 补查" : "候选城市查询";
       const statusLabel = cp.cooling && child.status === "running" ? "冷却等待中" : tailJobStatusLabel(child.status);
       return `<details class="tail-provider-progress-card" data-disclosure="child-${escapeHtml(child.job_id)}">
         <summary><strong>${escapeHtml(providerLabel(child.provider))} · ${escapeHtml(statusLabel)}</strong>
@@ -606,18 +600,13 @@ export function renderTailBatchProgress(job, container) {
           ${child.error ? `<span class="tail-warning">${escapeHtml(child.error)}${loginErrorActionHtml(child.error, child.provider || "ctrip")}</span>` : ""}</summary>
         <div class="tail-provider-progress-body">
           ${child.error ? "" : `<p class="muted">${escapeHtml(cp.message || "等待平台返回进度")}</p>`}
-          <p>运行时间上限：${escapeHtml(String(p.max_minutes || "不限"))} 分钟；${p.provider === "feizhu"
-            ? `本轮调用上限：${escapeHtml(String(p.max_provider_calls || "不限"))}`
-            : `本轮城市上限：${escapeHtml(String(p.max_candidates || "不限"))}`}</p>
-          ${renderTailPriorities(cp.candidate_policy || {}, true)}
           <div class="tail-job-candidates">${(cp.queue?.items || cp.attempts || []).map(renderTailJobCandidate).join("")}</div>
+          ${renderTailPriorities(cp.candidate_policy || {})}
         </div></details>`;
     }).join("")}</div>
-    ${job.status === "needs_verification" ? '<p class="tail-warning">请在携程浏览器中人工完成验证。飞猪无需等待；此按钮不会绕过平台验证。</p>' : ""}
+    ${job.status === "needs_verification" ? '<p class="tail-warning">请在携程浏览器完成验证后继续；飞猪子任务不受影响。</p>' : ""}
     ${actions ? `<div class="tail-job-actions">${actions}</div>` : ""}
-    ${!active ? `<details data-disclosure="job-${id}"><summary>任务操作</summary>
-      <div class="tail-job-actions">${action("refresh", "重新查价")}${action("explore", "重新查询两个平台")}</div>
-      <p class="muted">使用原任务条件，预算按平台分别计算；不会使用上方尚未提交的新条件。</p></details>` : ""}`);
+    ${!active ? `<div class="tail-job-actions tail-batch-rerun">${action("refresh", "重新查价")}${action("explore", "重新查询两个平台")}</div>` : ""}`);
   renderLoginGuideBanner();
   syncCooldownTimer();
 }
@@ -630,9 +619,9 @@ export function renderTailJobCandidate(item) {
   const detail = price ? formatCurrencyAmount(item.currency || "CNY", price) : tailAttemptPhaseLabel(item.phase || item.last_phase || "");
   return `
     <div class="tail-job-candidate">
-      <span>${escapeHtml(destination === "__OPEN__" ? "开放目的地查询" : airportCodeDisplayText(destination))}</span>
+      <span>${escapeHtml(destination === "__OPEN__" ? "开放查询" : tailPlaceLabel(destination))}</span>
       <strong class="tail-job-state ${escapeHtml(status)}">${escapeHtml(label)}</strong>
-      <small>${escapeHtml(detail || "")}</small>
+      ${detail ? `<small>${escapeHtml(detail)}</small>` : ""}
     </div>
   `;
 }
@@ -699,7 +688,8 @@ export function updateTailCancelButton(job) {
   button.hidden = !active;
   button.disabled = !active || job.status === "cancelling";
   const p = job?.payload || {};
-  const route = p.origin && p.transfer ? `（${tailPlaceLabel(p.origin)} → ${tailPlaceLabel(p.transfer)}）` : "";
+  const shortPlace = code => String(tailPlaceLabel(code) || code).replace(/\s*\([A-Z0-9_]+\)$/, "");
+  const route = p.origin && p.transfer ? `（${shortPlace(p.origin)} → ${shortPlace(p.transfer)}）` : "";
   button.textContent = job?.status === "cancelling" ? "正在停止…" : `停止查询${route}`;
 }
 

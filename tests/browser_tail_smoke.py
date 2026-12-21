@@ -189,15 +189,19 @@ async def run(output: Path):
             assert await page.locator("#tailRunBtn").inner_text() == "继续此任务"
             assert await page.locator("#tailJobSummary .tail-task-action-note").is_hidden()
             assert await page.locator("#tailDraftNotice").is_hidden()
-            assert await page.locator("#tailLoadTaskBtn").is_visible()
+            assert await page.locator("#tailLoadTaskBtn").is_hidden(), "load-task button hidden when form already matches task"
+            assert await page.locator("#tailQueryEditor").evaluate("el => el.open")
+            await page.locator("#tailProviderSelect").select_option("both")
+            assert await page.locator("#tailRunBtn").inner_text() == "使用新条件查询"
+            assert await page.locator("#tailLoadTaskBtn").is_visible(), "load-task button appears when form differs"
             await page.locator("#tailLoadTaskBtn").click()
             assert await page.locator("#tailOriginInput").input_value() == "BJS"
             assert await page.locator("#tailTransferInput").input_value() == "SHA"
             assert await page.locator("#tailDateInput").input_value() == "2027-06-20"
             assert await page.locator("#tailProviderSelect").input_value() == "ctrip"
+            assert await page.locator("#tailLoadTaskBtn").is_hidden()
             assert "primary" in await page.locator("#tailRunBtn").get_attribute("class")
             assert await page.locator("#tailRunBtn").inner_text() == "继续此任务"
-            assert await page.locator("#tailQueryEditor").evaluate("el => el.open")
             await page.locator("#tailProviderSelect").select_option("both")
             assert await page.locator("#tailRunBtn").inner_text() == "使用新条件查询"
             await page.evaluate("document.querySelector('#tailQueryEditor').open=false")
@@ -321,8 +325,16 @@ async def run(output: Path):
             await page.locator("#tailSearchScopeInput").select_option("open")
             assert await page.locator("#tailOpenScopeNotice").is_visible()
             assert not await page.locator("#tailDiscoveryForm .tail-candidates").is_visible()
-            await page.locator("#tailFilters > summary").click()
-            await page.locator("#tailFilterScopeInput").select_option("all_legs")
+            await page.evaluate("document.querySelector('#tailFilters').open = true")
+            for hidden_id in ("#tailQueryMaxPriceInput", "#tailDepartureTimeStartInput", "#tailDepartureTimeEndInput",
+                              "#tailAirlineInput", "#tailFilterScopeInput"):
+                assert await page.locator(hidden_id).is_hidden(), f"{hidden_id} must be hidden"
+            for visible_id in ("#tailPassengersInput", "#tailCabinSelect", "#tailAirlineSelect"):
+                assert await page.locator(visible_id).is_visible(), f"{visible_id} must be visible"
+            await page.locator("#tailAirlineSelect").select_option("MU")
+            assert await page.locator("#tailAirlineInput").input_value() == "MU"
+            assert "东方航空" in await page.locator("#tailFilterSummary").inner_text()
+            await page.locator("#tailAirlineSelect").select_option("")
             await page.locator("#tailProviderSelect").select_option("both")
             await page.evaluate("document.querySelector('.tail-candidate-box').open=false")
             for width in (1280, 390, 320):
@@ -354,7 +366,9 @@ async def run(output: Path):
             assert submitted[-1]["candidates"] == []
             assert submitted[-1]["max_candidates"] == 0
             assert submitted[-1]["target_results"] == 0
-            assert submitted[-1]["filter_scope"] == "all_legs"
+            assert submitted[-1]["filter_scope"] == "first_leg"
+            assert submitted[-1]["max_price"] is None
+            assert submitted[-1]["departure_time_start"] == ""
             assert submitted[-1]["max_baseline_queries"] == 0
             assert submitted[-1]["max_provider_calls"] == 20
             await page.evaluate("document.querySelector('#tailQueryEditor').open = true")

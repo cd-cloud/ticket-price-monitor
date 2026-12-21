@@ -18,6 +18,7 @@
 ## 业务红线与 Invariants
 - **测试日期不得写死近期日期**：航班日期测试一律使用 `2099-01-01` 等远期日期或 `date.today() + timedelta(days=…)` 动态未来日期（曾因写死日期过期导致 CI 失败）。
 - **甩尾不查直飞比价**：甩尾仅查询 A→C 联程（只坐 A→B），不发起 A→B 直飞基准或同首段补查请求，不展示直飞差价（`max_baseline_queries` 固定为 0）。
+- **甩尾查询表单精简**：「舱位与航司」只展示人数、舱位、航司单一下拉；查询前价格上限、起飞时段窗、自定义航司覆盖框、`filter_scope` 选择不进入界面，请求构造固定 `max_price=null`、无时段限制、`filter_scope="first_leg"`，航司以 `tailAirlineSelect` 为准（价格过滤统一走结果区列表筛选）。
 - **甩尾报价正确性**：不同币种、计价口径（每人/总价）、人数、尾段城市或不完整航段不得合并为同一报价；平台价格分别独立展示；携程与飞猪不做跨平台“全网最低价”合并；空结果/未完成不等于无航线。
 - **复核子任务不抢占主任务**：`mode="recheck"` 任务不进入 `/api/tail-discovery/jobs`、`/api/tail-discovery/jobs/latest` 或任务下拉（仍可按 `job_id` 查询状态与结果）。复核成功时同事务把引用旧报价 ID 的检查点 `result_ids` 重定向到新行，旧行保留 `recheck_outcome` 审计并标过期；前端原地复核不修改全局 `submitting`/`activeId`/`selectedId`。
 - **冷却跳过按平台隔离且幂等**：`skip-cooldown` 只作用于目标冷却平台子任务，不影响其他并发冷却平台；任务未在冷却或已结束时返回 `skip_ignored` 且不写入跳过标志。运行中「跳过等待」按钮必须保持可点击（不被 `tailBusy()` 禁用）。
