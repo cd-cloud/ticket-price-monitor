@@ -37,6 +37,20 @@ export function saveTailForm() {
 }
 
 
+function syncTailSimplifiedFilters() {
+  const setValue = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.value = value;
+  };
+  setValue("tailQueryMaxPriceInput", "");
+  setValue("tailDepartureTimeStartInput", "");
+  setValue("tailDepartureTimeEndInput", "");
+  setValue("tailFilterScopeInput", "first_leg");
+  const select = document.getElementById("tailAirlineSelect");
+  const input = document.getElementById("tailAirlineInput");
+  if (input) input.value = select ? (select.value || "") : (input.value || "");
+}
+
 export function restoreTailForm() {
   try {
     const saved = JSON.parse(localStorage.getItem("tail-search-form-v1") || "null");
@@ -49,6 +63,7 @@ export function restoreTailForm() {
     tailState.form.candidatesManual = saved.manual === true;
     tailState.form.candidateProfileOverride = document.getElementById("tailCandidateProfileSelect").value;
     if (tailState.form.candidatesManual && Array.isArray(saved.candidates)) tailState.form.savedCandidates = saved.candidates;
+    syncTailSimplifiedFilters();
   } catch { /* Ignore incompatible saved settings, never copy arbitrary keys. */ }
 }
 
@@ -59,15 +74,23 @@ export function updateTailFormSummary() {
   const summary = document.getElementById("tailQuerySummary");
   if (summary) summary.textContent = [route, value("tailDateInput"), providerLabel(value("tailProviderSelect"))].filter(Boolean).join(" · ");
   const filters = document.getElementById("tailFilterSummary");
-  if (filters) filters.textContent = [
-    cabinLabel(value("tailCabinSelect")), value("tailAirlineInput") || "不限航司",
-    value("tailFilterScopeInput") === "all_legs" ? "全行程" : "仅首段",
-  ].join(" · ");
+  if (filters) {
+    const airlineValue = value("tailAirlineSelect");
+    const optText = document.getElementById("tailAirlineSelect")?.selectedOptions?.[0]?.textContent?.trim() || "";
+    const airlineLabel = !airlineValue ? "不限航司"
+      : optText ? optText.replace(/（[^）]*）$/, "").replace(/\s+[A-Z0-9]{2}$/, "")
+        : airlineValue;
+    const pax = Number(value("tailPassengersInput") || 1);
+    filters.textContent = [
+      cabinLabel(value("tailCabinSelect")), airlineLabel, pax > 1 ? `${pax} 人` : "",
+    ].filter(Boolean).join(" · ");
+  }
   const settings = document.getElementById("tailSearchSummary");
   if (settings) settings.textContent = value("tailProviderSelect") === "both"
-    ? `携程 ${selectedTailCandidates().length} 城市 · 飞猪${{open:"开放发现", hybrid:"开放 + 补查", candidates:"同城市查询"}[value("tailFeizhuScopeInput")] || "开放发现"}`
-    : value("tailSearchScopeInput") === "open" ? "开放发现 · 非全量"
-    : `${value("tailSearchScopeInput") === "hybrid" ? "开放 + 定向补查 · " : ""}已选 ${selectedTailCandidates().length} 城市`;
+    ? `携程查 ${selectedTailCandidates().length} 个 · 飞猪${{open:"自动找尾段", hybrid:"自动找 + 补查", candidates:"查勾选城市"}[value("tailFeizhuScopeInput")] || "自动找尾段"}`
+    : value("tailSearchScopeInput") === "open" ? "自动找尾段（非全量）"
+    : value("tailSearchScopeInput") === "hybrid" ? `自动找 + 补查 · ${selectedTailCandidates().length} 个候选`
+    : `${selectedTailCandidates().length} 个候选城市`;
   syncTailQuickDates();
   updateTailResultContext();
 }
@@ -274,51 +297,47 @@ export function updateTailResultContext() {
     if (taskSummary) taskSummary.textContent = tailState.job.selectedId ? "正在读取任务" : "选择已有任务";
     return;
   }
-  if (loadButton) loadButton.hidden = false;
   const p = job.payload || {};
   context.textContent = `当前结果：${tailConditionLabel(p)}`;
   if (taskSummary) taskSummary.textContent = job.status ? tailJobStatusLabel(job.status) : "当前任务";
-  const parts = [
-    p.cabin ? cabinLabel(p.cabin) : "舱位未记录",
-    Object.hasOwn(p, "preferred_airlines") ? (Array.isArray(p.preferred_airlines) ? p.preferred_airlines.join("、") : p.preferred_airlines) || "不限航司" : "航司未记录",
-    p.passengers ? `${p.passengers} 人` : "人数未记录",
-    p.filter_scope ? (p.filter_scope === "all_legs" ? "舱位 / 航司约束全行程" : "舱位 / 航司仅约束首段") : "筛选范围未记录",
-    Object.hasOwn(p, "departure_time_start") || Object.hasOwn(p, "departure_time_end")
-      ? `起飞时间：${p.departure_time_start || "不限"} — ${p.departure_time_end || "不限"}` : "起飞时间范围未记录",
-    !Object.hasOwn(p, "max_price") ? "查询价格上限未记录"
-      : `查询价格上限：${p.max_price || "不限"}`,
-  ];
-  if (p.search_scope) parts.push(`${p.provider === "both" ? "携程检索" : "检索方式"}：${{candidates:"定向城市", open:"开放发现（非全量）", hybrid:"开放发现 + 定向补查"}[p.search_scope] || p.search_scope}`);
-  if (p.provider === "both") parts.push(`飞猪：${{candidates:"同城市查询", open:"开放发现（非全量）", hybrid:"开放 + 定向补查"}[p.feizhu_search_scope || "open"]}；平台分别计量预算，实际子任务方式见平台进度`);
-  if (Array.isArray(p.candidates) && p.search_scope !== "open") {
-    parts.push(`任务候选：${p.candidates.length} 城市（${p.candidates.slice(0, 8).map(tailPlaceLabel).join("、")}${p.candidates.length > 8 ? "…" : ""}）`);
+  const names = tailState.form.candidateNames || {};
+  const cityName = code => names[String(code || "").toUpperCase()] || String(code || "").toUpperCase();
+  const parts = [];
+  if (p.cabin) parts.push(cabinLabel(p.cabin));
+  if (Object.hasOwn(p, "preferred_airlines")) {
+    const air = Array.isArray(p.preferred_airlines) ? p.preferred_airlines.join("、") : String(p.preferred_airlines || "");
+    parts.push(air || "不限航司");
   }
-  for (const [key, label, zero] of [
-    ["max_minutes", "时间上限（分钟）", "不限"],
-    ["max_candidates", "查询城市上限", "不限"],
-    ["target_results", "已校验首段停止目标", "不限"],
-    ["max_followup_candidates", "补查城市上限", "关闭"],
-    ["max_provider_calls", "本轮调用上限", "不限"],
-  ]) {
-    if (!Object.hasOwn(p, key)) continue;
-    if (p.provider !== "feizhu" && ["max_followup_candidates", "max_provider_calls"].includes(key)) continue;
-    if (p.search_scope !== "hybrid" && key === "max_followup_candidates") continue;
-    if (["open", "hybrid"].includes(p.search_scope) && ["max_candidates", "target_results"].includes(key)) continue;
-    parts.push(`${label}：${Number(p[key]) || zero}`);
+  if (p.passengers) parts.push(`${p.passengers} 人`);
+  if (p.provider === "both") {
+    parts.push(`携程查候选 · 飞猪${{candidates:"查相同候选", open:"自动找尾段", hybrid:"自动找 + 补查"}[p.feizhu_search_scope || "open"] || "自动找尾段"}`);
+  } else if (p.search_scope) {
+    parts.push({candidates:"按候选城市查询", open:"自动找尾段", hybrid:"自动找 + 补查"}[p.search_scope] || p.search_scope);
   }
-  snapshot.textContent = `${parts.join(" · ")}。任务未记录的设置无法比对；修改上方条件不会改写此任务。`;
+  if (Array.isArray(p.candidates) && p.search_scope !== "open" && p.candidates.length) {
+    const preview = p.candidates.slice(0, 6).map(cityName).join("、");
+    parts.push(`${p.candidates.length} 个候选：${preview}${p.candidates.length > 6 ? " 等" : ""}`);
+  }
+  if (p.max_price) parts.push(`当时价格上限 ¥${p.max_price}`);
+  if (p.departure_time_start || p.departure_time_end) {
+    parts.push(`当时起飞时段 ${p.departure_time_start || "00:00"}–${p.departure_time_end || "23:59"}`);
+  }
+  if (Number(p.max_minutes) > 0) parts.push(`当时时限 ${p.max_minutes} 分钟`);
+  snapshot.textContent = parts.length ? parts.join(" · ") : "仅记录了路线、日期与平台。";
   const hasAnyDraft = !document.getElementById("tailOriginInput")
     || Boolean(document.getElementById("tailOriginInput")?.value?.trim());
   const draftPayload = buildTailQueryPayload();
-  if (hasAnyDraft && tailQueryDiffers(p, draftPayload)) {
+  const differsNow = Boolean(hasAnyDraft && tailQueryDiffers(p, draftPayload));
+  if (loadButton) loadButton.hidden = !differsNow;
+  if (differsNow) {
     const routeChanged = normalizeCode(draftPayload.origin || "") !== normalizeCode(p.origin || "")
       || normalizeCode(draftPayload.transfer || "") !== normalizeCode(p.transfer || "")
       || (draftPayload.departure_date || "") !== (p.departure_date || "");
-    const taskLabel = tailConditionLabel(p);
+    const shortLabel = item => `${String(item.origin || "").toUpperCase()} → ${String(item.transfer || "").toUpperCase()} · ${item.departure_date || "日期未定"}`;
     if (!routeChanged) {
-      notice.textContent = `筛选或平台条件已修改（尚未查询），下方仍为所选任务 ${taskLabel} 的结果；点击上方按钮才会按新条件查价。`;
+      notice.textContent = `条件已修改（未查询）：筛选或平台与所选任务不同；下方仍为所选任务 ${shortLabel(p)} 的结果。`;
     } else {
-      notice.textContent = `查询条件已修改：表单为 ${tailConditionLabel(draftPayload)}（未查询）；下方仍为所选任务 ${taskLabel} 的结果。`;
+      notice.textContent = `条件已修改：表单为 ${shortLabel(draftPayload)}（未查询），下方仍为所选任务 ${shortLabel(p)} 的结果。`;
     }
     notice.hidden = false;
   }
@@ -347,13 +366,15 @@ export function loadSelectedTailJobConditions(options) {
   assign("tailProviderSelect", "provider");
   assign("tailFeizhuScopeInput", "feizhu_search_scope");
   assign("tailCabinSelect", "cabin");
-  assign("tailQueryMaxPriceInput", "max_price", value => value || "");
-  assign("tailDepartureTimeStartInput", "departure_time_start");
-  assign("tailDepartureTimeEndInput", "departure_time_end");
-  assign("tailAirlineInput", "preferred_airlines", value => Array.isArray(value) ? value.join(",") : value);
-  assign("tailFilterScopeInput", "filter_scope");
   assign("tailPassengersInput", "passengers");
   assign("tailSearchScopeInput", "search_scope");
+  const airlineSelect = document.getElementById("tailAirlineSelect");
+  if (airlineSelect && Object.hasOwn(payload, "preferred_airlines")) {
+    const raw = Array.isArray(payload.preferred_airlines) ? payload.preferred_airlines.join(",") : String(payload.preferred_airlines || "");
+    const known = Array.from(airlineSelect.options || []).some(opt => opt.value === raw);
+    airlineSelect.value = known ? raw : "";
+  }
+  syncTailSimplifiedFilters();
   if (Object.hasOwn(payload, "candidate_profile")) {
     tailState.form.candidateProfileOverride = payload.candidate_profile || "";
     const profile = document.getElementById("tailCandidateProfileSelect");
@@ -564,16 +585,12 @@ export function ensureTailDiscoveryPanel() {
               <select id="tailProviderSelect"><option value="both">携程 + 飞猪</option><option value="ctrip">仅携程</option><option value="feizhu">仅飞猪</option></select>
             </label>
           </div>
-          <p id="tailBothQuickNote" class="muted" hidden>并行查询携程和飞猪；某一平台失败不影响另一平台已查到的结果。</p>
           <div class="tail-ui-accordion">
             <div class="tail-options-grid accordion">
             <details class="tail-settings accordion-item" id="tailFilters">
               <summary class="accordion-button"><span class="tail-settings-title">舱位与航司</span> <span id="tailFilterSummary" class="muted"></span></summary>
-              <div class="tail-settings-grid accordion-body">
-                <label>搜索价格上限<input id="tailQueryMaxPriceInput" type="number" min="0" step="50" placeholder="不限" /></label>
+              <div class="tail-settings-grid tail-compact-passenger-grid accordion-body">
                 <label>人数<input id="tailPassengersInput" type="number" min="1" max="9" value="1" required /></label>
-                <label>最早起飞<input id="tailDepartureTimeStartInput" type="time" /></label>
-                <label>最晚起飞<input id="tailDepartureTimeEndInput" type="time" /></label>
                 <label>舱位<select id="tailCabinSelect">
           <option value="economy_plus">经济舱/超级经济舱</option>
           <option value="business_first">商务舱/头等舱</option>
@@ -605,38 +622,42 @@ export function ensureTailDiscoveryPanel() {
           <option value="GJ">长龙航空 GJ</option>
           <option value="EU">成都航空 EU</option>
         </select></label>
-                <label class="tail-wide">自定义航司（覆盖上方选择）<input id="tailAirlineInput" placeholder="不限；或输入 CA、MU 等代码，逗号分隔" autocomplete="off" /></label>
-                <label class="tail-wide">舱位 / 航司适用范围<select id="tailFilterScopeInput"><option value="first_leg">仅实际乘坐的航段</option><option value="all_legs">购票行程的每一段</option></select></label>
               </div>
-              <p class="muted">仅约束实际乘坐航段时，仍核对完整购票行程，但不限制尾段舱位和航司。携程跨组混舱覆盖不保证；人数库存须另行复核。</p>
+              <input id="tailQueryMaxPriceInput" type="hidden" value="" />
+              <input id="tailDepartureTimeStartInput" type="hidden" value="" />
+              <input id="tailDepartureTimeEndInput" type="hidden" value="" />
+              <input id="tailAirlineInput" type="hidden" value="" />
+              <input id="tailFilterScopeInput" type="hidden" value="first_leg" />
             </details>
             <details class="tail-settings accordion-item" id="tailSearchSettings">
-              <summary class="accordion-button"><span class="tail-settings-title">尾段城市与范围</span> <span id="tailSearchSummary" class="muted"></span></summary>
+              <summary class="accordion-button"><span class="tail-settings-title">买到哪些城市</span> <span id="tailSearchSummary" class="muted"></span></summary>
               <input id="tailModeInput" type="hidden" value="explore" />
-              <div class="tail-settings-grid accordion-body">
-                <label class="tail-wide" id="tailScopeField">检索方式<select id="tailSearchScopeInput"><option value="candidates">按已选尾段城市查询</option><option value="open">开放目的地发现（非全量）</option><option value="hybrid">开放发现 + 历史引导补查</option></select></label>
-                <label class="tail-wide" id="tailFeizhuScopeField" hidden>飞猪检索方式<select id="tailFeizhuScopeInput"><option value="open">开放目的地发现（非全量）</option><option value="candidates">与携程相同的候选城市</option><option value="hybrid">开放发现 + 历史引导补查</option></select></label>
-                <p id="tailBothNotice" class="muted tail-wide" hidden>双平台并行，失败互不影响。携程按已选城市查询；飞猪按下方方式查询。时间、城市及首段目标按平台分别计量，调用上限只约束飞猪；飞猪需已启用并配置官方凭据。</p>
-                <p id="tailOpenScopeNotice" class="muted tail-wide" hidden>一次发现多个尾段城市，不代表全量。不使用城市数及首段数量预算；继续已完成任务不会翻页，再次搜索才会重新查询。</p>
-                <p id="tailHybridScopeNotice" class="muted tail-wide" hidden>先开放取样，再从所选城市与历史线索定向补查。补查城市上限按原任务累计，调用上限按本轮计算；历史路线不代表当前可售。</p>
-              </div>
-              <div class="tail-candidates accordion-body">
-                <div class="tail-candidate-head">
-                  <label>想顺便比价的更远城市<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option></select></label>
-                  <div id="tailCandidateSummary" class="tail-candidate-summary" role="status">正在加载候选城市…</div>
+              <div class="tail-search-body">
+                <div class="tail-scope-grid">
+                  <label id="tailScopeField">飞猪查询方式<select id="tailSearchScopeInput"><option value="candidates">查勾选的候选城市</option><option value="open">自动找尾段城市（非全量）</option><option value="hybrid">自动找 + 历史线索补查</option></select></label>
+                  <label id="tailFeizhuScopeField" hidden>飞猪查询方式<select id="tailFeizhuScopeInput"><option value="open">自动找尾段城市（非全量）</option><option value="candidates">查勾选的候选城市</option><option value="hybrid">自动找 + 历史线索补查</option></select></label>
                 </div>
-                <details class="tail-candidate-box accordion-item">
-                  <summary class="accordion-button"><span class="tail-settings-title">调整更远候选城市（多选）</span></summary>
-                  <div class="tail-candidate-body">
-                    <label>搜索城市<input id="tailCandidateSearch" type="search" placeholder="城市名 / 三字码" /></label>
-                    <div class="tail-inline-actions">
-                      <button type="button" class="ghost compact" data-candidates="all">选择搜索到的城市</button>
-                      <button type="button" class="ghost compact" data-candidates="none">清空选择</button>
-                      <button type="button" class="ghost compact" data-candidates="recommended">恢复推荐</button>
-                    </div>
-                    <div id="tailCandidateList" class="tail-candidate-list"></div>
+                <p id="tailBothNotice" class="tail-scope-note muted" hidden>携程固定查下方勾选的城市；飞猪按上方方式查，两边互不影响。</p>
+                <p id="tailOpenScopeNotice" class="tail-scope-note muted" hidden>飞猪自动找出票尾段城市，不保证覆盖全部城市。</p>
+                <p id="tailHybridScopeNotice" class="tail-scope-note muted" hidden>先自动找出票尾段，再结合勾选城市和历史线索补查。</p>
+                <div class="tail-candidates">
+                  <div class="tail-candidate-bar">
+                    <label class="tail-profile-label">名单来源<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option></select></label>
+                    <div id="tailCandidateSummary" class="tail-candidate-summary" role="status">正在加载候选城市…</div>
                   </div>
-                </details>
+                  <details class="tail-candidate-box">
+                    <summary><span>调整勾选城市</span><small class="muted">多选</small></summary>
+                    <div class="tail-candidate-body">
+                      <label>搜索城市<input id="tailCandidateSearch" type="search" placeholder="城市名 / 三字码" /></label>
+                      <div class="tail-inline-actions">
+                        <button type="button" class="ghost compact" data-candidates="all">选择搜索到的城市</button>
+                        <button type="button" class="ghost compact" data-candidates="none">清空选择</button>
+                        <button type="button" class="ghost compact" data-candidates="recommended">恢复推荐</button>
+                      </div>
+                      <div id="tailCandidateList" class="tail-candidate-list"></div>
+                    </div>
+                  </details>
+                </div>
               </div>
             </details>
             <details class="tail-settings accordion-item" id="tailScheduleSettings">
@@ -645,7 +666,7 @@ export function ensureTailDiscoveryPanel() {
                 <label>查询频率<select id="tailScheduleIntervalInput"><option value="1">每天</option><option value="2">每 2 天</option><option value="3">每 3 天</option><option value="7">每周</option></select></label>
                 <label>查询时间<input id="tailScheduleTimeInput" type="time" value="09:00" /></label>
                 <div class="tail-wide tail-schedule-actions"><button id="tailScheduleSaveBtn" class="ghost" type="button">保存当前条件为定时查询</button></div>
-                <p class="muted tail-wide">只有本机服务运行时才会执行；手机只是管理入口，查询仍在 Mac 上执行。错过多个周期只补跑一次，出发日期过后自动停用。</p>
+                <p class="muted tail-wide">需保持本机服务运行才会执行；出发日期过期后自动停用。</p>
                 <div id="tailScheduleList" class="tail-schedule-list tail-wide" aria-live="polite"></div>
               </div>
             </details>
@@ -673,34 +694,32 @@ export function ensureTailDiscoveryPanel() {
         <p id="tailResultIdentity"></p>
         <p id="tailDraftNotice" class="tail-draft-notice" role="status" hidden></p>
         <div id="tailJobSwitcher" class="tail-job-switcher">
-          <label id="tailJobPickerLabel">切换查看任务（最近 20 个）<select id="tailJobPicker"><option value="">尚无任务</option></select></label>
+          <label id="tailJobPickerLabel">切换任务<select id="tailJobPicker"><option value="">尚无任务</option></select></label>
         </div>
         <details id="tailTaskContextDetails">
-          <summary><span>任务查询条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
+          <summary><span>下方结果的条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
           <p id="tailTaskConditions" class="muted"></p>
-          <p id="tailResultScopeNote" class="muted">本次结果仅属于所选任务；继续任务会包含此前已完成的结果。</p>
+          <p id="tailResultScopeNote" class="muted">只显示该任务已保存的报价；改上方条件后需点击查询才会重查。</p>
         </details>
         <section id="tailHistoryPanel" class="tail-history-panel" aria-label="历史查询记录" hidden></section>
         <div id="tailAllHistoryHeading" class="tail-all-history-heading" hidden>
           <h3>全部历史报价</h3>
-          <p class="muted">跨任务已保存报价；筛选和排序仅作用于下方已加载结果。</p>
         </div>
       </div>
       <div id="tailResultTools" class="tail-result-tools">
-        <label class="tail-control">排序<select id="tailSortSelect"><option value="price">参考价从低到高</option><option value="time">更新时间从新到旧</option><option value="confidence">行程证据优先</option></select></label>
+        <label class="tail-control">排序<select id="tailSortSelect"><option value="price">价格从低到高</option><option value="time">最近检索优先</option><option value="confidence">航段核对优先</option></select></label>
         <details id="tailResultFilters">
           <summary id="tailResultFilterSummary">筛选</summary>
           <div class="tail-toolbar">
             <label class="tail-control">报价平台<select id="tailResultProviderFilter"><option value="">全部平台</option><option value="ctrip">携程</option><option value="feizhu">飞猪</option></select></label>
-            <label class="tail-control">报价状态<select id="tailTrustInput"><option value="all">全部状态</option><option value="verified">已校验（近期检索）</option><option value="review">信息待核实（近期检索）</option><option value="stale">较早检索</option></select></label>
+            <label class="tail-control">报价状态<select id="tailTrustInput"><option value="all">全部状态</option><option value="verified">航段已核对</option><option value="review">航段待核实</option><option value="stale">较早检索</option></select></label>
             <label class="tail-control">出发日期<select id="tailDateFilter"><option value="">全部日期</option></select></label>
-            <label class="tail-control">列表价格上限<input id="tailMaxPriceInput" type="number" min="0" step="50" placeholder="只筛选已加载结果" /></label>
+            <label class="tail-control">价格上限<input id="tailMaxPriceInput" type="number" min="0" step="50" placeholder="只筛当前结果" /></label>
           </div>
           <div class="tail-results-meta">
             <label class="tail-toggle"><input id="tailLatestOnlyInput" type="checkbox" checked />同一行程只看最新报价</label>
             <button type="button" class="ghost compact" id="tailClearFiltersBtn">清除列表筛选</button>
           </div>
-          <p class="muted">筛选和排序仅作用于已加载报价，不会重新查询平台。</p>
         </details>
         <div id="tailProviderQuickFilter" class="tail-provider-tabs" role="group" aria-label="按已加载报价筛选平台" hidden>
           <span>报价平台</span>
@@ -713,7 +732,7 @@ export function ensureTailDiscoveryPanel() {
         <span id="tailSummary" role="status">尚未开始查询</span>
       </div>
       <p id="tailListError" class="tail-warning" role="alert" hidden></p>
-      <p id="tailSafetyNote" class="tail-safety-note">价格为已存参考价，实时出票与库存以平台页面为准。</p>
+      <p id="tailSafetyNote" class="tail-safety-note">价格为平台已存报价，出票以平台页面为准。</p>
       <div id="tailResults" class="tail-results"></div>
       <div class="tail-pagination"><span id="tailPageNote" class="muted"></span><button id="tailLoadMoreBtn" type="button" class="ghost" hidden>加载更多已保存报价</button></div>
     </section>
@@ -990,14 +1009,15 @@ export function applyTailAirlineDefaults() {
 
 export function updateTailCandidateSummary() {
   const selected = selectedTailCandidates();
-  const excluded = excludedTailDestinationCodes();
-  const selectedPreview = selected.slice(0, 8).map(airportCodeDisplayText).join("、");
-  const more = selected.length > 8 ? ` 等 ${selected.length} 个` : "";
-  const excludedText = Array.from(excluded).map(airportCodeDisplayText).join("、") || "无";
+  const names = tailState.form.candidateNames || {};
+  const selectedPreview = selected.slice(0, 10).map(code => names[code] || code).join("、");
+  const more = selected.length > 10 ? ` 等` : "";
+  const sourceLabel = tailState.form.candidatesManual ? "自定义勾选" : "按航司推荐";
   const summary = document.getElementById("tailCandidateSummary");
   if (summary) {
-    summary.innerHTML = `<strong>已选 ${selected.length} 个尾段城市</strong>
-      <small>${tailState.form.candidatesManual ? "自定义选择，不随航司自动重置" : "自动推荐"} · 已排除出发地和抵达城市</small>`;
+    summary.textContent = selected.length
+      ? `${selectedPreview}${more}（共 ${selected.length} 个 · ${sourceLabel}）`
+      : `尚未选择候选城市（${sourceLabel}）`;
     updateTailFormSummary();
   }
 }
@@ -1019,17 +1039,15 @@ export function updateTailSearchScope() {
 
   const bothNotice = document.getElementById("tailBothNotice");
   if (bothNotice) bothNotice.hidden = !both;
-  const quickNote = document.getElementById("tailBothQuickNote");
-  if (quickNote) quickNote.hidden = !both;
-  const setField = (id, enabled) => {
+  const setField = (id, labelId, enabled) => {
     const input = document.getElementById(id);
     if (!input) return;
     input.disabled = !enabled;
-    const label = input.closest?.("label");
+    const label = document.getElementById(labelId) || input.closest?.("label");
     if (label) label.hidden = !enabled;
   };
-  setField("tailSearchScopeInput", allowed);
-  setField("tailFeizhuScopeInput", both);
+  setField("tailSearchScopeInput", "tailScopeField", allowed);
+  setField("tailFeizhuScopeInput", "tailFeizhuScopeField", both);
   const candidates = document.querySelector("#tailDiscoveryForm .tail-candidates");
   if (candidates) candidates.hidden = open;
 
@@ -1045,10 +1063,12 @@ export function buildTailQueryPayload() {
     ...(document.getElementById("tailProviderSelect")?.value === "both"
       ? {feizhu_search_scope: document.getElementById("tailFeizhuScopeInput")?.value || "open"} : {}),
     cabin: document.getElementById("tailCabinSelect").value,
-    max_price: Number(document.getElementById("tailQueryMaxPriceInput")?.value || 0) || null,
-    departure_time_start: document.getElementById("tailDepartureTimeStartInput")?.value || "",
-    departure_time_end: document.getElementById("tailDepartureTimeEndInput")?.value || "",
-    preferred_airlines: document.getElementById("tailAirlineInput")?.value || "",
+    max_price: null,
+    departure_time_start: "",
+    departure_time_end: "",
+    preferred_airlines: document.getElementById("tailAirlineSelect")
+      ? document.getElementById("tailAirlineSelect").value
+      : (document.getElementById("tailAirlineInput")?.value || ""),
     candidate_profile: tailState.form.candidateProfileOverride,
     ignore_cache: false, // Retained API field; unsupported absence caches are disabled.
     passengers: Number(document.getElementById("tailPassengersInput")?.value || 1),
@@ -1058,7 +1078,7 @@ export function buildTailQueryPayload() {
     target_results: budgets.target_results,
     candidates: selectedTailCandidates(),
     search_scope: document.getElementById("tailSearchScopeInput")?.value || "candidates",
-    filter_scope: document.getElementById("tailFilterScopeInput")?.value || "first_leg",
+    filter_scope: "first_leg",
     max_baseline_queries: budgets.max_baseline_queries,
     max_followup_candidates: budgets.max_followup_candidates,
     max_provider_calls: ["feizhu", "both"].includes(document.getElementById("tailProviderSelect")?.value)
