@@ -14,6 +14,24 @@ from core.config_manager import ConfigManager
 from test_experimental_queries import config_file
 
 
+def test_disabled_ctrip_profile_card_listed_as_disabled_but_cannot_open(tmp_path):
+    config = ConfigManager(config_file(tmp_path)).load()
+    config.providers["ctrip"].enabled = False
+    service = BrowserProfileService(
+        config=config,
+        repository=SimpleNamespace(
+            fetch_tail_discovery_attempts=Mock(return_value=[]),
+            fetch_snapshots=Mock(return_value=[]),
+        ),
+    )
+    rows = service.browser_profiles()["providers"]
+    row = next(item for item in rows if item["provider"] == "ctrip")
+    assert row["login_state"] == "disabled"
+    assert row["chrome_enabled"] is False
+    with pytest.raises(KeyError):
+        service.open_browser_profile("ctrip")
+
+
 @pytest.mark.parametrize("suffix", ["", "-recovery-2"])
 @pytest.mark.parametrize("fixed_enabled", [False, True])
 def test_manual_open_and_next_query_select_same_airchina_profile(tmp_path, monkeypatch, suffix, fixed_enabled):

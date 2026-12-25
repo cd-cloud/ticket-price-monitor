@@ -2,7 +2,7 @@ import { airportInputDisplayText, resolveAirportEntry, enhanceAirportInputs } fr
 import { responseErrorMessage, fetchApi } from "./api.js";
 import { dashboardState } from "./store.js";
 import { notifyComplete, normalizeAirlines, normalizeCode, parseCityList } from "./common.js";
-import { providerLabel, routeLabel, fetchDashboard, fetchLog, runAsyncQuery, scheduleDashboardPolling } from "./dashboard.js";
+import { providerLabel, routeLabel, fetchDashboard, fetchLog, runAsyncQuery, scheduleDashboardPolling, syncRouteProviderPills } from "./dashboard.js";
 import { setWorkspaceTab } from "./workspace.js";
 export function isRouteGroupEnabled() {
   return Boolean(document.getElementById("routeGroupEnabled")?.checked);
@@ -41,8 +41,20 @@ export function renderRouteExpansionPreview() {
     return;
   }
   const count = routeExpansionCount();
-  const warning = routeExpansionIssue();
-  preview.innerHTML = `<strong>预计创建 ${count} 条查询</strong><span>${warning || "，保存后会作为同一组展示"}</span>`;
+  const issue = routeExpansionIssue();
+  preview.textContent = "";
+  preview.classList?.toggle?.("is-mismatch", Boolean(issue));
+  const strong = document.createElement("strong");
+  const detail = document.createElement("span");
+  if (issue) {
+    strong.className = "route-preview-warning";
+    strong.textContent = "配对数量不一致：";
+    detail.textContent = `${issue.replace(/^，/, "")}；可改用「全部组合」或减少多的一方。`;
+  } else {
+    strong.textContent = `预计创建 ${count} 条航线`;
+    detail.textContent = "，保存后作为同组展示（多个地点用 / 或逗号分隔）";
+  }
+  preview.append(strong, detail);
 }
 
 export function collectSegmentRows() {
@@ -102,6 +114,8 @@ export function syncRouteFormVisibility() {
       input.disabled = isMultiCity || groupEnabled;
     });
   });
+  const swapBtn = document.getElementById("swapAirportsBtn");
+  if (swapBtn) swapBtn.hidden = isMultiCity || groupEnabled;
 }
 
 export function formatDateInputValue(date) {
@@ -220,6 +234,8 @@ export function syncProviderCapabilities() {
   if (!container) return;
   const autoUnchecked = [];
   container.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
+    const pillEl = checkbox.closest(".provider-pill");
+    if (pillEl?.dataset?.disabledProviderPill) return;
     const reason = providerIncompatibilityReason(checkbox.value);
     const pill = checkbox.closest(".provider-pill");
     if (reason) {
@@ -466,15 +482,20 @@ export function resetRouteForm() {
   if (targetCurrency) targetCurrency.value = "CNY";
   markFieldError(null, "");
   updateRouteFormEditingBanner("");
+  const nextSteps = document.getElementById("routeSavedNextSteps");
+  if (nextSteps) nextSteps.hidden = true;
   renderSegmentRows();
   const cabinSelect = document.getElementById("cabinSelect");
   if (cabinSelect && Array.from(cabinSelect.options).some((opt) => opt.value === "economy")) {
     cabinSelect.value = "economy";
   }
+  syncRouteProviderPills([]);
+  const availableProviders = Array.from(document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')).map(input => input.value);
+  const defaultProvider = availableProviders.includes("ctrip") ? "ctrip" : availableProviders[0];
   for (const checkbox of document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')) {
     delete checkbox.dataset.wasCheckedBeforeDisable;
     checkbox.disabled = false;
-    checkbox.checked = checkbox.value === "ctrip";
+    checkbox.checked = checkbox.value === defaultProvider;
   }
   syncRouteTypeMode();
   renderRouteExpansionPreview();
@@ -510,6 +531,7 @@ export function fillRouteForm(routeKey) {
   document.getElementById("originOptionsInput").value = route.origin;
   document.getElementById("destinationOptionsInput").value = route.destination;
   renderSegmentRows(route.segments || []);
+  syncRouteProviderPills(route.providers || []);
   for (const checkbox of document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')) {
     delete checkbox.dataset.wasCheckedBeforeDisable;
     checkbox.checked = (route.providers || []).includes(checkbox.value);
@@ -563,6 +585,7 @@ export function fillRouteGroupForm(groupId) {
   renderSegmentRows();
 
   const groupProviders = new Set(routes.flatMap((item) => item.providers || []));
+  syncRouteProviderPills(Array.from(groupProviders));
   for (const checkbox of document.querySelectorAll('#providerCheckboxes input[type="checkbox"]')) {
     delete checkbox.dataset.wasCheckedBeforeDisable;
     checkbox.checked = groupProviders.has(checkbox.value);
@@ -746,6 +769,8 @@ export async function deleteRoute(routeKey) {
   if (!response.ok) {
     throw new Error(await responseErrorMessage(response, "删除航线失败"));
   }
+  const nextSteps = document.getElementById("routeSavedNextSteps");
+  if (nextSteps) nextSteps.hidden = true;
   await fetchDashboard();
   notifyComplete("航线已删除");
 }
@@ -755,6 +780,8 @@ export async function deleteRouteGroup(groupId) {
   if (!response.ok) {
     throw new Error(await responseErrorMessage(response, "删除查询组失败"));
   }
+  const nextSteps = document.getElementById("routeSavedNextSteps");
+  if (nextSteps) nextSteps.hidden = true;
   await fetchDashboard();
   notifyComplete("航线组已删除");
 }

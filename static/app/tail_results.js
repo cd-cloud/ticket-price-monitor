@@ -127,14 +127,14 @@ export function renderTailQuoteInline(item, index) {
   const terms = tailShortTermsLabel(item.quote_terms, item);
   const isRechecking = Boolean(tailState.results.recheckingIds?.has(String(item.id)));
   const recheckDisabled = isRechecking || Boolean(tailState.results.recheckingIds?.size);
-  return `<article class="tail-result-card tail-quote-inline ${isRechecking ? "is-rechecking" : ""}" data-provider="${escapeHtml(item.provider || "unknown")}">
+  return `<article class="tail-result-card tail-quote-inline ${isRechecking ? "is-rechecking" : ""}" tabindex="-1" data-provider="${escapeHtml(item.provider || "unknown")}">
     <div class="tail-quote-inline-main">
       <span class="tail-quote-provider">${escapeHtml(providerLabel(item.provider))}</span>
       <strong class="tail-quote-price">${escapeHtml(formatCurrencyAmount(item.currency, item.price))}</strong>
       <small class="muted">${escapeHtml(terms)}</small>
     </div>
     <div class="tail-quote-inline-meta">
-      <small>${isRechecking ? "复核中… · " : ""}${escapeHtml(observedLabel)}</small>
+      <small>${escapeHtml(observedLabel)}</small>
     </div>
     <div class="tail-review-actions">
       ${item.id ? `<button type="button" class="ghost compact" data-tail-action="recheck" data-result-id="${key}" data-focus-key="recheck-${key}" ${recheckDisabled ? "disabled" : ""}>${isRechecking ? "复核中…" : "重新查此行程"}</button>` : ""}
@@ -143,10 +143,9 @@ export function renderTailQuoteInline(item, index) {
     ${item.recheck_outcome?.status === "failed" ? "<p class='tail-recheck-note'>最近复核失败，旧价待确认</p>" : ""}
     ${["inconclusive", "not_found"].includes(item.recheck_outcome?.status) ? "<p class='tail-recheck-note'>最近复核无法确认原行程，可重试；不代表已下架</p>" : ""}
     <details class="tail-details" data-disclosure="quote-${key}">
-      <summary data-focus-key="quote-details-${key}">行程与票规详情</summary>
+      <summary data-focus-key="quote-details-${key}">行程与报价详情</summary>
       <p>${escapeHtml(tailQuoteTermsLabel(item.quote_terms))}</p>
       ${item.search_metadata?.system_message ? `<p>平台提示：${escapeHtml(item.search_metadata.system_message)}</p>` : ""}
-      ${item.quote_terms?.source_price_field ? `<p>平台价格字段：${escapeHtml(item.quote_terms.source_price_field)}</p>` : ""}
       <div class="tail-leg-list">${renderTailLegList(item)}</div>
     </details>
   </article>`;
@@ -217,13 +216,17 @@ export function resetTailResultDisclosure() {
   tailState.results.disclosureState.clear();
 }
 
+function tailLatestOnlyKey(item) {
+  return `${item.provider}|${item.itinerary_key || [item.provider, item.origin, item.transfer, item.destination,
+    item.departure_date, item.cabin, item.passengers || 1, JSON.stringify(item.flight_details || [])].join("|")}`;
+}
+
 export function prepareTailResults(results) {
   let prepared = [...(results || [])];
   if (document.getElementById("tailLatestOnlyInput")?.checked) {
     const latest = new Map();
     for (const item of prepared) {
-      const key = `${item.provider}|${item.itinerary_key || [item.provider, item.origin, item.transfer, item.destination,
-        item.departure_date, item.cabin, item.passengers || 1, JSON.stringify(item.flight_details || [])].join("|")}`;
+      const key = tailLatestOnlyKey(item);
       const current = latest.get(key);
       if (!current || Date.parse(item.observed_at) > Date.parse(current.observed_at)
           || (item.observed_at === current.observed_at && Number(item.id) > Number(current.id))) latest.set(key, item);
@@ -270,7 +273,7 @@ export function renderTailResults(results) {
     let title, message, action = "";
     if (results.length) {
       title = "已有报价，但被列表筛选隐藏了";
-      message = "调整上方日期、价格或报价状态即可，不需要重新搜索。";
+      message = "调整上方平台、日期、价格或报价状态筛选即可，不需要重新搜索。";
       action = '<button type="button" class="ghost compact" data-tail-action="clear-filters">清除列表筛选</button>';
     } else if (tailState.results.view === "current" && !tailState.job.selectedId) {
       title = "先选择我要乘坐的行程";
@@ -307,9 +310,12 @@ export function renderTailResults(results) {
       let markup = "";
       if (freshItems.length) {
         const destCount = new Set(freshItems.map(item => item.destination).filter(Boolean)).size;
-        const hiddenCount = Math.max(0, results.length - visible.length);
+        const dedupCount = document.getElementById("tailLatestOnlyInput")?.checked
+          ? Math.max(0, results.length - new Set(results.map(tailLatestOnlyKey)).size)
+          : 0;
+        const filterHidden = Math.max(0, results.length - dedupCount - visible.length);
         markup += `<section class="tail-state-section tail-option-list">
-          <h3 class="tail-list-heading">可选方案 <span>${destCount} 个尾段城市 · ${freshItems.length} 条平台报价${hiddenCount ? ` · 已去重/筛选 ${hiddenCount} 条` : ""}</span></h3>
+          <h3 class="tail-list-heading">可选方案 <span>${destCount} 个尾段城市 · ${freshItems.length} 条平台报价${filterHidden ? ` · 筛选隐藏 ${filterHidden} 条` : ""}</span></h3>
           ${tailState.results.view === "history" ? renderTailHistoryRouteGroups(freshItems) : renderTailOptionList(freshItems)}
         </section>`;
       }

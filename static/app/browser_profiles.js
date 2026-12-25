@@ -35,13 +35,15 @@ export function resolveLoginGuide({
   dismissedSignature = "",
   resolvedProvider = "",
   resolvedBlockedAt = "",
+  enabledProviders = null,
 } = {}) {
   const candidates = [];
   for (const provider of ["ctrip", "airchina", "priceline"]) {
+    if (Array.isArray(enabledProviders) && !enabledProviders.includes(provider)) continue;
     const profile = profiles.find((item) => item.provider === provider) || null;
     const hint = hints.find((item) => item.provider === provider && item.needs_login) || null;
     if (!profile && !hint && awaitingProvider !== provider) continue;
-    if (profile && profile.chrome_enabled === false) continue;
+    if (profile && (profile.chrome_enabled === false || profile.login_state === "disabled")) continue;
     const label = LOGIN_PROVIDER_LABELS[provider] || provider;
     const blockedAt = String(hint?.blocked_at || profile?.login_blocked_at || "");
     const taskBlocked = tasks.some((task) => task.provider === provider && isLoginBlockError(task.last_error));
@@ -79,11 +81,11 @@ export function resolveLoginGuide({
   candidates.sort((a, b) => (a.mode === b.mode ? 0 : a.mode === "waiting" ? -1 : 1));
   const chosen = candidates[0];
   const signature = `${chosen.provider}:${chosen.mode}:${chosen.kind}:${chosen.blockedAt}`;
-  if (chosen.mode === "action" && dismissedSignature === signature) return null;
+  if (dismissedSignature === signature && (chosen.mode === "action" || (chosen.mode === "waiting" && chosen.kind !== "locked"))) return null;
   const titles = {
     login_required: `${chosen.label}需要重新登录`,
     broken: `${chosen.label}登录档案异常`,
-    missing: `切换部署后需重新登录${chosen.label}`,
+    missing: `${chosen.label}尚未登录`,
   };
   const descriptions = {
     login_required: `检测到${chosen.label}查询被登录验证拦截，按下面 3 步完成一次登录即可恢复查价：`,
@@ -140,6 +142,17 @@ export function ensureLoginGuideBanner() {
   });
 }
 
+function knownEnabledProviders() {
+  const data = dashboardState.data || {};
+  if (data.provider_registry && Object.keys(data.provider_registry).length) {
+    return (data.provider_options || []).filter(Boolean);
+  }
+  if (Array.isArray(data.provider_options) && (data.tasks || data.routes || data.run_feedback)) {
+    return data.provider_options.filter(Boolean);
+  }
+  return null;
+}
+
 export function currentLoginGuide() {
   return resolveLoginGuide({
     hints: dashboardState.data.session_hints || [],
@@ -151,6 +164,7 @@ export function currentLoginGuide() {
     dismissedSignature: loginGuideState.dismissedSignature,
     resolvedProvider: loginGuideState.resolvedProvider,
     resolvedBlockedAt: loginGuideState.resolvedBlockedAt,
+    enabledProviders: knownEnabledProviders(),
   });
 }
 
@@ -160,9 +174,13 @@ export function renderLoginGuideBanner() {
   const guide = currentLoginGuide();
   if (!guide) {
     if (loginGuideState.awaitingProvider) {
-      const label = LOGIN_PROVIDER_LABELS[loginGuideState.awaitingProvider] || loginGuideState.awaitingProvider;
+      const pendingProvider = loginGuideState.awaitingProvider;
+      const enabled = knownEnabledProviders();
       loginGuideState.awaitingProvider = "";
-      notifyComplete(`${label}登录档案已就绪，可以开始查询了`);
+      if (!Array.isArray(enabled) || enabled.includes(pendingProvider)) {
+        const label = LOGIN_PROVIDER_LABELS[pendingProvider] || pendingProvider;
+        notifyComplete(`${label}登录档案已就绪，可以开始查询了`);
+      }
     }
     banner.hidden = true;
     banner.innerHTML = "";
@@ -194,9 +212,10 @@ export function renderLoginGuideBanner() {
     <div class="login-guide-actions">
       ${waiting ? "" : `<button type="button" class="ghost compact login-guide-expand-btn" data-login-guide-action="toggle-steps" aria-expanded="${loginGuideState.stepsExpanded ? "true" : "false"}">${loginGuideState.stepsExpanded ? "收起步骤" : "操作步骤"}</button>`}
       ${waiting
-        ? `<button type="button" class="primary compact" data-login-guide-action="refresh" data-provider="${escapeHtml(guide.provider)}">我已完成，刷新状态</button>
-           <button type="button" class="ghost compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">重新打开窗口</button>`
-        : `<button type="button" class="primary compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">立即登录${escapeHtml(guide.label)}</button>
+        ? `<button type="button" class="secondary compact" data-login-guide-action="refresh" data-provider="${escapeHtml(guide.provider)}">我已完成，刷新状态</button>
+           <button type="button" class="ghost compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">重新打开窗口</button>
+           <button type="button" class="ghost compact subtle-action" data-login-guide-action="dismiss" aria-label="收起登录提示">收起</button>`
+        : `<button type="button" class="secondary compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">立即登录${escapeHtml(guide.label)}</button>
            <button type="button" class="ghost compact" data-login-guide-action="profiles">浏览器档案</button>
            <button type="button" class="ghost compact subtle-action" data-login-guide-action="dismiss" aria-label="暂时收起登录提示">收起</button>`}
     </div>
@@ -211,6 +230,9 @@ export async function startProviderLogin(provider = "ctrip") {
   try {
     await postBrowserProfileAction(provider, "open", { profile: "selected" });
   } catch (error) {
+    loginGuideState.awaitingProvider = "";
+    profileLockPollDeadline = 0;
+    if (typeof window !== "undefined") window.clearTimeout(profileLockPollTimer);
     await fetchBrowserProfiles().catch(() => {});
     renderLoginGuideBanner();
     throw error;
@@ -415,10 +437,10 @@ export function renderBrowserProfileCard(item) {
       ${item.login_state === "disabled" ? '<p class="muted profile-open-guide">该平台当前已停用，可在「设置 → 查询平台启用」中开启。</p>' : ""}
       ${info.locked ? `<p class="profile-open-guide">Chrome 窗口仍在打开：请在该窗口完成登录后正常关闭窗口，页面会自动检测并更新状态。</p>` : ""}
       <div class="profile-actions">
-        <button class="primary compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}">登录 / 打开浏览器</button>
-        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}" ${cleanDisabled}>清理并重新登录</button>
+        <button class="primary compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}" ${item.login_state === "disabled" ? "disabled" : ""}>登录 / 打开浏览器</button>
+        <button class="ghost compact" type="button" data-profile-action="clean" data-profile="selected" data-provider="${escapeHtml(item.provider)}" ${item.login_state === "disabled" ? "disabled" : cleanDisabled}>清理并重新登录</button>
       </div>
-      ${info.locked ? "" : '<p class="muted profile-lock-tip">完成登录后请先关闭 Chrome 窗口，再发起查询。</p>'}
+      ${item.login_state === "disabled" ? "" : info.locked ? "" : '<p class="muted profile-lock-tip">完成登录后请先关闭 Chrome 窗口，再发起查询。</p>'}
     </article>
   `;
 }

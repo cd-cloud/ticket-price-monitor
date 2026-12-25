@@ -103,10 +103,24 @@ import { confirmAction } from "./app/common.js";
   maxDate.setDate(maxDate.getDate() + 365);
   form.elements.departure_date.max = dateText(maxDate);
 
+  function formatErrorDetail(detail, status) {
+    if (typeof detail === "string" && detail.trim()) return detail;
+    if (Array.isArray(detail)) {
+      const messages = detail.map(item => item?.msg || item?.message).filter(Boolean);
+      if (messages.length) return `输入校验未通过：${messages.slice(0, 3).join("；")}`;
+    }
+    if (detail && typeof detail === "object" && typeof detail.message === "string") return detail.message;
+    return `请求未成功（HTTP ${status || "错误"}）`;
+  }
+
   async function request(url, options = {}) {
     const response = await fetchApi(url, {...options, timeoutMs: 10000});
-    const body = await response.json();
-    if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "请求失败，请刷新任务记录。");
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(formatErrorDetail(body?.detail, response.status));
+      err.status = response.status;
+      throw err;
+    }
     return body;
   }
 
@@ -143,7 +157,9 @@ import { confirmAction } from "./app/common.js";
     const preparing = preparationActive.has(sessionInfo.state);
     const running = activeJob && active.has(activeJob.status);
     let step = "prepare";
-    if (preparing || running) step = "run";
+    if (running) step = "run";
+    else if (sessionInfo.state === "closed") step = "prepare";
+    else if (preparing) step = "prepare";
     else if (activeJob?.status === "completed_reference") step = "results";
     else if (sessionInfo.state === "ready" || activeJob) step = "query";
     const order = ["prepare", "query", "run", "results"];
@@ -166,7 +182,7 @@ import { confirmAction } from "./app/common.js";
     } else if (activeJob?.status === "waiting_user") {
       nextAction.textContent = activeJob.stage === "form_inspection"
         ? "表单未能确认：请检查 Chrome 窗口，完成后点击“结束检查并关闭”。"
-        : "结果页需要人工处理：请在 Chrome 完成验证，再点击“继续读取”。";
+        : "结果页需要人工处理：请在 Chrome 完成验证，再回到本页点击「我已手动处理，继续读取」。";
     } else if (running) {
       nextAction.textContent = "查询正在进行；如需停止，请使用“取消任务”，已完成内容会保留。";
     } else if (sessionInfo.state === "waiting_user") {
@@ -175,6 +191,8 @@ import { confirmAction } from "./app/common.js";
       nextAction.textContent = activeJob?.status === "completed_reference"
         ? "已取得参考结果，可展开诊断详情；也可修改条件发起新查询。"
         : "登录态已准备，填写机场和日期后即可开始查询。";
+    } else if (["preparing", "opening", "validating", "cancelling"].includes(sessionInfo.state)) {
+      nextAction.textContent = "正在准备浏览器与登录态，请稍候…";
     } else {
       nextAction.textContent = "先在上方打开浏览器完成登录，再填写条件查询。";
     }
@@ -518,23 +536,26 @@ import { confirmAction } from "./app/common.js";
     if (job.status !== "completed_reference") return;
     const products = report.product_preview?.products || [];
     const rows = products.length ? products : (report.reference_preview?.offers || []);
+    const priceBox = document.createElement("section");
+    priceBox.className = "airchina-reference-box";
     const notice = document.createElement("p");
-    notice.textContent = "采样参考 · 每成人 CNY 不含税 · 非全量 · 未确认最终库存或可出票性 · 不用于正式比价";
-    results.appendChild(notice);
+    notice.textContent = "采样参考价 · 每成人 CNY 不含税 · 非全量参考";
+    priceBox.appendChild(notice);
     const table = document.createElement("table");
     const header = table.createTHead().insertRow();
-    ["航班", "出发 / 到达", "舱等 / 产品", products.length ? "基础票价（不含税）" : "起价（不含税）"].forEach(label => {
+    ["航班", "起飞 / 到达", "舱等", products.length ? "基础票价" : "不含税起价"].forEach(label => {
       const th = document.createElement("th"); th.textContent = label; header.appendChild(th);
     });
     const body = table.createTBody();
     for (const row of rows) {
       const tr = body.insertRow();
-      [row.flight_no, `${row.departure_time} / ${row.arrival_time}`,
-        `${row.cabin === "business" ? "公务舱" : "经济舱"}${row.product_name ? ` · ${row.product_name} ${row.seat_class}` : ""}`,
+      [row.flight_no, `${row.departure_time}–${row.arrival_time}`,
+        `${row.cabin === "business" ? "公务舱" : "经济舱"}`,
         products.length ? `¥${row.base_fare}` : `¥${row.reference_fare} 起`,
       ].forEach(text => { tr.insertCell().textContent = text; });
     }
-    results.appendChild(table);
+    priceBox.appendChild(table);
+    results.prepend(priceBox);
   }
 
   async function refresh() {
@@ -551,7 +572,7 @@ import { confirmAction } from "./app/common.js";
       const policyResume = document.getElementById("airchinaQueryResume");
       if (gate && policyText && policyResume) {
         const reason = {needs_verification:"验证码", blocked:"访问受限", rate_limited:"服务端限流", interrupted:"上次查询异常中断"};
-        policyText.textContent = `${gate.paused ? `已暂停：${reason[gate.pause_reason] || "需人工检查"}` : "查询保护已启用"} · 同一运行目录串行查询 · 最小启动间隔 ${gate.min_interval_seconds} 秒 · 缓存 ${gate.cache_ttl_seconds} 秒 · 查询流程启动 ${gate.browser_runs} 次 / 缓存命中 ${gate.cache_hits} 次${gate.retry_after_seconds ? ` · 至少还需等待 ${gate.retry_after_seconds} 秒` : ""}。流程启动次数不等于官网成功提交次数；这些是本地保护参数，不是官网免验证规则。`;
+        policyText.textContent = `${gate.paused ? `已暂停：${reason[gate.pause_reason] || "需人工检查"}` : "查询保护已开启"} · 串行查票 · 最小间隔 ${gate.min_interval_seconds} 秒 · 缓存 ${gate.cache_ttl_seconds} 秒${gate.retry_after_seconds ? ` · 还需等待 ${gate.retry_after_seconds} 秒` : ""}`;
         policyResume.hidden = !gate.paused;
         policyResume.disabled = Boolean(gate.active || gate.retry_after_seconds || busy);
       }
@@ -585,24 +606,57 @@ import { confirmAction } from "./app/common.js";
     if (busy) return;
     busy = true; ++generation; clearTimeout(timer);
     submit.disabled = resume.disabled = cancel.disabled = closeSession.disabled = true;
+    let failureMessage = "";
+    let clientRejected = false;
     try {
       const job = await request(url, {method: "POST", headers: {"Content-Type": "application/json"},
         ...(payload ? {body: JSON.stringify(payload)} : {})});
       selected = job.job_id;
       busy = false;
+      uncertain = false;
       await refresh();
+      return;
     } catch (exc) {
-      uncertain = true;
-      error.textContent = `${exc.message} 请先刷新记录确认任务是否已受理，勿重复提交。`;
-      // Keep mutations disabled until GET reconciles the unknown outcome.
+      const status = Number(exc?.status);
+      clientRejected = status >= 400 && status < 500;
+      uncertain = !clientRejected;
+      failureMessage = clientRejected
+        ? exc.message
+        : `${exc.message} 请点「刷新记录」确认任务是否已受理后再操作，勿重复提交。`;
+    }
+    busy = false;
+    if (clientRejected) {
+      const messageToKeep = failureMessage;
+      try { await refresh(); } catch (_) { /* refresh handles its own read errors */ }
+      uncertain = false;
+      renderSessionControls();
+      error.textContent = messageToKeep;
+    } else {
+      renderSessionControls();
       resume.disabled = cancel.disabled = submit.disabled = closeSession.disabled = true;
-    } finally { busy = false; }
+      error.textContent = failureMessage;
+    }
+    error.scrollIntoView?.({ block: "center", behavior: "smooth" });
   }
 
+  form.addEventListener("input", event => {
+    if (["origin", "destination"].includes(event.target?.name)) {
+      event.target.value = event.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+    }
+    if (error.textContent && !uncertain) error.textContent = "";
+  });
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!form.reportValidity()) return;
     const payload = Object.fromEntries(new FormData(form));
+    payload.origin = String(payload.origin || "").toUpperCase();
+    payload.destination = String(payload.destination || "").toUpperCase();
+    if (payload.origin === payload.destination) {
+      error.textContent = "出发机场和到达机场不能相同，请换一个到达机场。";
+      form.elements.destination?.focus();
+      error.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      return;
+    }
     payload.interaction_mode = form.elements.interaction_mode.value;
     payload.session_mode = form.elements.session_mode.value;
     payload.auto_confirm_notices = form.elements.auto_confirm_notices.checked;

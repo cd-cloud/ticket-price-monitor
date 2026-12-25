@@ -62,6 +62,38 @@ export function escapeHtml(value) {
 
 export let toastTimer = null;
 
+function positionCompletionToast(toast) {
+  if (!toast || toast.hidden || !toast.style || typeof toast.style.setProperty !== "function") return;
+  if (typeof window === "undefined" || typeof document === "undefined" || typeof window.innerWidth !== "number") return;
+  const tabs = document.getElementById("workspaceTabs");
+  let topPx = 12;
+  if (tabs && typeof tabs.getBoundingClientRect === "function") {
+    const r = tabs.getBoundingClientRect();
+    if (r.height > 0 && r.bottom > 0 && r.top < window.innerHeight) {
+      topPx = Math.max(12, Math.round(r.bottom) + 8);
+      const tools = document.getElementById("tailResultTools");
+      if (tools && typeof window.getComputedStyle === "function") {
+        const tr = tools.getBoundingClientRect();
+        if (window.getComputedStyle(tools).position === "sticky" && tr.top <= r.bottom + 20 && tr.bottom > r.bottom + 10) {
+          topPx = Math.max(topPx, Math.round(tr.bottom) + 8);
+        }
+      }
+    }
+  }
+  toast.style.setProperty("top", `${topPx}px`, "important");
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !window.__completionToastFollowBound) {
+  window.__completionToastFollowBound = true;
+  const syncToast = () => {
+    if (typeof document === "undefined") return;
+    const t = document.getElementById("completionToast");
+    if (t && !t.hidden) positionCompletionToast(t);
+  };
+  window.addEventListener("scroll", syncToast, { passive: true });
+  window.addEventListener("resize", syncToast);
+}
+
 export function notifyComplete(message, options = {}) {
   let toast = document.getElementById("completionToast");
   if (!toast) {
@@ -70,17 +102,32 @@ export function notifyComplete(message, options = {}) {
     toast.className = "completion-toast";
     toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");
-    toast.title = "点击关闭";
-    toast.addEventListener("click", () => { toast.hidden = true; });
+    toast.title = "点击关闭（Esc 关闭）";
+    toast.addEventListener("click", () => {
+      window.clearTimeout(toastTimer);
+      toast.hidden = true;
+    });
     document.body.appendChild(toast);
   }
   toast.textContent = message;
   toast.classList.toggle("is-warning", options.kind === "warning");
   toast.hidden = false;
+  positionCompletionToast(toast);
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toast.hidden = true;
   }, options.durationMs || 2200);
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function" && !document.__completionToastEscBound) {
+  document.__completionToastEscBound = true;
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const toast = document.getElementById("completionToast");
+    if (!toast || toast.hidden) return;
+    window.clearTimeout(toastTimer);
+    toast.hidden = true;
+  });
 }
 
 export function renderSessionHints(hints = []) {

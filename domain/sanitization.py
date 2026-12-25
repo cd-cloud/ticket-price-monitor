@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 
 _PATH_SECRET_PATTERN = re.compile(
@@ -28,6 +28,20 @@ def _sanitize_url_path(path: str) -> str:
     return "/".join(segments)
 
 
+_SAFE_URL_QUERY_KEYS = {"ddate", "departure_date", "departuredate", "date", "cabin", "t"}
+_SAFE_URL_QUERY_VALUE = re.compile(r"^[A-Za-z0-9_.:,-]{1,64}$")
+
+
+def _sanitize_url_query(query: str) -> str:
+    if not query:
+        return ""
+    kept = []
+    for key, val in parse_qsl(query, keep_blank_values=False):
+        if str(key).lower() in _SAFE_URL_QUERY_KEYS and _SAFE_URL_QUERY_VALUE.fullmatch(str(val)):
+            kept.append((key, val))
+    return urlencode(kept)
+
+
 def sanitize_url(value: object) -> str:
     try:
         parsed = urlsplit(str(value or ""))
@@ -35,7 +49,7 @@ def sanitize_url(value: object) -> str:
             return ""
         hostname = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
         netloc = hostname + (f":{parsed.port}" if parsed.port else "")
-        return urlunsplit((parsed.scheme, netloc, _sanitize_url_path(parsed.path), "", ""))
+        return urlunsplit((parsed.scheme, netloc, _sanitize_url_path(parsed.path), _sanitize_url_query(parsed.query), ""))
     except (TypeError, ValueError):
         return ""
 

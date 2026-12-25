@@ -137,7 +137,8 @@ def normalize_airport_code(value: Any) -> str:
         code = CLEAN_AIRPORT_ALIAS_CODE_MAP.get(candidate)
         if code:
             return code
-    return text.upper()
+    upper = text.upper()
+    return upper if len(upper) == 3 and upper.isascii() and upper.isalnum() else ""
 
 
 def _atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:

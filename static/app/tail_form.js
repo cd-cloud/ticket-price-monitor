@@ -30,6 +30,7 @@ export function tailDefaultBudgets() {
 export function saveTailForm() {
   try {
     const fields = Object.fromEntries(tailFormFieldIds().map(id => [id, document.getElementById(id)?.value || ""]));
+    fields.tailCandidateProfileSelect = tailState.form.candidateProfileOverride || "";
     localStorage.setItem("tail-search-form-v1", JSON.stringify({
       fields, manual: tailState.form.candidatesManual, candidates: selectedTailCandidates(),
     }));
@@ -84,13 +85,17 @@ export function updateTailFormSummary() {
     filters.textContent = [
       cabinLabel(value("tailCabinSelect")), airlineLabel, pax > 1 ? `${pax} 人` : "",
     ].filter(Boolean).join(" · ");
+    filters.title = filters.textContent;
   }
   const settings = document.getElementById("tailSearchSummary");
-  if (settings) settings.textContent = value("tailProviderSelect") === "both"
-    ? `携程查 ${selectedTailCandidates().length} 个 · 飞猪${{open:"自动找尾段", hybrid:"自动找 + 补查", candidates:"查勾选城市"}[value("tailFeizhuScopeInput")] || "自动找尾段"}`
-    : value("tailSearchScopeInput") === "open" ? "自动找尾段（非全量）"
-    : value("tailSearchScopeInput") === "hybrid" ? `自动找 + 补查 · ${selectedTailCandidates().length} 个候选`
-    : `${selectedTailCandidates().length} 个候选城市`;
+  if (settings) {
+    settings.textContent = value("tailProviderSelect") === "both"
+      ? `携程查 ${selectedTailCandidates().length} 个 · 飞猪${{open:"自动找尾段", hybrid:"自动找 + 补查", candidates:"查勾选城市"}[value("tailFeizhuScopeInput")] || "自动找尾段"}`
+      : value("tailSearchScopeInput") === "open" ? "自动找尾段（非全量）"
+      : value("tailSearchScopeInput") === "hybrid" ? `自动找 + 补查 · ${selectedTailCandidates().length} 个候选`
+      : `${selectedTailCandidates().length} 个候选城市`;
+    settings.title = settings.textContent;
+  }
   syncTailQuickDates();
   updateTailResultContext();
 }
@@ -98,7 +103,8 @@ export function updateTailFormSummary() {
 export function tailQuickDateValue(preset, base = new Date()) {
   const date = new Date(base.getFullYear(), base.getMonth(), base.getDate());
   if (preset === "weekend") {
-    const offset = ((5 - date.getDay()) + 7) % 7 || 7;
+    const diff = ((5 - date.getDay()) + 7) % 7;
+    const offset = diff < 5 ? diff + 7 : diff;
     date.setDate(date.getDate() + offset);
     return formatDateInputValue(date);
   }
@@ -232,44 +238,49 @@ export function updateTailRunAction() {
   const hint = document.getElementById("tailRunHint");
   if (!button) return;
   const booting = Boolean(tailState.connection.booting);
+  const switching = Boolean(tailState.job.switching);
   const busy = tailBusy();
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   const differs = Boolean(job && tailQueryDiffers(job.payload || {}, buildTailQueryPayload()));
-  const edited = Boolean(differs && tailState.form.touched);
-  const canResume = Boolean(job && !busy && !tailState.connection.unknown && !booting && !differs && tailJobCanResume(job));
+  const edited = Boolean(differs);
+  const canResume = Boolean(job && !busy && !switching && !tailState.connection.unknown && !booting && !differs && tailJobCanResume(job));
   button.classList.toggle("primary", canResume || !job || differs);
   button.classList.toggle("ghost", Boolean(job && !differs && !canResume));
-  button.textContent = booting ? "读取状态中…" : busy ? "查询进行中" : !job ? "开始查询"
+  button.textContent = switching ? "正在切换任务…" : booting ? "读取状态中…" : busy ? "查询进行中" : !job ? "开始查询"
     : canResume ? "继续此任务"
-      : !differs ? "使用表单条件重新查询" : edited ? "使用新条件查询" : "开始新查询";
+      : differs ? "使用新条件查询" : "使用表单条件重新查询";
   const view = document.getElementById("tailViewResultsBtn");
   if (view) {
-    const emphasize = !busy && tailState.results.items.length > 0
-      && (tailState.results.view === "history" || Boolean(job && job.status === "finished"));
-    view.classList.toggle("primary", emphasize);
-    view.classList.toggle("ghost", !emphasize);
+    view.classList.toggle("primary", false);
+    view.classList.toggle("ghost", true);
     view.textContent = "查看方案 ↓";
   }
   if (typeof document !== "undefined") {
     document.querySelectorAll("#tailJobSummary button[data-tail-action='resume']").forEach(btn => {
-      btn.classList.toggle("primary", !canResume);
-      btn.classList.toggle("ghost", canResume);
+      btn.classList.toggle("primary", false);
+      btn.classList.toggle("ghost", true);
     });
+    if (differs) {
+      document.querySelectorAll("#tailJobSummary button[data-tail-action='retry-failed']").forEach(btn => {
+        btn.classList.toggle("primary", false);
+        btn.classList.toggle("ghost", true);
+      });
+    }
     document.querySelectorAll("#tailJobSummary .tail-task-action-note").forEach(note => {
       note.hidden = canResume;
     });
   }
   if (!hint) return;
-  hint.textContent = booting ? "正在读取后台任务状态，稍候即可开始查询。"
+  hint.textContent = switching ? "正在切换查看的任务，请稍候…"
+    : booting ? "正在读取后台任务状态，稍候即可开始查询。"
     : tailState.connection.unknown
     ? "连接中断，后台状态待确认；请勿重复发起。"
     : busy ? "已完成的结果会逐步出现；停止查询会保留已保存结果。"
       : canResume ? "沿用该任务已完成的进度继续查询剩余城市，不重复查询已完成项。"
-      : !job ? "填写我要乘坐的行程后开始查询；条件只保存在本机。"
+      : !job ? "填写出发地和实际到达地后开始查询。"
         : tailState.results.view === "history" ? "当前浏览历史方案；新查询使用上方表单条件，不改变历史结果。"
-          : edited ? "将使用已修改的条件开始新查询；下方仍为原任务结果。"
-            : differs ? "上方表单条件与当前任务不同；可点击「载入此任务条件」或填写后查询。"
-              : "使用上方表单条件开始新查询；已保存结果仍会保留。";
+          : differs ? "将按上方已修改的条件开始新查询；下方仍为原任务结果（可点「载入此任务条件」还原）。"
+            : "使用上方表单条件开始新查询；已保存结果仍会保留。";
 }
 
 export function updateTailResultContext() {
@@ -284,7 +295,7 @@ export function updateTailResultContext() {
   const loadButton = document.getElementById("tailLoadTaskBtn");
   if (loadButton) {
     loadButton.hidden = true;
-    loadButton.disabled = tailBusy();
+    loadButton.disabled = tailBusy() || Boolean(tailState.job.switching);
   }
   if (tailState.results.view === "history") {
     context.textContent = "";
@@ -314,9 +325,14 @@ export function updateTailResultContext() {
   } else if (p.search_scope) {
     parts.push({candidates:"按候选城市查询", open:"自动找尾段", hybrid:"自动找 + 补查"}[p.search_scope] || p.search_scope);
   }
-  if (Array.isArray(p.candidates) && p.search_scope !== "open" && p.candidates.length) {
-    const preview = p.candidates.slice(0, 6).map(cityName).join("、");
-    parts.push(`${p.candidates.length} 个候选：${preview}${p.candidates.length > 6 ? " 等" : ""}`);
+  const candSource = (Array.isArray(job.result?.effective_candidates) && job.result.effective_candidates.length
+    ? job.result.effective_candidates
+    : (Array.isArray(job.progress?.effective_candidates) && job.progress.effective_candidates.length
+      ? job.progress.effective_candidates : p.candidates));
+  const candList = (Array.isArray(candSource) ? candSource : []).filter(code => code && code !== "__OPEN__");
+  if (candList.length && p.search_scope !== "open") {
+    const preview = candList.slice(0, 6).map(cityName).join("、");
+    parts.push(`${candList.length} 个候选：${preview}${candList.length > 6 ? " 等" : ""}`);
   }
   if (p.max_price) parts.push(`当时价格上限 ¥${p.max_price}`);
   if (p.departure_time_start || p.departure_time_end) {
@@ -335,7 +351,7 @@ export function updateTailResultContext() {
       || (draftPayload.departure_date || "") !== (p.departure_date || "");
     const shortLabel = item => `${String(item.origin || "").toUpperCase()} → ${String(item.transfer || "").toUpperCase()} · ${item.departure_date || "日期未定"}`;
     if (!routeChanged) {
-      notice.textContent = `条件已修改（未查询）：筛选或平台与所选任务不同；下方仍为所选任务 ${shortLabel(p)} 的结果。`;
+      notice.textContent = `条件已修改（未查询）：人数、舱位、航司或平台等其他条件与所选任务不同；下方仍为所选任务 ${shortLabel(p)} 的结果。`;
     } else {
       notice.textContent = `条件已修改：表单为 ${shortLabel(draftPayload)}（未查询），下方仍为所选任务 ${shortLabel(p)} 的结果。`;
     }
@@ -350,6 +366,30 @@ export function refreshTailAirportMeta() {
   });
 }
 
+function readAirportLabelHints() {
+  try { return JSON.parse(localStorage.getItem("tail-airport-label-hints") || "{}") || {}; }
+  catch { return {}; }
+}
+
+function jobAirportLabels(jobId) {
+  try { return JSON.parse(sessionStorage.getItem("tail-job-airport-labels") || "{}")?.[jobId] || null; }
+  catch { return null; }
+}
+
+export function rememberSubmittedAirportLabels(jobId, originCode, transferCode, originLabel, transferLabel) {
+  try {
+    const hints = readAirportLabelHints();
+    if (originCode && originLabel) hints[originCode] = originLabel;
+    if (transferCode && transferLabel) hints[transferCode] = transferLabel;
+    localStorage.setItem("tail-airport-label-hints", JSON.stringify(hints));
+    if (jobId) {
+      const all = JSON.parse(sessionStorage.getItem("tail-job-airport-labels") || "{}") || {};
+      all[jobId] = { origin: originLabel || "", transfer: transferLabel || "" };
+      sessionStorage.setItem("tail-job-airport-labels", JSON.stringify(all));
+    }
+  } catch { /* Storage optional */ }
+}
+
 export function loadSelectedTailJobConditions(options) {
   const openEditor = options?.openEditor !== false;
   const job = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
@@ -360,8 +400,14 @@ export function loadSelectedTailJobConditions(options) {
     const input = document.getElementById(id);
     if (input) input.value = String(transform(payload[key]) ?? "");
   };
-  assign("tailOriginInput", "origin");
-  assign("tailTransferInput", "transfer");
+  const labelsForJob = jobAirportLabels(job.job_id) || {};
+  const codeHints = readAirportLabelHints();
+  const originLabel = labelsForJob.origin || codeHints[String(payload.origin || "").toUpperCase()];
+  const transferLabel = labelsForJob.transfer || codeHints[String(payload.transfer || "").toUpperCase()];
+  if (originLabel) assign("tailOriginInput", "origin", () => originLabel);
+  else assign("tailOriginInput", "origin");
+  if (transferLabel) assign("tailTransferInput", "transfer", () => transferLabel);
+  else assign("tailTransferInput", "transfer");
   assign("tailDateInput", "departure_date");
   assign("tailProviderSelect", "provider");
   assign("tailFeizhuScopeInput", "feizhu_search_scope");
@@ -381,8 +427,25 @@ export function loadSelectedTailJobConditions(options) {
     if (profile) profile.value = tailState.form.candidateProfileOverride;
   }
   const candidates = Array.isArray(payload.candidates)
-    ? payload.candidates.map(normalizeCode).filter(Boolean) : null;
-  if (candidates && payload.search_scope !== "open") {
+    ? payload.candidates.map(normalizeCode).filter(code => code && code !== "__OPEN__") : null;
+  const scope = payload.search_scope || "candidates";
+  if (candidates && scope === "candidates") {
+    const airlineValue = airlineSelect?.value || (Array.isArray(payload.preferred_airlines)
+      ? payload.preferred_airlines.join(",") : String(payload.preferred_airlines || ""));
+    const autoCodes = tailDefaultCodesForProfile(tailState.form.candidateProfileOverride, airlineValue)
+      .map(code => String(code || "").toUpperCase())
+      .filter(code => code && !excludedTailDestinationCodes().has(code));
+    const sortedCand = [...new Set(candidates)].sort();
+    const sortedAuto = [...new Set(autoCodes)].sort();
+    const matchesAuto = sortedCand.length === sortedAuto.length
+      && sortedCand.every((code, index) => code === sortedAuto[index]);
+    tailState.form.candidatesManual = !matchesAuto;
+    tailState.form.savedCandidates = matchesAuto ? null : candidates;
+    const checkedSet = new Set(matchesAuto ? sortedAuto : candidates);
+    document.querySelectorAll('#tailCandidateList input').forEach(input => {
+      input.checked = checkedSet.has(input.value);
+    });
+  } else if (candidates && scope !== "open") {
     tailState.form.candidatesManual = true;
     tailState.form.savedCandidates = candidates;
     document.querySelectorAll('#tailCandidateList input').forEach(input => {
@@ -421,7 +484,7 @@ export function updateTailResultTools() {
   if (quickFilter) {
     const providers = new Set(tailState.results.items.map(item => item.provider).filter(Boolean));
     const selected = document.getElementById("tailResultProviderFilter")?.value || "";
-    quickFilter.hidden = providers.size < 2;
+    quickFilter.hidden = providers.size < 2 && !selected;
     quickFilter.querySelectorAll("[data-tail-provider]").forEach(button => {
       const provider = button.dataset.tailProvider;
       const count = provider ? tailState.results.items.filter(item => item.provider === provider).length : tailState.results.items.length;
@@ -449,13 +512,14 @@ export function renderTailSchedules(schedules) {
   list.innerHTML = schedules.map(item => {
     const route = item.route || {};
     const title = `${tailPlaceLabel(route.origin)} → ${tailPlaceLabel(route.transfer)} · ${route.departure_date || "日期未记录"} · ${providerLabel(route.provider)}`;
-    const frequency = Number(item.interval_days) === 1 ? "每天" : `每 ${item.interval_days} 天`;
+    const frequency = Number(item.interval_days) === 1 ? "每天" : Number(item.interval_days) === 7 ? "每周" : `每 ${item.interval_days} 天`;
     const last = item.last_job_status
       ? `上次 ${tailJobStatusLabel(item.last_job_status)}${item.last_job_saved != null ? ` · 保存 ${item.last_job_saved} 条` : ""}`
       : "尚未运行";
+    const timing = item.enabled ? ` · 下次 ${escapeHtml(formatQueryTime(item.next_run_at))}` : " · 已停用（不会自动执行）";
     return `<div class="tail-schedule-item ${item.enabled ? "" : "disabled"}" data-schedule-id="${escapeHtml(item.schedule_id)}">
       <div><strong>${escapeHtml(title)}</strong>
-        <span>${frequency} ${escapeHtml(item.run_time)} · 下次 ${escapeHtml(formatQueryTime(item.next_run_at))}</span>
+        <span>${frequency} ${escapeHtml(item.run_time)}${timing}</span>
         <small>${escapeHtml(last)}</small>
         ${item.last_error ? `<p class="tail-warning">${escapeHtml(item.last_error)}</p>` : ""}</div>
       <div class="tail-schedule-item-actions">
@@ -467,11 +531,18 @@ export function renderTailSchedules(schedules) {
 }
 
 export async function saveTailSchedule() {
+  showTailError("");
   const payload = buildTailQueryPayload();
+  if (!payload.origin || !payload.transfer || !payload.departure_date) {
+    showTailError("保存定时计划前，请先填写出发地、实际到达地和出发日期。");
+    return;
+  }
+  const timeInput = document.getElementById("tailScheduleTimeInput");
+  if (timeInput && !timeInput.value) timeInput.value = "09:00";
   const body = {
     payload,
     interval_days: Number(document.getElementById("tailScheduleIntervalInput")?.value || 1),
-    run_time: document.getElementById("tailScheduleTimeInput")?.value || "09:00",
+    run_time: timeInput?.value || "09:00",
   };
   const response = await fetchApi("/api/tail-discovery/schedules", {
     method: "POST",
@@ -483,6 +554,7 @@ export async function saveTailSchedule() {
   saveTailForm();
   const refreshed = await tailGetJson("/api/tail-discovery/schedules");
   renderTailSchedules(refreshed.schedules || [data]);
+  showTailError("");
   notifyComplete("定时查询已保存；服务运行时会按计划执行。");
 }
 
@@ -505,10 +577,48 @@ export async function deleteTailSchedule(scheduleId) {
 }
 
 export function filterTailCandidateList() {
-  const keyword = document.getElementById("tailCandidateSearch").value.trim().toLowerCase();
-  document.querySelectorAll("#tailCandidateList label").forEach(label => {
-    label.hidden = !label.textContent.toLowerCase().includes(keyword);
+  const searchInput = document.getElementById("tailCandidateSearch");
+  if (!searchInput) return;
+  const keyword = String(searchInput.value || "").trim().toLowerCase();
+  const labels = Array.from(document.querySelectorAll("#tailCandidateList label"));
+  let visibleCount = 0;
+  let selectableCount = 0;
+  labels.forEach(label => {
+    const match = !keyword || label.textContent.toLowerCase().includes(keyword);
+    label.hidden = !match;
+    if (!match) return;
+    visibleCount += 1;
+    const input = typeof label.querySelector === "function" ? label.querySelector("input") : null;
+    if (!input || !input.disabled) selectableCount += 1;
   });
+  const container = document.getElementById("tailCandidateList");
+  if (container && typeof document.createElement === "function") {
+    let emptyHint = document.getElementById("tailCandidateEmptyHint");
+    if (!emptyHint) {
+      emptyHint = document.createElement("p");
+      emptyHint.id = "tailCandidateEmptyHint";
+      emptyHint.className = "muted tail-candidate-empty";
+      container.appendChild(emptyHint);
+    }
+    emptyHint.hidden = visibleCount > 0 || !labels.length;
+    if (!emptyHint.hidden) emptyHint.textContent = `没有名称含「${searchInput.value.trim()}」的候选城市，可清空搜索词查看完整名单。`;
+  }
+  const selectFilteredBtn = document.querySelector("[data-candidates='all']");
+  if (selectFilteredBtn) {
+    if (!keyword) {
+      selectFilteredBtn.textContent = `全选列表全部（${selectableCount}）`;
+      selectFilteredBtn.disabled = selectableCount === 0;
+      selectFilteredBtn.title = "";
+    } else if (selectableCount > 0) {
+      selectFilteredBtn.textContent = `勾选筛选出的 ${selectableCount} 城`;
+      selectFilteredBtn.disabled = false;
+      selectFilteredBtn.title = "";
+    } else {
+      selectFilteredBtn.textContent = visibleCount > 0 ? "筛选出的城市已排除" : "勾选筛选出的 0 城";
+      selectFilteredBtn.disabled = true;
+      selectFilteredBtn.title = visibleCount > 0 ? "筛选出的城市与出发地或实际到达地相同，已自动排除" : "";
+    }
+  }
 }
 
 
@@ -541,16 +651,16 @@ export function ensureTailDiscoveryPanel() {
     <div class="panel-head">
       <div class="tail-title-group">
         <div class="tail-title-row">
-          <h2>甩尾比价</h2>
-          <span class="tail-hero-tag">直查联程 · 只坐首段</span>
+          <h2>甩尾查询</h2>
+          <span class="tail-hero-tag">买联程只坐首段</span>
+          <p class="tail-intro-note muted">买 A→C 联程、只坐 A→B，后半段不坐，用组合低价到中转地。</p>
         </div>
       </div>
       <div class="tail-subnav" role="group" aria-label="甩尾发现子页面">
-        <button type="button" data-tail-view="current" aria-pressed="true">查票比价</button>
+        <button type="button" data-tail-view="current" aria-pressed="true">本次方案</button>
         <button type="button" data-tail-view="history" aria-pressed="false">历史方案</button>
       </div>
     </div>
-    <p id="tailActionError" role="alert" hidden></p>
     <form id="tailDiscoveryForm" class="tail-form">
       <details id="tailQueryEditor" class="tail-query-editor" open>
         <summary><span>行程与搜索条件</span><span id="tailQuerySummary" class="muted">填写出发地、实际到达地和日期</span></summary>
@@ -642,7 +752,7 @@ export function ensureTailDiscoveryPanel() {
                 <p id="tailHybridScopeNotice" class="tail-scope-note muted" hidden>先自动找出票尾段，再结合勾选城市和历史线索补查。</p>
                 <div class="tail-candidates">
                   <div class="tail-candidate-bar">
-                    <label class="tail-profile-label">名单来源<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option></select></label>
+                    <label class="tail-profile-label">名单来源<select id="tailCandidateProfileSelect"><option value="">按航司推荐</option><option value="ALL_DOMESTIC">国内航点</option><option value="DEFAULT">基础目的地</option><option value="CUSTOM" hidden>自定义勾选</option></select></label>
                     <div id="tailCandidateSummary" class="tail-candidate-summary" role="status">正在加载候选城市…</div>
                   </div>
                   <details class="tail-candidate-box">
@@ -679,7 +789,8 @@ export function ensureTailDiscoveryPanel() {
         <button id="tailCancelBtn" class="ghost danger" type="button" hidden disabled>停止查询</button>
         <button id="tailLoadTaskBtn" class="ghost" type="button" data-tail-action="load-task" hidden>载入此任务条件</button>
         <button id="tailViewResultsBtn" class="ghost" type="button" hidden>查看方案 ↓</button>
-        <span id="tailRunHint" class="muted">填写我要乘坐的行程后开始查询；条件只保存在本机。</span>
+        <span id="tailRunHint" class="muted">填写出发地和实际到达地后开始查询；下方只坐这一段。</span>
+        <p id="tailActionError" role="alert" hidden></p>
       </div>
     </form>
     <p id="tailConnectionStatus" role="status" hidden></p>
@@ -711,7 +822,7 @@ export function ensureTailDiscoveryPanel() {
         <details id="tailResultFilters">
           <summary id="tailResultFilterSummary">筛选</summary>
           <div class="tail-toolbar">
-            <label class="tail-control">报价平台<select id="tailResultProviderFilter"><option value="">全部平台</option><option value="ctrip">携程</option><option value="feizhu">飞猪</option></select></label>
+            <select id="tailResultProviderFilter" hidden aria-hidden="true" tabindex="-1"><option value="">全部平台</option><option value="ctrip">携程</option><option value="feizhu">飞猪</option></select>
             <label class="tail-control">报价状态<select id="tailTrustInput"><option value="all">全部状态</option><option value="verified">航段已核对</option><option value="review">航段待核实</option><option value="stale">较早检索</option></select></label>
             <label class="tail-control">出发日期<select id="tailDateFilter"><option value="">全部日期</option></select></label>
             <label class="tail-control">价格上限<input id="tailMaxPriceInput" type="number" min="0" step="50" placeholder="只筛当前结果" /></label>
@@ -806,7 +917,7 @@ export function ensureTailDiscoveryPanel() {
     if (historyJob) {
       setTailResultView("current");
       await selectTailJob(historyJob.dataset.historySelectJob).catch(error => showTailError(error.message));
-      if (!tailState.form.touched && tailState.job.selected?.job_id === historyJob.dataset.historySelectJob) {
+      if (tailState.job.selected?.job_id === historyJob.dataset.historySelectJob) {
         loadSelectedTailJobConditions({ openEditor: false });
       }
       return;
@@ -818,9 +929,11 @@ export function ensureTailDiscoveryPanel() {
       tailState.form.candidatesManual = action !== "recommended";
       if (action === "recommended") applyTailAirlineDefaults();
       else document.querySelectorAll('#tailCandidateList input').forEach(input => {
+        const label = input.closest?.("label");
         if (action === "none") input.checked = false;
-        else if (!input.disabled && !input.closest("label").hidden) input.checked = true;
+        else if (!input.disabled && !(label && label.hidden)) input.checked = true;
       });
+      filterTailCandidateList();
       updateTailCandidateSummary(); saveTailForm(); return;
     }
     const view = event.target.closest("[data-tail-view]");
@@ -865,27 +978,53 @@ export function ensureTailDiscoveryPanel() {
       return;
     }
     if (action === "load-task") {
-      if (!tailBusy()) loadSelectedTailJobConditions();
+      if (!tailBusy()) {
+        loadSelectedTailJobConditions({ openEditor: false });
+        document.getElementById("tailOriginInput")?.focus({ preventScroll: true });
+        notifyComplete("已载入该任务的查询条件");
+      }
       return;
     }
     if (action === "edit") {
       document.getElementById("tailQueryEditor").open = true;
       document.getElementById("tailOriginInput").focus(); return;
     }
-    if (tailState.connection.submitting || tailState.connection.unknown || (tailBusy() && action !== "continue")) return;
+    if (action === "retry-results") {
+      const label = button.textContent || "立即重试";
+      button.disabled = true;
+      button.textContent = "重试中…";
+      try { await fetchTailResults(); } catch (_) { /* inline error stays visible */ }
+      finally {
+        if (button.isConnected) { button.disabled = false; button.textContent = label; }
+      }
+      return;
+    }
+    if (tailState.connection.submitting || (tailState.connection.unknown && action !== "cancel")
+        || (tailBusy() && !["continue", "cancel"].includes(action))) return;
     button.disabled = true;
     showTailError("");
     try {
-      await handleTailJobAction(action, button.dataset.jobId);
+      await handleTailJobAction(action, button.dataset.jobId || (action === "cancel" ? tailState.job.activeId : ""));
     } catch (error) { showTailError(error.message); }
-    finally { button.disabled = Boolean(tailState.job.activeId); }
+    finally {
+      if (action === "cancel") updateTailCancelButton(tailState.job.activeSnapshot);
+      else button.disabled = Boolean(tailState.job.activeId);
+      updateTailBusyControls();
+    }
   });
   document.getElementById("tailSwapBtn")?.addEventListener("click", () => swapTailAirports());
   panel.querySelectorAll("[data-tail-quick-date]").forEach(button => {
     button.addEventListener("click", () => applyTailQuickDate(button.dataset.tailQuickDate));
   });
   document.getElementById("tailCancelBtn").addEventListener("click", () => cancelActiveTailJob().catch(error => showTailError(error.message)));
-  document.getElementById("tailRefreshBtn").addEventListener("click", () => fetchTailResults().catch(() => {}));
+  document.getElementById("tailRefreshBtn").addEventListener("click", async (event) => {
+    const btn = event.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "刷新中…";
+    try { await fetchTailResults(); } catch (_) { /* inline error box with retry stays visible */ }
+    finally { btn.disabled = false; btn.textContent = "刷新已存结果"; }
+  });
   document.getElementById("tailViewResultsBtn").addEventListener("click", () => {
     const heading = document.getElementById("tailResultsHeading");
     heading.focus({preventScroll:true});
@@ -904,7 +1043,8 @@ export function ensureTailDiscoveryPanel() {
     if (!item) return;
     const action = button.dataset.tailScheduleAction;
     if (action === "delete") {
-      const ok = await confirmAction("确定删除这条甩尾定时查询计划？", {
+      const text = item.querySelector("strong")?.textContent?.trim() || "";
+      const ok = await confirmAction(`确定删除定时计划「${text}」吗？`, {
         title: "删除定时计划",
         confirmText: "确认删除",
         danger: true,
@@ -916,7 +1056,9 @@ export function ensureTailDiscoveryPanel() {
     const operation = action === "toggle"
       ? updateTailScheduleEnabled(item.dataset.scheduleId, button.dataset.scheduleEnabled === "true")
       : deleteTailSchedule(item.dataset.scheduleId);
-    operation.catch(error => showTailError(error.message)).finally(() => { button.disabled = false; });
+    operation.then(() => {
+      if (action === "delete") document.getElementById("tailScheduleSaveBtn")?.focus({ preventScroll: true });
+    }).catch(error => showTailError(error.message)).finally(() => { button.disabled = false; });
   });
   document.getElementById("tailJobPicker").addEventListener("change", event => selectTailJob(event.target.value).catch(error => showTailError(error.message)));
   for (const id of ["tailTrustInput", "tailSortSelect", "tailDateFilter", "tailLatestOnlyInput", "tailMaxPriceInput", "tailResultProviderFilter"]) {
@@ -952,6 +1094,7 @@ export async function fetchTailCandidates() {
     tailState.form.savedCandidates = null;
   }
   applyTailAirlineDefaults();
+  filterTailCandidateList();
   tailState.form.candidatesLoaded = true;
   if (tailState.results.items.length) renderTailResults(tailState.results.items);
 }
@@ -963,22 +1106,26 @@ export function selectedTailCandidates() {
     .map((input) => input.value);
 }
 
-export function tailDefaultCodesForAirlines(value) {
-  if (tailState.form.candidateProfileOverride) {
-    return tailState.form.defaultProfiles[tailState.form.candidateProfileOverride] || [];
-  }
-  const codes = new Set(String(value || "")
+function tailDefaultCodesForProfile(profileOverride, airlineValue) {
+  const profiles = tailState.form.defaultProfiles || {};
+  const profileKey = String(profileOverride || "").trim();
+  if (profileKey) return profiles[profileKey] || profiles.DEFAULT || [];
+  const codes = new Set(String(airlineValue || "")
     .split(",")
-    .map((item) => normalizeCode(item))
-    .filter(Boolean));
-  if (!codes.size) return tailState.form.defaultProfiles.DEFAULT || [];
-  if (["CA", "ZH", "TV", "SC", "KY", "NX"].every((code) => codes.has(code))) {
-    return tailState.form.defaultProfiles.AIR_CHINA_GROUP || [];
+    .map((item) => String(item || "").trim().toUpperCase())
+    .filter((item) => /^[A-Z0-9]{2}$/.test(item) || item === "AIR_CHINA_GROUP"));
+  if (!codes.size) return profiles.DEFAULT || [];
+  if (codes.has("AIR_CHINA_GROUP") || ["CA", "ZH", "TV", "SC", "KY", "NX"].every((code) => codes.has(code))) {
+    return profiles.AIR_CHINA_GROUP || profiles.CA || profiles.DEFAULT || [];
   }
   for (const code of ["CA", "CZ", "MU"]) {
-    if (codes.has(code)) return tailState.form.defaultProfiles[code] || [];
+    if (codes.has(code)) return profiles[code] || profiles.DEFAULT || [];
   }
-  return [];
+  return profiles.DEFAULT || [];
+}
+
+export function tailDefaultCodesForAirlines(value) {
+  return tailDefaultCodesForProfile(tailState.form.candidateProfileOverride, value);
 }
 
 export function excludedTailDestinationCodes() {
@@ -1008,11 +1155,15 @@ export function applyTailAirlineDefaults() {
 }
 
 export function updateTailCandidateSummary() {
+  const profileSelect = document.getElementById("tailCandidateProfileSelect");
+  if (profileSelect) profileSelect.value = tailState.form.candidatesManual ? "CUSTOM" : (tailState.form.candidateProfileOverride || "");
   const selected = selectedTailCandidates();
   const names = tailState.form.candidateNames || {};
   const selectedPreview = selected.slice(0, 10).map(code => names[code] || code).join("、");
   const more = selected.length > 10 ? ` 等` : "";
-  const sourceLabel = tailState.form.candidatesManual ? "自定义勾选" : "按航司推荐";
+  const sourceLabel = tailState.form.candidatesManual
+    ? "自定义勾选"
+    : ({ ALL_DOMESTIC: "国内航点", DEFAULT: "基础目的地" }[tailState.form.candidateProfileOverride] || "按航司推荐");
   const summary = document.getElementById("tailCandidateSummary");
   if (summary) {
     summary.textContent = selected.length
@@ -1093,7 +1244,7 @@ export function buildTailQueryPayload() {
 export async function runTailDiscovery() {
   const button = document.getElementById("tailRunBtn");
   const cancelButton = document.getElementById("tailCancelBtn");
-  if (tailBusy()) return;
+  if (tailBusy() || tailState.job.switching) return;
   const currentJob = tailState.job.selected?.job_id === tailState.job.selectedId ? tailState.job.selected : null;
   if (currentJob && !tailQueryDiffers(currentJob.payload || {}, buildTailQueryPayload()) && tailJobCanResume(currentJob)) {
     button.disabled = true;
@@ -1104,6 +1255,52 @@ export async function runTailDiscovery() {
     } finally {
       updateTailBusyControls();
     }
+    return;
+  }
+  const originCode = normalizeCode(document.getElementById("tailOriginInput")?.value || "");
+  const transferCode = normalizeCode(document.getElementById("tailTransferInput")?.value || "");
+  const failValidation = (message, fieldId) => {
+    const editor = document.getElementById("tailQueryEditor");
+    if (editor) editor.open = true;
+    showTailError(message);
+    const target = document.getElementById(fieldId);
+    target?.focus?.({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  };
+  if (!originCode || !/^[A-Z]{3}$/.test(originCode)) {
+    failValidation("出发地未识别：请输入城市名并从下拉选择，或输入 3 位机场码。", "tailOriginInput");
+    return;
+  }
+  if (!transferCode || !/^[A-Z]{3}$/.test(transferCode)) {
+    failValidation("实际到达地未识别：请输入城市名并从下拉选择，或输入 3 位机场码。", "tailTransferInput");
+    return;
+  }
+  if (originCode === transferCode) {
+    failValidation("出发地和实际到达地不能相同，请换一个中转城市。", "tailTransferInput");
+    return;
+  }
+  const dateValue = document.getElementById("tailDateInput")?.value || "";
+  if (!dateValue || Number.isNaN(Date.parse(dateValue))) {
+    failValidation("请选择有效的出发日期。", "tailDateInput");
+    return;
+  }
+  const passengers = Number(document.getElementById("tailPassengersInput")?.value || 1);
+  if (!Number.isInteger(passengers) || passengers < 1 || passengers > 9) {
+    failValidation("人数须为 1 到 9 的整数。", "tailPassengersInput");
+    return;
+  }
+  const builtDraft = buildTailQueryPayload();
+  if (builtDraft.search_scope !== "open" && builtDraft.candidates.length === 0) {
+    const editor = document.getElementById("tailQueryEditor");
+    if (editor) editor.open = true;
+    const settingsBox = document.getElementById("tailSearchSettings");
+    if (settingsBox) settingsBox.open = true;
+    const candidateBox = document.querySelector(".tail-candidate-box");
+    if (candidateBox) candidateBox.open = true;
+    showTailError("尚未勾选候选城市：请在上方「调整勾选城市」中至少选择 1 个城市。");
+    const searchBox = document.getElementById("tailCandidateSearch");
+    searchBox?.focus?.({ preventScroll: true });
+    (candidateBox || searchBox)?.scrollIntoView?.({ block: "center", behavior: "smooth" });
     return;
   }
   showTailError("");
@@ -1120,6 +1317,13 @@ export async function runTailDiscovery() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    const originRaw = String(document.getElementById("tailOriginInput")?.value || "").trim();
+    const transferRaw = String(document.getElementById("tailTransferInput")?.value || "").trim();
+    const originEntry = resolveAirportEntry(originRaw);
+    const transferEntry = resolveAirportEntry(transferRaw);
+    const originLabel = originEntry ? airportInputDisplayText(originEntry) : (originRaw || originCode);
+    const transferLabel = transferEntry ? airportInputDisplayText(transferEntry) : (transferRaw || transferCode);
+    rememberSubmittedAirportLabels(data.job_id, originCode, transferCode, originLabel, transferLabel);
     saveTailForm();
     startTailJobPolling(data);
   } catch (error) {

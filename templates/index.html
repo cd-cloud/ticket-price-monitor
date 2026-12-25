@@ -22,8 +22,10 @@
       <section class="grid route-grid">
         <div class="panel">
           <div class="panel-head">
-            <h2 id="routeFormHeading">新增监控航线</h2>
-      <p class="muted panel-subtitle">设置要监控的航线、目标价与自动查询规则。</p>
+            <div>
+              <h2 id="routeFormHeading" tabindex="-1">新增监控航线</h2>
+              <p class="muted panel-subtitle">设置要监控的航线、目标价与自动查询规则。</p>
+            </div>
             <button id="resetRouteBtn" class="ghost compact" type="button" hidden>清空表单</button>
           </div>
           <div id="routeEditBanner" class="route-edit-banner" hidden>
@@ -49,7 +51,7 @@
                 <button type="button" class="trip-mode-btn" data-trip-mode="round_trip" aria-pressed="false">往返</button>
                 <button type="button" class="trip-mode-btn" data-trip-mode="multi_city" aria-pressed="false">多程</button>
               </div>
-              <select id="routeTypeSelect" name="route_type" class="sr-only" aria-label="行程类型">
+              <select id="routeTypeSelect" name="route_type" class="sr-only" tabindex="-1" aria-hidden="true">
                 <option value="one_way">单程/往返</option>
                 <option value="multi_city">多程</option>
               </select>
@@ -234,6 +236,7 @@
             <label class="filter-search inline-filter">
               <input id="routeSearchInput" type="search" placeholder="搜索城市 / 机场码 / 日期" aria-label="搜索航线关键词" />
             </label>
+            <button id="clearTaskFiltersBtn" class="ghost compact" type="button">清除筛选</button>
           </div>
         </div>
         <div class="table-wrap">
@@ -343,11 +346,12 @@
           <p id="airchinaFormHint" class="airchina-muted">默认使用官网表单、等待人工和常驻会话。</p>
           <form id="airchinaExperimentForm" class="route-form">
             <div class="airchina-basic-fields">
-              <label>出发机场码<input name="origin" placeholder="PEK" maxlength="3" pattern="[A-Za-z]{3}" required /></label>
-              <label>到达机场码<input name="destination" placeholder="SHA" maxlength="3" pattern="[A-Za-z]{3}" required /></label>
+              <label>出发机场码<input name="origin" placeholder="如 PEK" maxlength="3" pattern="[A-Za-z]{3}" title="请输入 3 位机场三字码（如 PEK、SHA）" required /></label>
+              <label>到达机场码<input name="destination" placeholder="如 SHA" maxlength="3" pattern="[A-Za-z]{3}" title="请输入 3 位机场三字码（如 PEK、SHA）" required /></label>
               <label>出发日期<input name="departure_date" type="date" required /></label>
               <label>舱等<select name="cabin"><option value="economy">经济舱</option><option value="business">公务舱</option></select></label>
             </div>
+            <p id="airchinaExperimentError" role="alert" aria-live="assertive"></p>
             <div class="actions airchina-primary-actions">
               <button type="submit" class="primary">开始查询</button>
               <button id="airchinaFormReset" type="button" class="ghost">重置条件</button>
@@ -368,7 +372,7 @@
           </form>
           <details class="airchina-secondary">
             <summary>使用说明</summary>
-            <p>「打开浏览器登录」只打开官网不查票；查询中如遇验证，在弹出的浏览器窗口手动完成即可，全程上限 4 分钟。支持未来 365 天内、1 成人的单程查询。</p>
+            <p>先点「打开浏览器登录」完成登录（只开页不查票）；查询中若提示人工处理，在弹出的 Chrome 窗口完成后，回到本页点击「我已手动处理，继续读取」。全程上限 4 分钟，支持未来 365 天内、1 成人单程。</p>
           </details>
         </section>
 
@@ -385,7 +389,6 @@
             <button id="airchinaExperimentCancel" type="button" class="secondary" hidden>取消任务</button>
           </div>
           <div id="airchinaExperimentStatus" role="status" aria-live="polite">尚未选择任务。</div>
-          <p id="airchinaExperimentError" role="alert"></p>
         </section>
 
         <section class="airchina-card">

@@ -458,10 +458,14 @@ class TailDiscoveryService:
                       "report": tail_queue_report(queue)},
         }
         stop_message = {
+            "cancelled": "已手动停止，已保存的结果保留",
+            "time_budget": "达到本轮时间上限，已保存的结果保留",
+            "candidate_budget": "达到本轮候选城市上限，已保存的结果保留",
+            "target_reached": "已达到目标报价数量，已保存的结果保留",
             "followup_budget": "达到原任务定向补查城市上限；如需更多城市请重新探索",
             "provider_call_budget": "达到本轮平台调用预算，可继续未完成项",
             "runner_incomplete": "执行器未返回完成检查点，已停止，可继续任务",
-        }.get(stop_reason, stop_reason)
+        }.get(stop_reason, "")
         summary["progress"] = {**tail_progress_payload("finished", candidates, attempts, len(results),
                                   f"任务结束：{stop_message or ('开放查询完成（非全量）' if request.search_scope == 'open' else '扫描完成')}", queue=tail_queue_report(queue)),
                                "checkpoint_job_id": root_job_id, "query_fingerprint": fingerprint,

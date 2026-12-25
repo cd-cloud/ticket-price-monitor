@@ -191,7 +191,7 @@ class BrowserProfileService:
         fetch_recent = getattr(self.repository, "fetch_recent_snapshots_per_route", None)
         snapshots = fetch_recent(per_pair_limit=1) if callable(fetch_recent) else self.repository.fetch_snapshots()
         for provider in self.config.providers.values():
-            if not self._profile_available(provider):
+            if provider is None or provider.name == "feizhu":
                 continue
             backend_order = manager.backend_names_for_provider(provider)
             has_chrome = "chrome" in backend_order

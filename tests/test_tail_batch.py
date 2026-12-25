@@ -43,7 +43,7 @@ def env(tmp_path, monkeypatch):
     manager = TailDiscoveryManager(config=config, config_manager=SimpleNamespace(load_credentials=lambda **kw: {}),
                                    repository=repo, run_lock=threading.Lock(), safe_batch_size=3)
     control = SimpleNamespace(calls=[], entered=set(), hold=set(), fail=set(), report_failure=set(), crash_after={},
-                              verification=False, continued=False, cancelled=set())
+                              fail_codes=set(), verification=False, continued=False, cancelled=set())
 
     class Client:
         async def query_tail_baseline(self, provider, **kw):
@@ -74,6 +74,10 @@ def env(tmp_path, monkeypatch):
                 return {"results": [], "attempts": [], "errors": []}
             rows, attempts = [], []
             for code in kw["candidates"]:
+                if code in control.fail_codes:
+                    attempts.append({"destination": code, "status": "failed", "phase": "query_failed",
+                                     "error": f"{code} mock timeout"})
+                    continue
                 item = quote("CAN" if code == "__OPEN__" else code, provider=provider)
                 rows.append(item)
                 attempt = {"destination": code, "status": "matched", "phase": "matched"}
@@ -413,3 +417,67 @@ def test_http_api_submits_one_parent_and_paginates_both_providers(env, tmp_path,
                 if job["status"] in ACTIVE:
                     manager.cancel_tail_discovery_job(job["job_id"])
                     wait_for(manager, job["job_id"])
+
+
+def test_single_provider_retry_failed_shares_checkpoint_and_merges_results(env):
+    manager, repo, control = env
+    control.fail_codes = {"SZX"}
+    first = wait_for(manager, manager.submit_tail_discovery(request(
+        provider="ctrip", candidates=["CAN", "SZX", "HGH"], search_scope="candidates",
+        feizhu_search_scope="candidates", max_provider_calls=0, max_candidates=0))["job_id"])
+    first_rows = manager.tail_discovery_results(job_id=first["job_id"])
+    assert {r["destination"] for r in first_rows} == {"CAN", "HGH"}
+    assert manager.tail_discovery_job(first["job_id"])["checkpoint_saved"] == 2
+
+    control.fail_codes.clear()
+    control.calls.clear()
+    again = manager.retry_failed_tail_discovery_job(first["job_id"])
+    final = wait_for(manager, again["job_id"])
+    assert final["status"] == "finished"
+    assert control.calls == [("ctrip", ["SZX"])]
+    merged = manager.tail_discovery_results(job_id=final["job_id"])
+    assert {r["destination"] for r in merged} == {"CAN", "HGH", "SZX"}
+    assert manager.tail_discovery_job(final["job_id"])["checkpoint_saved"] == 3
+    assert manager.tail_discovery_job(first["job_id"])["checkpoint_saved"] == 3
+
+
+def test_stored_payload_candidates_match_filtered_set_and_kwl_supported(env):
+    from tail.tail_service import tail_candidate_code_allowed
+
+    manager, _repo, _control = env
+    assert tail_candidate_code_allowed("KWL")
+    assert not tail_candidate_code_allowed("QQQ")
+
+    first = manager.submit_tail_discovery(request(
+        provider="ctrip", origin="PEK", transfer="SHA", feizhu_search_scope="candidates",
+        max_provider_calls=0, candidates=["CAN", "KWL", "PEK", "SHA"],
+    ))
+    assert set(first["payload"]["candidates"]) == {"CAN", "KWL"}
+    final_first = wait_for(manager, first["job_id"])
+    assert final_first["status"] == "finished"
+    assert set(final_first["payload"]["candidates"]) == {"CAN", "KWL"}
+    detail_first = manager.tail_discovery_job(first["job_id"])
+    assert set(detail_first["payload"]["candidates"]) == {"CAN", "KWL"}
+
+    second = manager.submit_tail_discovery(request(
+        provider="ctrip", origin="PEK", transfer="SHA", feizhu_search_scope="candidates",
+        max_provider_calls=0, candidates=["CAN", "QQQ"],
+    ))
+    assert second["payload"]["candidates"] == ["CAN"]
+    assert manager.tail_discovery_job(second["job_id"])["payload"]["candidates"] == ["CAN"]
+
+
+def test_cancelled_job_progress_message_has_no_raw_english_stop_reason(env):
+    manager, _repo, control = env
+    control.hold.add("ctrip")
+    submitted = manager.submit_tail_discovery(request(
+        provider="ctrip", feizhu_search_scope="candidates", max_provider_calls=0,
+    ))
+    deadline = time.monotonic() + 3
+    while not control.entered and time.monotonic() < deadline:
+        time.sleep(.01)
+    manager.cancel_tail_discovery_job(submitted["job_id"])
+    final = wait_for(manager, submitted["job_id"])
+    assert final["status"] == "cancelled"
+    message = str((final.get("progress") or {}).get("message") or "")
+    assert "cancelled" not in message.lower()

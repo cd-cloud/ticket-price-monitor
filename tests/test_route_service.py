@@ -183,6 +183,65 @@ class RouteServiceTests(unittest.TestCase):
                     }
                 )
 
+    def test_upsert_route_preserves_existing_disabled_provider_but_not_new_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            write_config(config_path)
+            payload = json.loads(config_path.read_text(encoding="utf-8"))
+            payload["providers"]["priceline"] = {
+                "enabled": True,
+                "login_url": "https://example.test/login",
+                "search_url_template": "https://example.test/search",
+                "storage_state_file": "./runtime/priceline_state.json",
+            }
+            config_path.write_text(json.dumps(payload), encoding="utf-8")
+            service, _ = self.make_service(config_path)
+            created = service.upsert_route({
+                "origin": "SHA",
+                "destination": "PEK",
+                "departure_date": FUTURE_DATE,
+                "providers": ["ctrip", "priceline"],
+            })
+            route_key = created["route"]["route_key"]
+
+            payload = json.loads(config_path.read_text(encoding="utf-8"))
+            payload["providers"]["priceline"]["enabled"] = False
+            config_path.write_text(json.dumps(payload), encoding="utf-8")
+            service, _ = self.make_service(config_path)
+
+            kept = service.upsert_route({
+                "previous_route_key": route_key,
+                "origin": "SHA",
+                "destination": "PEK",
+                "departure_date": FUTURE_DATE,
+                "providers": ["ctrip", "priceline"],
+            })
+            self.assertEqual(set(kept["route"]["providers"]), {"ctrip", "priceline"})
+
+            other = service.upsert_route({
+                "origin": "BJS",
+                "destination": "CAN",
+                "departure_date": FUTURE_DATE_2,
+                "providers": ["ctrip"],
+            })
+            with self.assertRaisesRegex(ValueError, "disabled"):
+                service.upsert_route({
+                    "previous_route_key": other["route"]["route_key"],
+                    "origin": "BJS",
+                    "destination": "CAN",
+                    "departure_date": FUTURE_DATE_2,
+                    "providers": ["ctrip", "priceline"],
+                })
+            # Editing back to only enabled providers removes priceline cleanly.
+            removed = service.upsert_route({
+                "previous_route_key": kept["route"]["route_key"],
+                "origin": "SHA",
+                "destination": "PEK",
+                "departure_date": FUTURE_DATE,
+                "providers": ["ctrip"],
+            })
+            self.assertEqual(removed["route"]["providers"], ["ctrip"])
+
     def test_upsert_route_rejects_provider_without_handler(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             config_path = Path(tmp_dir) / "config.json"

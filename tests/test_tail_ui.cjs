@@ -154,6 +154,10 @@ test('tail quick dates resolve tomorrow and upcoming Friday and update the date 
   assert.equal(ctx.tailQuickDateValue('1', saturday), '2027-06-20');
   assert.equal(ctx.tailQuickDateValue('2', saturday), '2027-06-21');
   assert.equal(ctx.tailQuickDateValue('weekend', saturday), '2027-06-25');
+  const thursday = new Date(2027, 5, 17);
+  assert.equal(ctx.tailQuickDateValue('weekend', thursday), '2027-06-25', 'Thursday click of next-Friday must not pick tomorrow');
+  const friday = new Date(2027, 5, 18);
+  assert.equal(ctx.tailQuickDateValue('weekend', friday), '2027-06-25', 'Friday click of next-Friday picks next week');
   elements.tailDateInput.disabled = false;
   ctx.applyTailQuickDate('1');
   assert.match(elements.tailDateInput.value, /^\d{4}-\d{2}-\d{2}$/);
@@ -1112,7 +1116,7 @@ test('new search is secondary to an existing task and clearly distinguishes edit
   assert.equal(viewClasses.has('primary'),false);
   elements.tailDateInput.value='2027-06-21';
   ctx.tailState.form.touched=false;ctx.updateTailRunAction();
-  assert.equal(elements.tailRunBtn.textContent,'开始新查询');
+  assert.equal(elements.tailRunBtn.textContent,'使用新条件查询');
   ctx.tailState.form.touched=true;ctx.updateTailRunAction();
   assert.equal(elements.tailRunBtn.textContent,'使用新条件查询');
   assert.match(elements.tailRunHint.textContent,/原任务结果/);
@@ -1120,9 +1124,9 @@ test('new search is secondary to an existing task and clearly distinguishes edit
   assert.equal(elements.tailRunBtn.textContent,'查询进行中');
   ctx.tailBusy=()=>false;ctx.tailState.results.view='history';ctx.updateTailRunAction();
   assert.match(elements.tailRunHint.textContent,/历史方案/);
-  assert.equal(viewClasses.has('primary'),true);
+  assert.equal(viewClasses.has('primary'),false);
   ctx.tailState.results.view='current';ctx.tailState.job.selected={job_id:'paused',payload,status:'finished'};ctx.updateTailRunAction();
-  assert.equal(viewClasses.has('primary'),true);assert.equal(elements.tailViewResultsBtn.textContent,'查看方案 ↓');
+  assert.equal(viewClasses.has('primary'),false);assert.equal(elements.tailViewResultsBtn.textContent,'查看方案 ↓');
   ctx.tailBusy=()=>true;ctx.updateTailRunAction();assert.equal(viewClasses.has('primary'),false);
   ctx.tailBusy=()=>false;ctx.tailState.results.view='history';ctx.updateTailRunAction();
   assert.match(elements.tailRunHint.textContent,/历史方案/);
@@ -1262,7 +1266,7 @@ test('failed polling retains active identity, prevents duplicate starts, and bac
   await timers[0].fn();
   assert.equal(ctx.tailState.job.activeId,'running');assert.equal(ctx.tailState.connection.unknown,true);
   assert.equal(ctx.tailBusy(),true);assert.equal(elements.tailRunBtn.disabled,true);
-  assert.equal(timers.at(-1).delay,7000);assert.match(elements.tailConnectionStatus.textContent,/后台状态待确认/);
+  assert.equal(timers.at(-1).delay,2000);assert.match(elements.tailConnectionStatus.textContent,/后台状态待确认/);
 });
 
 test('running polling refreshes saved results before task completion; quote failure does not stop job',async()=>{
@@ -1311,7 +1315,7 @@ test('superseded poll tick cannot overwrite completion or schedule extra chains'
   await p1;
   assert.equal(ctx.tailState.job.activeId,'');
   assert.equal(ctx.tailState.job.activeSnapshot,null);
-  assert.equal(timers.filter(t=>t.delay===0||t.delay===3500).length,2,'stale tick must not schedule a third poll chain');
+  assert.equal(timers.filter(t=>t.delay===0||t.delay===3000).length,2,'stale tick must not schedule a third poll chain');
 });
 
 test('starting or resuming job polling never touches conditions editor open state', () => {
@@ -1480,4 +1484,131 @@ test('empty tail summary is visually hidden to avoid duplicate empty-state boxes
   ctx.renderTailResults([quote()]);
   assert.equal(elements.tailSummary.hidden, false);
   elements.tailMaxPriceInput.value = '';
+});
+
+
+test('next Friday preset always lands on next calendar week Friday across all weekdays', async () => {
+  const {ctx} = await ui();
+  const expected = '2027-06-25';
+  const bases = [
+    new Date(2027, 5, 14), new Date(2027, 5, 15), new Date(2027, 5, 16),
+    new Date(2027, 5, 17), new Date(2027, 5, 18), new Date(2027, 5, 19), new Date(2027, 5, 20),
+  ];
+  for (const base of bases) {
+    assert.equal(ctx.tailQuickDateValue('weekend', base), expected);
+    assert.notEqual(ctx.tailQuickDateValue('weekend', base), ctx.tailQuickDateValue('1', base));
+    assert.notEqual(ctx.tailQuickDateValue('weekend', base), ctx.tailQuickDateValue('2', base));
+  }
+});
+
+test('airline recommendation uses two-letter airline codes and restores manual flag accurately', async () => {
+  const {ctx, elements} = await ui();
+  assignTailState(ctx, {
+    tailDefaultProfiles: {
+      DEFAULT: ['CAN', 'CTU', 'KMG'],
+      CA: ['CAN', 'CTU', 'KMG', 'SZX', 'XMN', 'TAO'],
+      MU: ['CAN', 'NKG'],
+    },
+    tailCandidatesManual: false,
+    tailCandidateProfileOverride: '',
+  });
+  assert.deepEqual(Array.from(ctx.tailDefaultCodesForAirlines('CA')), ['CAN', 'CTU', 'KMG', 'SZX', 'XMN', 'TAO']);
+  assert.deepEqual(Array.from(ctx.tailDefaultCodesForAirlines('MU')), ['CAN', 'NKG']);
+  assert.deepEqual(Array.from(ctx.tailDefaultCodesForAirlines('ZH')), ['CAN', 'CTU', 'KMG']);
+  assert.deepEqual(Array.from(ctx.tailDefaultCodesForAirlines('')), ['CAN', 'CTU', 'KMG']);
+
+  const ids = ['tailOriginInput','tailTransferInput','tailDateInput','tailProviderSelect','tailFeizhuScopeInput',
+    'tailCabinSelect','tailPassengersInput','tailSearchScopeInput','tailCandidateProfileSelect','tailModeInput',
+    'tailAirlineInput','tailFilterScopeInput','tailQueryMaxPriceInput','tailDepartureTimeStartInput','tailDepartureTimeEndInput'];
+  for (const id of ids) if (!elements[id]) elements[id] = {value: ''};
+  elements.tailOriginInput.value = 'BJS';
+  elements.tailTransferInput.value = 'SHA';
+  elements.tailDateInput.value = '2099-06-20';
+  elements.tailAirlineSelect = {value: 'CA', options: [{value: ''}, {value: 'CA'}]};
+  elements.tailCandidateProfileSelect = {value: ''};
+  const boxes = ['CAN', 'CTU', 'KMG', 'SZX', 'XMN', 'TAO'].map(value => ({value, checked: true, disabled: false}));
+  ctx.document.querySelectorAll = sel => sel.includes('#tailCandidateList')
+    ? (sel.includes(':checked') ? boxes.filter(b => b.checked) : boxes) : [];
+  ctx.tailState.job.selectedId = 'job-auto';
+  ctx.tailState.job.selected = {job_id: 'job-auto', payload: {
+    origin: 'BJS', transfer: 'SHA', departure_date: '2099-06-20', provider: 'ctrip', preferred_airlines: ['CA'],
+    search_scope: 'candidates', candidates: ['CAN', 'CTU', 'KMG', 'SZX', 'XMN', 'TAO'], candidate_profile: '',
+  }};
+  ctx.loadSelectedTailJobConditions({openEditor: false});
+  assert.equal(ctx.tailState.form.candidatesManual, false);
+  assert.equal(elements.tailCandidateProfileSelect.value, '');
+  assert.equal(ctx.tailState.form.savedCandidates, null);
+  assert.ok(boxes.every(b => b.checked));
+
+  ctx.tailState.job.selectedId = 'job-custom';
+  ctx.tailState.job.selected = {job_id: 'job-custom', payload: {
+    ...ctx.tailState.job.selected.payload, candidates: ['CAN'], candidate_profile: '',
+  }};
+  ctx.loadSelectedTailJobConditions({openEditor: false});
+  assert.equal(ctx.tailState.form.candidatesManual, true);
+  assert.deepEqual(Array.from(ctx.tailState.form.savedCandidates), ['CAN']);
+  assert.deepEqual(boxes.map(b => b.checked), [true, false, false, false, false, false]);
+});
+
+test('stopped candidates hide raw enums, progress text is localized and history runs are distinguishable', async () => {
+  const {ctx} = await ui();
+  const candHtml = ctx.renderTailJobCandidate({destination: 'CAN', status: 'cancelled_before_query', phase: 'cancelled_before_query'});
+  assert.match(candHtml, /未查询（已停止）/);
+  assert.doesNotMatch(candHtml, /<small/);
+  assert.equal(ctx.tailProgressMessageText('任务结束：cancelled'), '任务结束：已手动停止，已保存的结果保留');
+  assert.doesNotMatch(ctx.tailProgressMessageText('任务结束：time_budget'), /time_budget/);
+  assert.equal(ctx.tailQueryCountText({payload: {provider: 'both', candidates: ['A','B','C','D','E','F']}, progress: {attempted: 7, total: null}, result: null}).includes('/ 6'), false);
+  assert.equal(ctx.tailHistoryResultState({status: 'finished', progress: {saved: 3, failed: 1}, result: {saved: 3}}).tone, 'warn');
+
+  const run1 = {job_id: 'r1', status: 'finished', created_at: '2027-06-20T08:00:01Z',
+    payload: {origin: 'BJS', transfer: 'SHA', departure_date: '2099-06-20', provider: 'ctrip', passengers: 1, candidates: ['CAN','SZX','KMG']},
+    progress: {saved: 3, attempted: 3, total: 3, failed: 1}, result: {saved: 3, newly_saved: 3}, checkpoint_saved: 4};
+  const run2 = {job_id: 'r2', status: 'finished', created_at: '2027-06-20T08:00:06Z',
+    payload: run1.payload,
+    progress: {saved: 4, attempted: 1, total: 1, failed: 0}, result: {saved: 4, newly_saved: 1}, checkpoint_saved: 4};
+  const sum1 = ctx.renderTailHistoryJob(run1).match(/<summary[\s\S]*?<\/summary>/)[0];
+  const sum2 = ctx.renderTailHistoryJob(run2).match(/<summary[\s\S]*?<\/summary>/)[0];
+  assert.notEqual(sum1, sum2);
+  assert.match(sum1, /部分完成 · 保存 3 条/);
+  assert.match(sum2, /有报价 · 保存 4 条/);
+  assert.match(sum1, /本次新增 3 条/);
+  assert.match(sum2, /本次新增 1 条/);
+});
+
+test('candidate select-filtered button counts only selectable cities', async () => {
+  const {ctx} = await ui();
+  const search = {value: '上海'};
+  const labels = [{textContent: '上海 SHA', hidden: false, querySelector: () => ({disabled: true})}];
+  const btn = {textContent: '', disabled: false, title: ''};
+  const emptyHint = {hidden: true, textContent: ''};
+  ctx.document.getElementById = id => ({tailCandidateSearch: search, tailCandidateList: {appendChild() {}}, tailCandidateEmptyHint: emptyHint}[id] || null);
+  ctx.document.querySelectorAll = sel => sel.includes('#tailCandidateList label') ? labels : [];
+  ctx.document.querySelector = sel => sel.includes("[data-candidates='all']") ? btn : null;
+  ctx.filterTailCandidateList();
+  assert.equal(btn.disabled, true);
+  assert.match(btn.textContent, /已排除/);
+  assert.equal(emptyHint.hidden, true);
+});
+
+
+test('candidate summary syncs profile select display to CUSTOM when manually edited', async () => {
+  const {ctx} = await ui();
+  const profileSelect = {value: ''};
+  ctx.document.getElementById = (id) => {
+    if (id === 'tailCandidateProfileSelect') return profileSelect;
+    if (id === 'tailCandidateSummary') return {textContent: ''};
+    if (id === 'tailOriginInput') return {value: 'BJS'};
+    if (id === 'tailTransferInput') return {value: 'SHA'};
+    return null;
+  };
+  ctx.document.querySelectorAll = (sel) => sel.includes(':checked') ? [{value: 'CAN'}] : [];
+  ctx.tailState.form.candidateProfileOverride = '';
+  ctx.tailState.form.candidatesManual = true;
+  ctx.tailState.form.candidateNames = {CAN: '广州'};
+  ctx.updateTailCandidateSummary();
+  assert.equal(profileSelect.value, 'CUSTOM');
+  ctx.tailState.form.candidatesManual = false;
+  ctx.tailState.form.candidateProfileOverride = 'ALL_DOMESTIC';
+  ctx.updateTailCandidateSummary();
+  assert.equal(profileSelect.value, 'ALL_DOMESTIC');
 });

@@ -89,12 +89,34 @@ export function ensureWorkspaceTabs() {
     panel.setAttribute("role", "tabpanel");
     panel.setAttribute("aria-labelledby", `workspaceTab-${key}`);
   });
+  if (typeof window !== "undefined" && !window.__workspaceResizeBound) {
+    window.__workspaceResizeBound = true;
+    window.addEventListener("resize", () => syncWorkspaceStickyOffsets());
+    window.addEventListener("scroll", () => syncWorkspaceStickyOffsets(), { passive: true });
+  }
   updateWorkspaceTabs();
+  syncWorkspaceStickyOffsets();
+}
+
+export function syncWorkspaceStickyOffsets() {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  const tabs = document.getElementById("workspaceTabs");
+  const tools = document.getElementById("tailResultTools");
+  if (!tabs || !tools || typeof window.getComputedStyle !== "function") return;
+  const tabsStyle = window.getComputedStyle(tabs);
+  if (window.getComputedStyle(tools).position !== "sticky" || tabsStyle.position !== "sticky") {
+    document.documentElement.style.removeProperty("--tail-sticky-top");
+    return;
+  }
+  const stickyTop = Number.parseFloat(tabsStyle.top) || 0;
+  const bottom = Math.max(0, Math.round(stickyTop + tabs.offsetHeight));
+  document.documentElement.style.setProperty("--tail-sticky-top", `${bottom}px`);
 }
 
 export function setWorkspaceTab(tab, options = {}) {
   const panels = workspacePanelMap();
   const nextTab = panels[tab] ? tab : "tail";
+  const changed = workspaceState.activeTab !== nextTab;
   workspaceState.activeTab = nextTab;
   document.body.dataset.workspace = nextTab;
   if (options.persist !== false) {
@@ -115,8 +137,15 @@ export function setWorkspaceTab(tab, options = {}) {
   });
   const select = document.getElementById("workspaceTabSelect");
   if (select) select.value = nextTab;
+  if (changed) {
+    document.querySelectorAll(".export-menu[open]").forEach(menu => { menu.open = false; });
+    const nextSteps = document.getElementById("routeSavedNextSteps");
+    if (nextSteps) nextSteps.hidden = true;
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("workspace-tab-changed"));
+  }
+  syncWorkspaceStickyOffsets();
   if (nextTab === "insights" && typeof fetchLog === "function") fetchLog().catch(() => {});
-  if (nextTab === "settings") fetchSettings().catch(() => {});
+  if (nextTab === "settings") fetchSettings(false).catch(() => {});
   if ((nextTab === "routes" || nextTab === "tasks") && typeof scheduleDashboardPolling === "function") {
     scheduleDashboardPolling(400);
   }
@@ -131,7 +160,10 @@ export function updateWorkspaceTabs() {
   const profileItems = browserProfileState.data.providers || [];
   const profiles = profileItems.map((item) => item.chrome_profile || {});
   const lockedCount = profiles.filter((profile) => profile.locked).length;
+  const enabledList = Array.isArray(dashboardState.data?.provider_options) ? dashboardState.data.provider_options : null;
   const staleCount = profileItems.filter((item) => {
+    if (item.login_state === "disabled" || item.chrome_enabled === false) return false;
+    if (enabledList && dashboardState.data.provider_registry && !enabledList.includes(item.provider)) return false;
     const profile = item.chrome_profile || {};
     if (profile.locked) return false;
     return ["login_required", "broken", "missing"].includes(item.login_state) || !profile.selected_ok;
