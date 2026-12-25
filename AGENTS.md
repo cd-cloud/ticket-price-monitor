@@ -17,7 +17,7 @@
 - CI：GitHub Actions `.github/workflows/tests.yml`（Python regression / Frontend regression / Offline browser smoke），向 `main` 提 PR 必须通过。
 
 ## 业务红线与 Invariants
-- **测试日期不得写死近期日期**：航班日期测试一律使用 `2099-01-01` 等远期日期或 `date.today() + timedelta(days=…)` 动态未来日期（曾因写死日期过期导致 CI 失败）。
+- **测试日期不得写死近期日期**：航班日期测试一律使用 `2099-01-01` 等远期日期或 `date.today() + timedelta(days=…)` 动态未来日期（曾因写死日期过期导致 CI 失败）。涉及「今日 + N 天」边界断言（如国航 today+365）或非国航 `_today_for_config` 比较时，基准「今天」用 `datetime.now(ZoneInfo(config.timezone or 'Asia/Shanghai')).date()` 而非裸 `date.today()`，避免 UTC CI 在 16:00 UTC 后与 Asia/Shanghai 跨日差 1 天。
 - **甩尾不查直飞比价**：甩尾仅查询 A→C 联程（只坐 A→B），不发起 A→B 直飞基准或同首段补查请求，不展示直飞差价（`max_baseline_queries` 固定为 0）。
 - **甩尾查询表单精简**：「舱位与航司」只展示人数、舱位、航司单一下拉；查询前价格上限、起飞时段窗、自定义航司覆盖框、`filter_scope` 选择不进入界面，请求构造固定 `max_price=null`、无时段限制、`filter_scope="first_leg"`，航司以 `tailAirlineSelect` 为准（价格过滤统一走结果区列表筛选）。
 - **甩尾报价正确性**：不同币种、计价口径（每人/总价）、人数、尾段城市或不完整航段不得合并为同一报价；平台价格分别独立展示；携程与飞猪不做跨平台“全网最低价”合并；空结果/未完成不等于无航线。
@@ -42,6 +42,7 @@
 - **平台能力提示幂等**：`syncProviderCapabilities` 的汇总提示（`#providerCapabilityHint`）按当前全部能力不兼容平台渲染，轮询/重复事件调用不得把刚显示的提示清空；条件恢复兼容后按 `wasCheckedBeforeDisable` 自动恢复勾选。实验「将此条件加入航线监控」带入 `direct_only`、`passengers=1`、单程并仅勾选国航（不锁定实验指定航班号）。
 - **「本轮概况」折叠不埋任务表**：`#dashboardOverviewDetails` 在用户未手动开合过（`dataset.userToggled`）且桌面宽度 >640px 时，运行中自动展开显示实时阶段、非运行态收起为一行摘要（跑完任务表须留在首屏内）；用户手动点 summary 后设置 `userToggled` 不再自动开合，直到活动清空重置。
 - **国航提交与校验错误解锁**：`mutate` 的 4xx 视为明确拒绝（`uncertain=false`），必须在 `busy=false` 后重绘 `renderSessionControls()`（必要时先 `refresh()` 同步 `queryRunning` 再恢复具体错误文案），不得让提交按钮静默锁死只能点刷新记录；FastAPI 422 数组 `detail` 格式化字段错误文案，非 4xx 才提示点「刷新记录」。`#airchinaExperimentError` 位于表单提交按钮上方，报错时滚动入视野；会话 `closed` 时步骤条回第 1 步而非沿用历史完成任务画 `[D,D,D,A]`，`preparing` 时 `nextAction` 显示正在准备。
+- **国航单测禁止真启 Chrome**：凡 patch `providers.airchina.inspect` 或调用 `/api/airchina/monitor-session/*`、`_query_routes` 的单元/HTTP 集成测试，必须同时把 `qs.automation_factory` 设为 fake（或调用 `install_fake_browser_and_inspect`），否则会经真实 `pool.lease` 拉起真实 Chrome，在 Linux CI 因沙箱/档案失败产生假 `other` 错误。
 - **测试必须实际被 pytest 收集**：测试方法必须定义在 `TestCase` 类体内或模块顶层（不得缩进在 `if __name__ == "__main__": unittest.main()` 之后变成永不执行的死代码）。
 - **凭据与密钥**：平台密码与飞猪 API Key 只能加密存于 `credentials.enc.json`（Fernet + 本机主密钥），接口仅返回脱敏摘要，不写日志。
 - **界面文案**：本机自用工具，不堆砌说教式风险提示；保留必要的价格口径（含税/不含税、总价未核实）与操作状态说明。

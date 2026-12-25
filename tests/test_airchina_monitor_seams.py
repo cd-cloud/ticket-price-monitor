@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import json
 from pathlib import Path
 import tempfile
@@ -34,7 +35,8 @@ from web.web_ui import create_app
 
 
 def ac_date(days: int = 30) -> str:
-    return (date.today() + timedelta(days=days)).isoformat()
+    today_cn = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    return (today_cn + timedelta(days=days)).isoformat()
 
 
 def cn_date_text(iso_date: str) -> str:
@@ -425,6 +427,7 @@ class RouteErrorDetailsAndRunSummaryTests(unittest.TestCase):
             app.state.service.auto_query_worker.start = lambda: True  # type: ignore[method-assign]
             service = app.state.service
             qs = service.query_service
+            qs.automation_factory = lambda cfg, creds: FakeBrowserAutomation(cfg, creds, {"initial_body_text": "选择航班"})  # type: ignore[method-assign]
             gate = AirChinaQueryGate(service.config.runtime_dir, min_interval=0)
             qs.airchina_query_gate = lambda: gate  # type: ignore[method-assign]
 

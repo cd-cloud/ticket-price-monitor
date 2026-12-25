@@ -488,7 +488,7 @@ class RouteServiceTests(unittest.TestCase):
 
             result = service.shift_expired_routes(days=30)
             self.assertEqual(3, result["shifted"])
-            target = (date.today() + timedelta(days=30)).isoformat()
+            target = (service._today_for_config(service.get_config()) + timedelta(days=30)).isoformat()
             self.assertEqual(target, result["target_date"])
 
             loaded = service.get_config().routes
