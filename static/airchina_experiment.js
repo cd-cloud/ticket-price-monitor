@@ -703,6 +703,138 @@ import { confirmAction } from "./app/common.js";
   });
   resume.addEventListener("click", () => mutate(`${base}/${encodeURIComponent(selected)}/continue`));
   cancel.addEventListener("click", () => mutate(`${base}/${encodeURIComponent(selected)}/cancel`));
+
+  const useAsRouteBtn = document.getElementById("airchinaUseAsRouteBtn");
+  useAsRouteBtn?.addEventListener("click", async () => {
+    if (useAsRouteBtn.dataset.busy === "true") return;
+    const originField = form.elements.origin;
+    const destinationField = form.elements.destination;
+    const dateField = form.elements.departure_date;
+    const origin = String(originField?.value || "").trim().toUpperCase();
+    const destination = String(destinationField?.value || "").trim().toUpperCase();
+    const departureDate = String(dateField?.value || "").trim();
+    const fail = (message, field) => {
+      error.textContent = message;
+      error.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      try { field?.focus?.({ preventScroll: true }); } catch (_) { field?.focus?.(); }
+    };
+    if (!/^[A-Z]{3}$/.test(origin)) {
+      fail("请填写 3 位出发机场三字码（如 PEK）。", originField);
+      return;
+    }
+    if (!/^[A-Z]{3}$/.test(destination)) {
+      fail("请填写 3 位到达机场三字码（如 SHA）。", destinationField);
+      return;
+    }
+    if (origin === destination) {
+      fail("出发机场和到达机场不能相同，请换一个到达机场。", destinationField);
+      return;
+    }
+    if (!departureDate || !/^\d{4}-\d{2}-\d{2}$/.test(departureDate)) {
+      fail("请选择有效的出发日期。", dateField);
+      return;
+    }
+
+    useAsRouteBtn.dataset.busy = "true";
+    useAsRouteBtn.disabled = true;
+    try {
+      const [wsModule, routeModule, commonModule] = await Promise.all([
+        import("./app/workspace.js"),
+        import("./app/route_form.js"),
+        import("./app/common.js"),
+      ]);
+      routeModule.resetRouteForm();
+
+      const routeTypeSelect = document.getElementById("routeTypeSelect");
+      if (routeTypeSelect) routeTypeSelect.value = "one_way";
+      const originInput = document.getElementById("originInput");
+      const destinationInput = document.getElementById("destinationInput");
+      const departureDateInput = document.getElementById("departureDateInput");
+      const returnDateInput = document.getElementById("returnDateInput");
+      if (originInput) originInput.value = origin;
+      if (destinationInput) destinationInput.value = destination;
+      if (departureDateInput) departureDateInput.value = departureDate;
+      if (returnDateInput) returnDateInput.value = "";
+
+      const cabinSelect = document.getElementById("cabinSelect");
+      if (cabinSelect) {
+        const expCabin = String(form.elements.cabin?.value || "economy");
+        const desiredCabin = expCabin === "business" ? "business" : "economy";
+        const values = Array.from(cabinSelect.options || []).map(option => option.value);
+        cabinSelect.value = values.includes(desiredCabin) ? desiredCabin : (values.includes("economy") ? "economy" : desiredCabin);
+      }
+      const passengersInput = document.getElementById("passengersInput");
+      if (passengersInput) passengersInput.value = "1";
+      const transferPolicySelect = document.getElementById("transferPolicySelect");
+      if (transferPolicySelect) transferPolicySelect.value = "direct_only";
+
+      const providerCheckboxes = Array.from(document.querySelectorAll('#providerCheckboxes input[type="checkbox"]'));
+      const airchinaCheckbox = providerCheckboxes.find((checkbox) => checkbox.value === "airchina") || null;
+      if (airchinaCheckbox) {
+        for (const checkbox of providerCheckboxes) {
+          const isAirchina = checkbox.value === "airchina";
+          checkbox.checked = isAirchina && !checkbox.disabled;
+        }
+      }
+
+      routeModule.syncAirportInputDisplays?.();
+      routeModule.syncRouteTypeMode?.();
+      routeModule.syncRouteResetButton?.();
+
+      if (airchinaCheckbox && !airchinaCheckbox.disabled && !airchinaCheckbox.checked) {
+        airchinaCheckbox.checked = true;
+      }
+      routeModule.syncProviderCapabilities?.();
+
+      const moreOptions = document.getElementById("routeMoreOptions");
+      if (moreOptions) moreOptions.open = true;
+
+      error.textContent = "";
+      wsModule.setWorkspaceTab("routes");
+
+      const flightNoValue = String(form.elements.flight_no?.value || "").trim();
+      const flightNote = flightNoValue ? "；监控按航线最低起价，不锁定指定航班号" : "";
+      const airchinaReady = Boolean(airchinaCheckbox && !airchinaCheckbox.disabled && airchinaCheckbox.checked);
+      const routeFieldError = document.getElementById("routeFieldError");
+      if (!airchinaReady) {
+        if (!airchinaCheckbox) {
+          if (routeFieldError) {
+            routeFieldError.textContent = "国航平台当前未启用，请先在「设置」中开启国航后再添加国航监控（已保留当前平台勾选）";
+            routeFieldError.hidden = false;
+          }
+          commonModule.notifyComplete(`国航平台当前未启用，请先在「设置」开启国航${flightNote}`, { kind: "warning", durationMs: 4800 });
+        } else {
+          const reasonEl = airchinaCheckbox.closest?.(".provider-pill")?.querySelector?.(".provider-reason");
+          const reason = String(reasonEl?.textContent || "").trim()
+            || routeModule.providerIncompatibilityReason?.("airchina")
+            || "当前条件不支持";
+          if (routeFieldError) {
+            routeFieldError.textContent = `当前条件不支持国航（${reason}），请调整条件后保存国航监控`;
+            routeFieldError.hidden = false;
+          }
+          commonModule.notifyComplete(`当前条件不支持国航（${reason}），请调整条件后保存国航监控${flightNote}`, { kind: "warning", durationMs: 4800 });
+        }
+      } else {
+        if (routeFieldError) {
+          routeFieldError.textContent = "";
+          routeFieldError.hidden = true;
+        }
+        const message = flightNoValue
+          ? `已带入国航条件并勾选国航；监控按航线最低起价，不锁定指定航班号（不带入 ${flightNoValue}）`
+          : "已带入国航条件，已勾选国航（按航线最低不含税起价监控），确认目标价后保存航线";
+        commonModule.notifyComplete(message);
+      }
+
+      const heading = document.getElementById("routeFormHeading");
+      try { heading?.focus({ preventScroll: false }); } catch (_) { heading?.focus?.(); }
+    } catch (exc) {
+      fail(`带入航线表单失败：${exc?.message || "模块加载失败"}`, null);
+    } finally {
+      delete useAsRouteBtn.dataset.busy;
+      useAsRouteBtn.disabled = false;
+    }
+  });
+
   refresh();
   refreshSession();
 })();

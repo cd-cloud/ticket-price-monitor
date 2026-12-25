@@ -701,18 +701,21 @@ test('monitor metrics and task rows surface prominent price, inline sparkline an
       cabin: 'economy', transfer_policy: 'any', preferred_airlines: [],
       latest_price: 520, currency: 'CNY', latest_price_delta_direction: 'down', latest_price_delta_amount: -40,
       target_price: 600, target_price_hit: true, auto_query_enabled: true,
+      quote_terms: { tax_included: true, price_basis: 'per_person', priced_passengers: 1 },
     },
     {
       status: 'ok', provider: 'ctrip', route_key: 'CAN|CTU|2099-06-03||economy|any|1',
       route_type: 'one_way', origin: 'CAN', destination: 'CTU', departure_date: '2099-06-03',
       cabin: 'economy', transfer_policy: 'any', preferred_airlines: [],
       latest_price: 780, currency: 'CNY', auto_query_enabled: false,
+      quote_terms: { tax_included: true, price_basis: 'per_person', priced_passengers: 1 },
     },
   ];
+  const ctripSparklineRaw = JSON.stringify({ quote_terms: { tax_included: true, price_basis: 'per_person', priced_passengers: 1 } });
   vm.runInContext(`dashboardState.data.snapshots = ${JSON.stringify([
-    {provider: 'ctrip', route_key: tasks[0].route_key, price: 600, observed_at: '2026-12-10T00:00:00Z'},
-    {provider: 'ctrip', route_key: tasks[0].route_key, price: 560, observed_at: '2026-12-11T00:00:00Z'},
-    {provider: 'ctrip', route_key: tasks[0].route_key, price: 520, observed_at: '2026-12-12T00:00:00Z'},
+    {provider: 'ctrip', route_key: tasks[0].route_key, price: 600, observed_at: '2026-12-10T00:00:00Z', departure_date: '2099-06-01', currency: 'CNY', raw_payload: ctripSparklineRaw},
+    {provider: 'ctrip', route_key: tasks[0].route_key, price: 560, observed_at: '2026-12-11T00:00:00Z', departure_date: '2099-06-01', currency: 'CNY', raw_payload: ctripSparklineRaw},
+    {provider: 'ctrip', route_key: tasks[0].route_key, price: 520, observed_at: '2026-12-12T00:00:00Z', departure_date: '2099-06-01', currency: 'CNY', raw_payload: ctripSparklineRaw},
   ])}`, ctx);
 
   vm.runInContext(`renderMonitorMetrics(${JSON.stringify(tasks)})`, ctx);

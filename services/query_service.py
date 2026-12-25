@@ -30,7 +30,24 @@ from services.queries.common import (
     _route_completion_date,
     _route_is_expired,
     _today_for_config,
+    decode_raw_payload,
+    errors_from_route_error_details,
+    quote_scope_from_snapshot,
+    route_error_key,
 )
+
+
+NORMAL_QUERY_OWNERS = {
+    "query", "route_query", "route_group_query",
+    "run_once", "run_route_once", "run_route_group_once",
+    "airchina_monitor_continue",
+}
+ROUTE_ERROR_KINDS = {
+    "verify", "login", "rate_limit", "gate_paused", "notice", "stale_page",
+    "no_flights", "airline_mismatch", "airport", "timeout", "inconclusive",
+    "cache_rejected", "other",
+}
+ROUTE_RECOVERY_MODES = {"verify_in_session", "rate_limit_wait", "retry_once", "none"}
 
 
 class QueryService(AirChinaQueryMixin, CliQueryMixin):
@@ -68,12 +85,30 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         self.airchina_session_release = airchina_session_release
         self.before_airchina_fresh_query = None
         self.alert_dispatcher = alert_dispatcher
+        self._airchina_monitor_lock = threading.RLock()
+        self._airchina_monitor_state = {"state": "closed", "message": "国航监控会话尚未打开"}
+        self._airchina_monitor_query_active = False
+        self._airchina_monitor_needs_verification = False
+        self._airchina_formal_session_runner = None
+        self.airchina_formal_session_pool = None
+        self._airchina_shared_session_runner = None
+        self._airchina_monitor_run_seq = 0
+        self._airchina_formal_batch_active = False
+        self._airchina_prepare_thread = None
+        self._airchina_prepare_lease = None
+        self._route_error_lock = threading.RLock()
+        self._summary_fallback_lock = threading.RLock()
 
     def request_cancel(self) -> bool:
-        if not self.coordinator.locked():
+        owner = self.coordinator.active_owner()
+        if owner not in NORMAL_QUERY_OWNERS or not self.coordinator.locked():
             return False
         self._cancel_event.set()
         return True
+
+    @property
+    def airchina_formal_batch_active(self) -> bool:
+        return bool(getattr(self, "_airchina_formal_batch_active", False))
 
     async def _wait_for_cancel_signal(self) -> None:
         while not self._cancel_event.is_set():
@@ -118,7 +153,10 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 config = self.get_config()
                 if provider_filter and not self._provider_has_handler(provider_filter):
                     return {"running": False, "saved": 0, "errors": [f"Unknown provider: {provider_filter}"]}
-                self._set_summary({"running": True, "saved": 0, "errors": []})
+                plan = self._safe_plan_targets(config, config.routes, provider_filter)
+                if plan is not None and not plan[0]:
+                    return self._finish_no_targets(plan[1], plan[2])
+                self._set_summary({"running": True, "saved": 0, "current_stage": ""})
                 return await self._query_routes(
                     config.routes,
                     provider_filter=provider_filter,
@@ -147,7 +185,10 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 route = next((item for item in config.routes if item.route_key == route_key), None)
                 if route is None:
                     return {"running": False, "saved": 0, "errors": [f"Route not found: {route_key}"]}
-                self._set_summary({"running": True, "saved": 0, "errors": []})
+                plan = self._safe_plan_targets(config, [route], provider_filter)
+                if plan is not None and not plan[0]:
+                    return self._finish_no_targets(plan[1], plan[2])
+                self._set_summary({"running": True, "saved": 0, "current_stage": ""})
                 return await self._query_routes(
                     [route],
                     provider_filter=provider_filter,
@@ -176,7 +217,10 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 routes = [route for route in config.routes if route.group_id == group_id]
                 if not routes:
                     return {"running": False, "saved": 0, "errors": [f"Route group not found: {group_id}"]}
-                self._set_summary({"running": True, "saved": 0, "errors": []})
+                plan = self._safe_plan_targets(config, routes, provider_filter)
+                if plan is not None and not plan[0]:
+                    return self._finish_no_targets(plan[1], plan[2])
+                self._set_summary({"running": True, "saved": 0, "current_stage": ""})
                 return await self._query_routes(
                     routes,
                     provider_filter=provider_filter,
@@ -238,38 +282,54 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         routes: list[RouteQuery],
         provider_filter: str | None = None,
         backend_override: str | None = None,
+        *,
+        monitor_session: bool = False,
     ) -> dict[str, Any]:
         config = self.get_config()
         saved = 0
-        errors: list[str] = []
-        targets = list(self._iter_query_targets(config, routes, provider_filter=provider_filter))
+        targets, skipped_count, skipped_summary = self._plan_targets(config, routes, provider_filter)
+        current_details = dict(self.summary_store.get().get("route_error_details") or {})
+        errors: list[str] = errors_from_route_error_details(current_details, [])
         prior_prices: dict[tuple[str, str], float | None] = {}
-        if self.alert_dispatcher is not None:
-            for route, provider_name, _cfg in targets:
-                previous = self.repository.latest_snapshot(provider_name, route.route_key)
-                prior_prices[(route.route_key, provider_name)] = float(previous["price"]) if previous else None
+        prior_quote_scopes: dict[tuple[str, str], tuple[dict[str, Any] | None, str | None]] = {}
+        for route, provider_name, _cfg in targets:
+            previous = self.repository.latest_snapshot(provider_name, route.route_key)
+            same_date = bool(
+                previous is not None
+                and str(previous.get("departure_date") or "") == str(route.departure_date or "")
+            )
+            if self.alert_dispatcher is not None:
+                prior_prices[(route.route_key, provider_name)] = (
+                    float(previous["price"]) if same_date else None
+                )
+            prior_quote_scopes[(route.route_key, provider_name)] = (
+                quote_scope_from_snapshot(previous) if same_date else (None, None)
+            )
         total_targets = len(targets)
         completed_targets = 0
         saved_pairs: list[dict[str, Any]] = []
         recent_successes: list[dict[str, Any]] = []
         recent_failures: list[dict[str, Any]] = []
         started_at = self._now_iso()
-        self._cancel_event.clear()
+        if not monitor_session:
+            self._cancel_event.clear()
         cancelled = False
-        self._set_summary(
-            {
-                "running": True,
-                "saved": 0,
-                "errors": [],
-                "completed_targets": 0,
-                "total_targets": total_targets,
-                "current_target": None,
-                "started_at": started_at,
-                "finished_at": None,
-                "saved_pairs": [],
-                "recent_successes": [],
-                "recent_failures": [],
-            }
+        self._patch_summary(
+            running=True,
+            cancelled=False,
+            saved=0,
+            errors=list(errors),
+            completed_targets=0,
+            total_targets=total_targets,
+            current_target=None,
+            current_stage="",
+            started_at=started_at,
+            finished_at=None,
+            saved_pairs=[],
+            recent_successes=[],
+            recent_failures=[],
+            skipped_count=skipped_count,
+            skipped_summary=skipped_summary,
         )
         CLI_PROVIDERS = {"feizhu"}
         AIRCHINA_PROVIDERS = {"airchina"}
@@ -297,12 +357,14 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 saved_pairs_seed=saved_pairs,
                 recent_successes_seed=recent_successes,
                 recent_failures_seed=recent_failures,
+                prior_quote_scopes=prior_quote_scopes,
             )
             saved += cli_saved
             completed_targets += cli_completed
             saved_pairs.extend(cli_pairs)
             recent_successes = (recent_successes + cli_successes)[-8:]
             recent_failures = (recent_failures + cli_failures)[-8:]
+            self._sync_errors_list(errors)
 
         if browser_targets and not self._cancel_event.is_set():
             try:
@@ -315,19 +377,15 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                         if self._cancel_event.is_set():
                             cancelled = True
                             break
-                        self._set_summary(
-                            {
-                                **self.last_run_summary,
-                                "running": True,
-                                "current_target": self._target_payload(route, provider_name),
-                                "completed_targets": completed_targets,
-                                "total_targets": total_targets,
-                                "saved": saved,
-                                "errors": list(errors),
-                                "saved_pairs": list(saved_pairs),
-                                "recent_successes": list(recent_successes),
-                                "recent_failures": list(recent_failures),
-                            }
+                        self._patch_summary(
+                            running=True,
+                            current_target=self._target_payload(route, provider_name),
+                            completed_targets=completed_targets,
+                            total_targets=total_targets,
+                            saved=saved,
+                            saved_pairs=list(saved_pairs),
+                            recent_successes=list(recent_successes),
+                            recent_failures=list(recent_failures),
                         )
                         try:
                             timeout_seconds = self._provider_query_timeout_seconds(
@@ -339,13 +397,24 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                                 automation.query_provider(provider_name, route),
                                 timeout_seconds=timeout_seconds,
                             )
+                            prior_terms, prior_kind = prior_quote_scopes.get(
+                                (route.route_key, provider_name), (None, None),
+                            )
                             self._insert_snapshot(route, result)
+                            self._clear_route_error(provider_name, route.route_key)
                             saved += 1
+                            browser_raw = decode_raw_payload(getattr(result, "raw_payload", None))
+                            browser_terms = browser_raw.get("quote_terms")
+                            browser_kind = browser_raw.get("price_kind")
                             saved_pair = {
                                 "provider": provider_name,
                                 "route_key": route.route_key,
                                 "price": result.price,
                                 "observed_at": result.observed_at,
+                                "quote_terms": browser_terms if isinstance(browser_terms, dict) else None,
+                                "price_kind": browser_kind if isinstance(browser_kind, str) else None,
+                                "prior_quote_terms": prior_terms,
+                                "prior_price_kind": prior_kind,
                             }
                             saved_pairs.append(saved_pair)
                             recent_successes.append(
@@ -356,6 +425,8 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                                     "price": result.price,
                                     "currency": getattr(result, "currency", None) or config.default_currency,
                                     "observed_at": result.observed_at,
+                                    "quote_terms": browser_terms if isinstance(browser_terms, dict) else None,
+                                    "price_kind": browser_kind if isinstance(browser_kind, str) else None,
                                 }
                             )
                             recent_successes[:] = recent_successes[-8:]
@@ -368,11 +439,12 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                         except _RunCancelled:
                             break
                         except asyncio.TimeoutError:
-                            message = (
-                                f"provider={provider_name} route={route.route_key} failed: "
-                                f"query timed out after {timeout_seconds:.1f}s"
+                            reason = f"query timed out after {timeout_seconds:.1f}s"
+                            self._record_route_error(
+                                provider_name, route.route_key, reason,
+                                error_kind="timeout", recovery_mode="retry_once",
                             )
-                            errors.append(message)
+                            self._sync_errors_list(errors)
                             recent_failures.append(
                                 {
                                     "provider": provider_name,
@@ -382,11 +454,14 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                                 }
                             )
                             recent_failures[:] = recent_failures[-8:]
-                            logging.error(message)
+                            logging.error("%s", errors[-1] if errors else reason)
                         except Exception as exc:
                             safe_error = sanitize_sensitive_text(exc)
-                            message = f"provider={provider_name} route={route.route_key} failed: {safe_error}"
-                            errors.append(message)
+                            self._record_route_error(
+                                provider_name, route.route_key, safe_error,
+                                error_kind="other", recovery_mode="retry_once",
+                            )
+                            self._sync_errors_list(errors)
                             recent_failures.append(
                                 {
                                     "provider": provider_name,
@@ -396,27 +471,24 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                                 }
                             )
                             recent_failures[:] = recent_failures[-8:]
-                            logging.error(message)
+                            logging.error("provider=%s route=%s failed: %s", provider_name, route.route_key, safe_error)
                         completed_targets += 1
-                        self._set_summary(
-                            {
-                                **self.last_run_summary,
-                                "running": True,
-                                "current_target": self._target_payload(route, provider_name),
-                                "completed_targets": completed_targets,
-                                "total_targets": total_targets,
-                                "saved": saved,
-                                "errors": list(errors),
-                                "saved_pairs": list(saved_pairs),
-                                "recent_successes": list(recent_successes),
-                                "recent_failures": list(recent_failures),
-                            }
+                        self._patch_summary(
+                            running=True,
+                            current_target=self._target_payload(route, provider_name),
+                            completed_targets=completed_targets,
+                            total_targets=total_targets,
+                            saved=saved,
+                            saved_pairs=list(saved_pairs),
+                            recent_successes=list(recent_successes),
+                            recent_failures=list(recent_failures),
                         )
             except Exception as exc:
                 target = provider_filter or "browser providers"
                 safe_error = sanitize_sensitive_text(exc)
                 message = f"provider={target} failed before querying routes: {safe_error}"
-                errors.append(message)
+                self._append_non_route_error(message)
+                self._sync_errors_list(errors)
                 recent_failures.append(
                     {"provider": target, "route_key": "", "route_display": target, "error": safe_error}
                 )
@@ -439,24 +511,34 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 saved_pairs_seed=saved_pairs,
                 recent_successes_seed=recent_successes,
                 recent_failures_seed=recent_failures,
+                prior_quote_scopes=prior_quote_scopes,
+                monitor_session=monitor_session,
             )
             saved += ac_saved
             completed_targets += ac_completed
             saved_pairs.extend(ac_pairs)
             recent_successes = (recent_successes + ac_successes)[-8:]
             recent_failures = (recent_failures + ac_failures)[-8:]
+            self._sync_errors_list(errors)
 
         if self._cancel_event.is_set():
             cancelled = True
         self._cancel_event.clear()
+        current_store = self.summary_store.get()
+        final_details = dict(current_store.get("route_error_details") or {})
+        final_errors = errors_from_route_error_details(final_details, current_store.get("errors"))
         summary = {
             "running": False,
             "cancelled": cancelled,
             "saved": saved,
-            "errors": errors,
+            "errors": final_errors,
+            "route_error_details": final_details,
             "completed_targets": completed_targets,
             "total_targets": total_targets,
             "current_target": None,
+            "current_stage": "",
+            "skipped_count": skipped_count,
+            "skipped_summary": skipped_summary,
             "started_at": started_at,
             "finished_at": self._now_iso(),
             "saved_pairs": saved_pairs,
@@ -479,13 +561,14 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         provider_filter: str | None = None,
     ):
         current_day = self._today_for_config(config)
+        providers_map = getattr(config, "providers", None) or {}
         for route in routes:
             if self._route_is_expired(route, today=current_day):
-                logging.info("skipping expired route=%s", route.route_key)
+                logging.info("skipping expired route=%s", getattr(route, "route_key", ""))
                 continue
-            providers = route.providers or list(config.providers.keys())
+            providers = getattr(route, "providers", None) or list(providers_map.keys())
             for provider_name in providers:
-                provider_cfg = config.providers.get(provider_name)
+                provider_cfg = providers_map.get(provider_name)
                 if not provider_cfg or not provider_cfg.enabled:
                     continue
                 if not self._provider_has_handler(provider_name):
@@ -494,6 +577,77 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 if provider_filter and provider_name != provider_filter:
                     continue
                 yield route, provider_name, provider_cfg
+
+    def _plan_targets(
+        self,
+        config: AppConfig,
+        routes: list[RouteQuery],
+        provider_filter: str | None = None,
+    ) -> tuple[list[tuple[RouteQuery, str, Any]], int, str]:
+        targets = list(self._iter_query_targets(config, routes, provider_filter=provider_filter))
+        current_day = self._today_for_config(config)
+        providers_map = getattr(config, "providers", None) or {}
+        expired_count = 0
+        disabled_count = 0
+        for route in routes:
+            providers = getattr(route, "providers", None) or list(providers_map.keys())
+            route_expired = self._route_is_expired(route, today=current_day)
+            for provider_name in providers:
+                if provider_filter and provider_name != provider_filter:
+                    continue
+                if route_expired:
+                    expired_count += 1
+                    continue
+                provider_cfg = providers_map.get(provider_name)
+                if provider_cfg is not None and not getattr(provider_cfg, "enabled", True):
+                    disabled_count += 1
+        skipped_count = expired_count + disabled_count
+        skipped_summary = (
+            f"跳过 {skipped_count} 个目标（航线过期 {expired_count} 个、平台停用 {disabled_count} 个）"
+            if skipped_count else ""
+        )
+        return targets, skipped_count, skipped_summary
+
+    def _safe_plan_targets(
+        self,
+        config: AppConfig,
+        routes: list[RouteQuery],
+        provider_filter: str | None,
+    ):
+        if not isinstance(getattr(config, "providers", None), dict):
+            return None
+        try:
+            return self._plan_targets(config, routes, provider_filter)
+        except Exception:
+            return None
+
+    def _finish_no_targets(self, skipped_count: int, skipped_summary: str) -> dict[str, Any]:
+        current = self.summary_store.get()
+        details = dict(current.get("route_error_details") or {})
+        err_lines = errors_from_route_error_details(details, None)
+        now = self._now_iso()
+        summary = {
+            "running": False,
+            "cancelled": False,
+            "started": False,
+            "saved": 0,
+            "errors": err_lines,
+            "route_error_details": details,
+            "completed_targets": 0,
+            "total_targets": 0,
+            "current_target": None,
+            "current_stage": "",
+            "skipped_count": skipped_count,
+            "skipped_summary": skipped_summary,
+            "started_at": now,
+            "finished_at": now,
+            "saved_pairs": [],
+            "recent_successes": [],
+            "recent_failures": [],
+            "message": "没有可查询的目标：航线已过期或平台已停用",
+        }
+        self._set_summary(summary)
+        return summary
 
     def _insert_snapshot(self, route: RouteQuery, result: Any) -> None:
         raw_payload = sanitize_payload_urls(dict(result.raw_payload or {}))
@@ -538,13 +692,18 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         detail = sanitize_sensitive_text(detail).strip()[:1000]
         message = f"Query setup failed: {detail or type(exc).__name__}"
         previous = self.summary_store.get()
+        details = dict(previous.get("route_error_details") or {})
         summary = {
             "running": False,
             "saved": int(previous.get("saved", 0) or 0),
-            "errors": [message],
+            "errors": [message, *errors_from_route_error_details(details, None)],
+            "route_error_details": details,
             "completed_targets": int(previous.get("completed_targets", 0) or 0),
             "total_targets": int(previous.get("total_targets", 0) or 0),
             "current_target": None,
+            "current_stage": "",
+            "skipped_count": int(previous.get("skipped_count", 0) or 0),
+            "skipped_summary": str(previous.get("skipped_summary") or ""),
             "started_at": previous.get("started_at") or self._now_iso(),
             "finished_at": self._now_iso(),
             "saved_pairs": list(previous.get("saved_pairs") or []),
@@ -558,8 +717,76 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         self._set_summary(summary)
         return summary
 
+    def _patch_summary(self, **fields: Any) -> dict[str, Any]:
+        updater = getattr(self.summary_store, "update", None)
+        if callable(updater):
+            snapshot = updater(**fields)
+        else:
+            with self._summary_fallback_lock:
+                merged = {**self.summary_store.get(), **fields}
+                snapshot = self.summary_store.set(merged)
+        self.last_run_summary = snapshot
+        if self.update_summary:
+            self.update_summary(self.last_run_summary)
+        return snapshot
+
+    def _record_route_error(
+        self,
+        provider: str,
+        route_key: str,
+        message: str,
+        *,
+        error_kind: str = "other",
+        recovery_mode: str = "retry_once",
+        retry_after_seconds: int = 0,
+        observed_at: str | None = None,
+    ) -> None:
+        entry = {
+            "message": str(message or "查询失败"),
+            "error_kind": error_kind if error_kind in ROUTE_ERROR_KINDS else "other",
+            "recovery_mode": recovery_mode if recovery_mode in ROUTE_RECOVERY_MODES else "retry_once",
+            "retry_after_seconds": max(0, int(retry_after_seconds or 0)),
+            "observed_at": str(observed_at or self._now_iso()),
+        }
+        key = route_error_key(provider, route_key)
+        with self._route_error_lock:
+            current = self.summary_store.get()
+            details = dict(current.get("route_error_details") or {})
+            details[key] = entry
+            errors = errors_from_route_error_details(details, current.get("errors"))
+            self._patch_summary(route_error_details=details, errors=errors)
+
+    def _clear_route_error(self, provider: str, route_key: str) -> None:
+        key = route_error_key(provider, route_key)
+        with self._route_error_lock:
+            current = self.summary_store.get()
+            details = dict(current.get("route_error_details") or {})
+            changed = key in details
+            details.pop(key, None)
+            errors = errors_from_route_error_details(details, current.get("errors"))
+            if changed or errors != list(current.get("errors") or []):
+                self._patch_summary(route_error_details=details, errors=errors)
+
+    def _append_non_route_error(self, message: str) -> None:
+        with self._route_error_lock:
+            current = self.summary_store.get()
+            errors = list(current.get("errors") or [])
+            if message not in errors:
+                errors.append(message)
+            self._patch_summary(errors=errors)
+
+    def _sync_errors_list(self, errors: list[str]) -> None:
+        errors[:] = list(self.summary_store.get().get("errors") or [])
+
     def _set_summary(self, summary: dict[str, Any]) -> None:
-        self.last_run_summary = self.summary_store.set(summary)
+        payload = dict(summary)
+        if "route_error_details" not in payload:
+            current = self.summary_store.get()
+            details = dict(current.get("route_error_details") or {})
+            payload["route_error_details"] = details
+            if "errors" not in payload:
+                payload["errors"] = errors_from_route_error_details(details, None)
+        self.last_run_summary = self.summary_store.set(payload)
         if self.update_summary:
             self.update_summary(self.last_run_summary)
 

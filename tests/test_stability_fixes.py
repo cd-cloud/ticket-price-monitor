@@ -188,17 +188,31 @@ class QueryCancellationTests(unittest.TestCase):
             asyncio.run(scenario())
             self.assertLess(time.monotonic() - started, 3)
 
-    def test_airchina_fresh_query_releases_resident_session_before_inspect(self) -> None:
+    def test_airchina_batch_reuses_persistent_session_without_cross_pool_release(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             service = self._make_query_service(tmp_dir)
-            route = RouteQuery("PEK", "SHA", FUTURE_DATE, providers=["airchina"])
+            ac_date = (datetime.now(timezone.utc).date() + timedelta(days=30)).isoformat()
+            routes = [
+                RouteQuery("PEK", "SHA", ac_date, providers=["airchina"]),
+                RouteQuery("SHA", "CAN", ac_date, providers=["airchina"]),
+                RouteQuery("PEK", "CTU", ac_date, providers=["airchina"]),
+            ]
             provider_cfg = SimpleNamespace(name="airchina", enabled=True)
             config = SimpleNamespace(providers={"airchina": provider_cfg})
             calls: list[str] = []
-            service.before_airchina_fresh_query = lambda: calls.append("released")
+            releases: list[str] = []
+            pools: list[object] = []
+            stages_seen: list[str | None] = []
+            service.airchina_session_release = lambda: releases.append("released")
 
-            async def fake_inspect(*_a, **_kw):
-                calls.append("inspected")
+            async def fake_inspect(route_arg, **kwargs):
+                calls.append(f"inspected:{route_arg.route_key}")
+                pools.append(kwargs.get("session_pool"))
+                self.assertFalse(kwargs.get("reference_cache"))
+                self.assertEqual("persistent", kwargs.get("session_mode"))
+                self.assertEqual("form", kwargs.get("entry_mode"))
+                kwargs["progress"]("reading_results")
+                stages_seen.append(service.last_run_summary.get("current_stage"))
                 return {
                     "state": "reference_fares_observed",
                     "reference_preview": {
@@ -207,16 +221,29 @@ class QueryCancellationTests(unittest.TestCase):
                             "flight_no": "CA1501",
                             "departure_time": "08:00",
                             "arrival_time": "10:00",
+                            "cabin": "economy",
                         }]
                     },
+                    "query_policy": {"source": "live"},
                 }
 
-            with patch.object(QueryService, "inspect_airchina_experiment", side_effect=fake_inspect):
-                saved, _, _, _, _ = asyncio.run(service._query_airchina_provider_routes(
-                    config, [(route, "airchina", provider_cfg)], [], total_targets=1
-                ))
-            self.assertEqual(1, saved)
-            self.assertEqual(["released", "inspected"], calls)
+            targets = [(route, "airchina", provider_cfg) for route in routes]
+            try:
+                with patch.object(QueryService, "inspect_airchina_experiment", side_effect=fake_inspect):
+                    saved, _, _, _, _ = asyncio.run(service._query_airchina_provider_routes(
+                        config, targets, [], total_targets=3
+                    ))
+            finally:
+                service.close_airchina_monitor_session()
+            self.assertEqual(3, saved)
+            self.assertEqual([], releases, "批前不得无条件跨池 release 杀实验窗口")
+            self.assertEqual([f"inspected:{route.route_key}" for route in routes], calls)
+            self.assertEqual(3, len(pools))
+            self.assertIsNotNone(pools[0])
+            self.assertTrue(all(pool is pools[0] for pool in pools))
+            self.assertEqual(["国航：正在加载航班列表"] * 3, stages_seen)
+            self.assertEqual("", service.last_run_summary["current_stage"])
+            self.assertEqual({}, service.last_run_summary["route_error_details"])
 
 
 class SchedulerAndLockTests(unittest.TestCase):
@@ -776,7 +803,7 @@ class LogAndReportHardeningTests(unittest.TestCase):
             with patch.object(repo, "fetch_snapshots", wraps=repo.fetch_snapshots) as spy:
                 paths = service.report(route_key=route_a.route_key, provider="ctrip")
             spy.assert_called_once_with(
-                provider="ctrip", route_key=route_a.route_key, include_raw_payload=False
+                provider="ctrip", route_key=route_a.route_key, include_raw_payload=True
             )
             markdown = Path(paths["markdown_path"]).read_text(encoding="utf-8")
             self.assertIn(route_a.route_key, markdown)

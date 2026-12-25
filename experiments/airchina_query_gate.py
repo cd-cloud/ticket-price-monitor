@@ -22,6 +22,8 @@ import time
 
 SUCCESS = {"reference_fares_observed", "fare_products_observed"}
 BLOCKS = {"needs_verification", "blocked", "rate_limited"}
+# Conservative local cooldown when a 429 omits Retry-After (matches auto_worker 300s floor).
+DEFAULT_RATE_LIMIT_RETRY_AFTER = 300
 
 
 def retry_after_seconds(value, *, now=None):
@@ -134,7 +136,11 @@ class AirChinaQueryGate:
 
     def pause(self, reason, *, retry_after=None):
         reason = reason if reason in BLOCKS | {"interrupted"} else "blocked"
-        until = self.clock() + retry_after if retry_after is not None else 0
+        if reason == "rate_limited":
+            delay = retry_after if retry_after is not None else DEFAULT_RATE_LIMIT_RETRY_AFTER
+            until = self.clock() + max(0, delay)
+        else:
+            until = self.clock() + retry_after if retry_after is not None else 0
         with self.connection() as db:
             db.execute("""UPDATE control SET paused=CASE WHEN paused='rate_limited' THEN paused ELSE ? END,
                           not_before=MAX(not_before,?),
@@ -148,14 +154,17 @@ class AirChinaQueryGate:
         if handle is None:
             raise RuntimeError("国航查询仍在运行，请先结束当前任务。")
         try:
-            if self.status()["retry_after_seconds"] > 0:
+            with self.connection() as db:
+                row = db.execute("SELECT not_before FROM control WHERE id=1").fetchone()
+            not_before = float(row["not_before"]) if row is not None else 0.0
+            if max(0, math.ceil(not_before - self.clock())) > 0:
                 raise RuntimeError("服务端等待期限尚未结束，不能提前恢复。")
             with self.connection() as db:
                 db.execute("UPDATE control SET paused=NULL, running=0 WHERE id=1")
                 db.execute("DELETE FROM cache")
-            return self.status()
         finally:
             self._unlock(handle)
+        return self.status()
 
     @staticmethod
     def paused_report(status):

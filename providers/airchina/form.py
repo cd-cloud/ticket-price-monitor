@@ -22,12 +22,12 @@ INPUT_ROOT = '[class*="input_inputContainer__"]:visible'
 PASSENGER_ROOT = '[class*="select_container__"]:visible'
 PANEL = '[class*="styles_calendarPanel__"]:visible'
 SUBMIT = '[class*="searchCore_searchButton__"]:visible'
-ENTRY_MODES = ("direct", "form", "results")
+ENTRY_MODES = ("direct", "form", "results", "current")
 
 
 def validate_entry(route, entry_mode, *, today=None):
     if entry_mode not in ENTRY_MODES:
-        raise ValueError("国航查询入口只支持 direct / form / results。")
+        raise ValueError("国航查询入口只支持 direct / form / results / current。")
     target = build_search_url(route, today=today)
     # Bound calendar traversal independently from the task's wall-clock limit.
     if entry_mode in {"form", "results"} and date.fromisoformat(route.departure_date) > (today or date.today()) + timedelta(days=365):

@@ -3,7 +3,7 @@ import { responseErrorMessage, fetchApi } from "./app/api.js";
 import { dashboardState, workspaceState, tailState } from "./app/store.js";
 import { notifyComplete, confirmAction } from "./app/common.js";
 import { renderRouteExpansionPreview, addSegmentRow, renderSegmentRows, renumberSegments, syncRouteFormRequirements, syncRouteFormVisibility, formatDateInputValue, syncRoundTripDateBounds, syncProviderCapabilities, syncRouteResetButton, syncRouteTypeMode, syncAirportInputDisplays, resetRouteForm, fillRouteForm, fillRouteGroupForm, submitRouteForm, deleteRoute, deleteRouteGroup, runRouteGroup, toggleAutoQuery, toggleGroupAutoQuery, runSingleRoute, setTripMode, syncTripModeUI, applyQuickDepartureDate, swapRouteAirports } from "./app/route_form.js";
-import { showTaskDetail, toggleTaskGroupExpanded, renderTasks, fetchDashboard, renderLogLines, fetchLog, runAction, runAsyncQuery, scheduleDashboardPolling } from "./app/dashboard.js";
+import { showTaskDetail, toggleTaskGroupExpanded, renderTasks, fetchDashboard, renderLogLines, fetchLog, runAction, runAsyncQuery, scheduleDashboardPolling, handleAirchinaMonitorAction } from "./app/dashboard.js";
 import { fetchBrowserProfiles } from "./app/browser_profiles.js";
 import { tailBusy, initializeTailWorkspace, showTailError } from "./app/tail_jobs.js";
 import { renderTailResults } from "./app/tail_results.js";
@@ -58,9 +58,9 @@ document.getElementById("cancelRunBtn")?.addEventListener("click", async () => {
     }
     const data = await response.json().catch(() => ({}));
     if (data.cancelling) {
-      notifyComplete("已发送停止信号，当前航线结束后将中止剩余查询");
+      notifyComplete(data.message || "已发送停止信号，将尽快中止当前及剩余查询");
     } else {
-      notifyComplete("当前没有正在运行的普通查询");
+      notifyComplete(data.message || "当前没有正在运行的普通查询", { kind: "warning", durationMs: 4200 });
     }
     scheduleDashboardPolling(800);
   } catch (error) {
@@ -125,6 +125,7 @@ document.getElementById("departureDateInput").addEventListener("change", () => {
   syncProviderCapabilities();
 });
 document.getElementById("returnDateInput").addEventListener("change", () => {
+  syncTripModeUI();
   syncRoundTripDateBounds("return");
   syncProviderCapabilities();
 });
@@ -215,6 +216,18 @@ document.getElementById("taskTableBody").addEventListener("click", async (event)
   const button = event.target.closest("button[data-task-action]");
   if (!button) return;
   const action = button.dataset.taskAction;
+  if (action === "airchina-recover") {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      await handleAirchinaMonitorAction("airchina-recover", button.dataset.key || "");
+    } catch (error) {
+      handleUiError(error, "打开国航恢复窗口失败");
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
   if (action === "open-airchina-tools") {
     setWorkspaceTab("experiments");
     return;
@@ -247,6 +260,35 @@ document.getElementById("taskTableBody").addEventListener("click", async (event)
   }
   if (action === "toggle-group-expand") {
     toggleTaskGroupExpanded(button.dataset.groupKey);
+    return;
+  }
+  if (action === "airchina-resume-retry") {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      const policy = dashboardState.data?.airchina_query_policy || {};
+      if (policy.paused && policy.pause_reason && policy.pause_reason !== "rate_limited") {
+        handleUiError(new Error("国航当前处于非限流暂停，请先在顶部「国航查询保护」横幅中确认检查后再解除"), "国航当前处于非限流暂停");
+        await fetchDashboard().catch(() => {});
+        return;
+      }
+      if (policy.paused) {
+        const response = await fetchApi("/api/experiments/airchina/policy/resume", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true }),
+        });
+        if (!response.ok) {
+          throw new Error(await responseErrorMessage(response, "解除限流暂停失败"));
+        }
+      }
+      await runSingleRoute(button.dataset.key || "", "airchina");
+    } catch (error) {
+      handleUiError(error, "解除限流暂停并重查失败");
+      await fetchDashboard().catch(() => {});
+    } finally {
+      button.disabled = false;
+    }
     return;
   }
   if (action === "run-route") {

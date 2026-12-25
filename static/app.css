@@ -6500,3 +6500,186 @@ body[data-workspace="tail"] summary {
     font-size: 10.5px !important;
   }
 }
+
+.airchina-recover-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  align-self: start;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: #9a3412;
+  border-color: rgba(194, 65, 12, 0.35);
+  background: rgba(255, 247, 237, 0.9);
+}
+
+.airchina-recovery-banner {
+  scroll-margin-top: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  max-width: 100%;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #f0f7ff;
+  border: 1px solid #93c5fd;
+  border-left: 4px solid #2563eb;
+  box-shadow: 0 8px 22px rgba(31, 42, 38, 0.05);
+  color: #1e3a8a;
+  font-size: 13px;
+}
+
+.ghost.airchina-recover-btn.airchina-rate-limit-resume {
+  background: #f0fdf4;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+  font-weight: 600;
+}
+
+.ghost.airchina-recover-btn.airchina-rate-limit-resume:hover:not(:disabled) {
+  background: #dcfce7;
+  border-color: #10b981;
+}
+
+button.ghost.airchina-rate-limit-btn:disabled {
+  background: #e5eae7 !important;
+  border: 1px solid #cbd5ce !important;
+  color: #3f4c45 !important;
+  opacity: 1 !important;
+}
+
+.price-change-pill.scope-warn {
+  background: #fef3c7;
+  color: #78350f;
+  border: 1px solid #f59e0b;
+}
+
+.scope-warn-text {
+  color: #92400e !important;
+  font-size: 12px;
+}
+
+.task-error-note.task-error-muted {
+  color: var(--muted);
+}
+
+.profile-status-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-status-label {
+  font-size: 12px;
+}
+
+.profile-card-head {
+  flex-wrap: wrap;
+}
+
+.airchina-recovery-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.airchina-recovery-title {
+  display: block;
+  margin-bottom: 4px;
+  color: #1e3a8a;
+}
+
+.airchina-recovery-text {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.airchina-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.airchina-recovery-actions button {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+.progress-current-stage {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.task-price-pills .price-change-pill {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+.target-scope-hint {
+  flex-basis: auto;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.detail-scope-change {
+  margin: -6px 0 12px;
+}
+
+@media (max-width: 960px) {
+  .airchina-recovery-banner {
+    scroll-margin-top: 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .airchina-recovery-banner {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+  }
+  .airchina-recovery-copy,
+  .airchina-recovery-actions {
+    width: 100%;
+    flex: 1 1 auto;
+  }
+  .airchina-recovery-actions button {
+    flex: 1 1 auto;
+  }
+  .airchina-recover-btn {
+    font-size: 12px;
+    line-height: 1.3;
+  }
+}
+
+@media (max-width: 360px) {
+  .airchina-recovery-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .airchina-recovery-actions button {
+    width: 100%;
+    flex: none;
+    text-align: center;
+  }
+}

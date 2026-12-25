@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import subprocess
 import sys
 import urllib.request
@@ -11,6 +12,7 @@ from urllib.parse import urlsplit
 
 from core.config_manager import ConfigConflictError, ConfigManager, _atomic_write_bytes, _read_json_with_fingerprint
 from core.private_files import interprocess_lock
+from domain.quotes import extract_quote_scope, same_quote_scope
 from domain.sanitization import sanitize_sensitive_text
 
 
@@ -25,6 +27,44 @@ DEFAULT_NOTIFICATION_SETTINGS: dict[str, Any] = {
     "notify_price_drop": True,
     "min_drop_amount": 50,
 }
+
+
+_MACOS_SUMMARY_LINE_RE = re.compile(r"^另有\s+(\d+)\s+条航线")
+_TAX_EXCLUSIVE_TAG = "（不含税起价，机建燃油另计）"
+
+
+def _macos_notification_body(body: str, *, limit: int = 200) -> str:
+    text = str(body or "")
+    if len(text) <= limit:
+        return text
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines:
+        return text[:limit]
+    route_lines: list[str] = []
+    extra_alerts = 0
+    for line in lines:
+        match = _MACOS_SUMMARY_LINE_RE.match(line.strip())
+        if match:
+            extra_alerts += int(match.group(1))
+        else:
+            route_lines.append(line)
+    total_alerts = len(route_lines) + extra_alerts or len(lines)
+    footer = f"…共 {total_alerts} 条，详见报告"
+    source_lines = route_lines or lines
+    for count in (3, 2, 1):
+        if len(source_lines) < count:
+            continue
+        candidate = "\n".join([*source_lines[:count], footer])
+        if len(candidate) <= limit:
+            return candidate
+    first = source_lines[0]
+    if _TAX_EXCLUSIVE_TAG in first:
+        head = first.split(_TAX_EXCLUSIVE_TAG, 1)[0]
+        head_budget = limit - len(footer) - len(_TAX_EXCLUSIVE_TAG) - 3
+        if head_budget >= 1:
+            return f"{head[:head_budget]}…{_TAX_EXCLUSIVE_TAG}\n{footer}"
+    budget = max(1, limit - len(footer) - 2)
+    return f"{first[:budget]}…\n{footer}"
 
 
 def _is_allowed_endpoint(value: str) -> bool:
@@ -176,46 +216,76 @@ class NotificationService:
             if price <= 0:
                 continue
             previous = prior_prices.get((route_key, provider))
+            cur_scope = {"quote_terms": pair.get("quote_terms"), "price_kind": pair.get("price_kind")}
+            prev_scope = {"quote_terms": pair.get("prior_quote_terms"), "price_kind": pair.get("prior_price_kind")}
+            same_scope = same_quote_scope(cur_scope, prev_scope)
+            cur_info = extract_quote_scope(cur_scope)
+            cur_tax_included = cur_info["tax_included"]
+            cur_price_kind = cur_info["price_kind"]
+            tax_exclusive_reference = bool(
+                cur_tax_included is False or cur_price_kind == "starting_fare" or provider == "airchina"
+            )
             target = getattr(route, "target_price", None)
             target_currency = str(getattr(route, "target_currency", "CNY") or "CNY").upper()
             hit_target = bool(
                 settings.get("notify_target_hit")
+                and not tax_exclusive_reference
                 and target is not None
                 and target_currency == "CNY"
                 and price <= float(target)
                 and (previous is None or price < previous)
             )
+            reference_below = bool(
+                settings.get("notify_target_hit")
+                and tax_exclusive_reference
+                and target is not None
+                and target_currency == "CNY"
+                and price <= float(target)
+                and (previous is None or price != previous)
+            )
             drop_amount = (previous - price) if previous is not None else 0.0
             significant_drop = bool(
                 settings.get("notify_price_drop")
+                and same_scope
                 and previous is not None
                 and drop_amount >= min_drop
                 and drop_amount > 0
             )
-            if not hit_target and not significant_drop:
+            if not hit_target and not reference_below and not significant_drop:
                 continue
             date_label = str(route.departure_date or "")[5:]
             if route.return_date and not route.is_multi_city:
                 date_label = f"{date_label}~{str(route.return_date)[5:]}"
             provider_label = {"ctrip": "携程", "feizhu": "飞猪", "airchina": "国航"}.get(provider, provider)
+            tax_exclusive_fare = bool(
+                cur_price_kind == "starting_fare"
+                or cur_tax_included is False
+                or provider == "airchina"
+            )
+            price_text = f"¥{price:g}（不含税起价，机建燃油另计）" if tax_exclusive_fare else f"¥{price:g}"
             reasons = []
             if hit_target:
                 reasons.append(f"已达目标 ¥{float(target):g}")
+            if reference_below:
+                reasons.append(f"参考价低于目标 ¥{float(target):g}（未含税费）")
             if significant_drop:
                 reasons.append(f"较上次降 ¥{drop_amount:g}")
             alerts[(route_key, provider)] = {
                 "hit_target": hit_target,
-                "line": f"{route.display_label}（{date_label}）{provider_label} ¥{price:g}：{'，'.join(reasons)}",
+                "reference_below": reference_below,
+                "line": f"{route.display_label}（{date_label}）{provider_label} {price_text}：{'，'.join(reasons)}",
             }
 
         if not alerts:
             return {"sent": [], "errors": []}
         ordered = sorted(alerts.values(), key=lambda item: not item["hit_target"])
         lines = [item["line"] for item in ordered[:5]]
-        if len(ordered) > 5:
-            lines.append(f"另有 {len(ordered) - 5} 条航线降价/达标")
+        has_reference = any(item["reference_below"] for item in ordered)
         has_target = any(item["hit_target"] for item in ordered)
-        title = f"机票价格提醒 · {len(ordered)} 条{'达标' if has_target else '降价'}"
+        if len(ordered) > 5:
+            suffix_label = "提醒" if has_reference else "降价/达标"
+            lines.append(f"另有 {len(ordered) - 5} 条航线{suffix_label}")
+        title = "机票价格参考提醒" if has_reference else f"机票价格提醒 · {len(ordered)} 条{'达标' if has_target else '降价'}"
         return self._deliver(settings, title=title, body="\n".join(lines))
 
     def _deliver(self, settings: dict[str, Any], *, title: str, body: str, force: bool = False) -> dict[str, Any]:
@@ -243,7 +313,13 @@ class NotificationService:
         if settings.get("macos_notify"):
             if sys.platform == "darwin":
                 try:
-                    script = 'display notification ' + json.dumps(body[:200]) + ' with title ' + json.dumps(title)
+                    mac_body = _macos_notification_body(body)
+                    script = (
+                        'display notification '
+                        + json.dumps(mac_body, ensure_ascii=False)
+                        + ' with title '
+                        + json.dumps(title, ensure_ascii=False)
+                    )
                     subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5, check=True)
                     sent.append("macos")
                 except Exception as exc:

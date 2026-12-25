@@ -7,15 +7,16 @@ No Ctrip selectors, login retries, profile rotation or generic price fallback.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from providers.airchina.page import QUERY_NOT_READY, build_search_url, classify_page
 from providers.airchina.result import build_preview_result
 from providers.airchina.result_wait import wait_for_results
 from providers.airchina.notices import NoticeHandler
-from providers.airchina.form import FormEntry, validate_entry
+from providers.airchina.form import FormEntry, same_page, validate_entry
 from providers.airchina.requery import ResultsRequery
 from providers.base import ParsedProviderResult, ProviderQueryOutcome
-from domain.quotes import quote_terms
+from domain.quotes import cabin_matches, quote_terms
 
 
 name = "airchina"
@@ -23,21 +24,81 @@ supports_multi_city = False
 supports_tail_discovery = False
 
 
+def _airport_code_from_text(value) -> str:
+    if not isinstance(value, str) or not value:
+        return ""
+    match = re.search(r"(?<![A-Za-z0-9])([A-Z]{3})(?![A-Za-z0-9])", value.upper())
+    return match.group(1) if match else ""
+
+
+def _resolve_airport_code(best: dict, kind: str, route_code, report: dict) -> str:
+    code_keys = (
+        ("departure_airport", "departure_airport_code", "origin")
+        if kind == "departure"
+        else ("arrival_airport", "arrival_airport_code", "destination")
+    )
+    for key in code_keys:
+        code = _airport_code_from_text(best.get(key))
+        if code:
+            return code
+    text_code = _airport_code_from_text(best.get(f"{kind}_airport_text"))
+    if text_code:
+        return text_code
+    fallback = str(route_code or "").strip().upper()
+    if re.fullmatch(r"[A-Z]{3}", fallback):
+        return fallback
+    for url_value in ((report or {}).get("final_url"), (report or {}).get("search_url")):
+        match = re.search(r"/flight/oneway/([a-z]{3})-([a-z]{3})/", str(url_value or ""), re.IGNORECASE)
+        if match:
+            candidate = match.group(1 if kind == "departure" else 2).upper()
+            if re.fullmatch(r"[A-Z]{3}", candidate):
+                return candidate
+    return ""
+
+
 def outcome_from_inspection_report(route, report: dict) -> ProviderQueryOutcome:
     """Convert a validated Air China inspection report into a formal snapshot outcome.
 
-    Never accepts unverified/paused/blocked pages; marks price explicitly as
-    per-adult tax-excluded starting fare so cross-provider comparison stays safe.
+    Never accepts cached, unverified, paused or blocked pages; marks price explicitly
+    as per-adult tax-excluded starting fare so cross-provider comparison stays safe.
     """
+    policy = (report or {}).get("query_policy") or {}
+    if isinstance(policy, dict) and policy.get("source") == "cache":
+        raise RuntimeError("国航查询返回了缓存参考价而非实时报价，已拒绝写入正式快照。")
     state = str((report or {}).get("state") or "")
     message = str((report or {}).get("message") or "").strip()
     if state not in {"reference_fares_observed", "fare_products_observed"}:
-        raise RuntimeError(message or f"国航查询未获得有效报价（状态：{state or 'unknown'}）。")
+        raise RuntimeError(message or "国航查询未获得有效报价。")
 
     preview = (report or {}).get("reference_preview") or {}
-    offers = preview.get("offers") or []
+    raw_offers = preview.get("offers") or []
+    preferred = {
+        str(code).strip().upper()
+        for code in (getattr(route, "preferred_airlines", None) or [])
+        if str(code or "").strip()
+    }
+    offers = []
+    for item in raw_offers:
+        if not isinstance(item, dict):
+            continue
+        flight_no_value = item.get("flight_no")
+        airline_code = str(item.get("marketing_airline") or "").strip().upper()
+        if not airline_code and isinstance(flight_no_value, str) and len(flight_no_value) >= 2:
+            airline_code = flight_no_value[:2].upper()
+        if preferred and airline_code not in preferred:
+            continue
+        offer_cabin = item.get("cabin")
+        if not offer_cabin or not cabin_matches(offer_cabin, route.cabin):
+            continue
+        try:
+            fare_value = float(item["reference_fare"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if fare_value <= 0:
+            continue
+        offers.append(item)
     if not offers:
-        raise RuntimeError(message or "国航未返回符合当前舱位与航司条件的直飞报价。")
+        raise RuntimeError("国航未返回符合当前舱位与航司条件的直飞报价。")
 
     best = min(
         offers,
@@ -51,31 +112,38 @@ def outcome_from_inspection_report(route, report: dict) -> ProviderQueryOutcome:
     flight_no = best.get("flight_no")
     dep_time = best.get("departure_time")
     arr_time = best.get("arrival_time")
-    dep_airport = best.get("departure_airport_text") or route.origin
-    arr_airport = best.get("arrival_airport_text") or route.destination
-    airline = best.get("marketing_airline") or (flight_no[:2] if isinstance(flight_no, str) and len(flight_no) >= 2 else "CA")
+    dep_code = _resolve_airport_code(best, "departure", route.origin, report)
+    arr_code = _resolve_airport_code(best, "arrival", route.destination, report)
+    actual_cabin = best.get("cabin") or route.cabin
+    airline = (
+        str(best.get("marketing_airline") or "").strip().upper()
+        or (flight_no[:2].upper() if isinstance(flight_no, str) and len(flight_no) >= 2 else "CA")
+    )
     row_text = (
-        f"Air China | {flight_no or '-'} | {dep_time or '-'} | {dep_airport} | "
-        f"{arr_time or '-'} | {arr_airport} | ¥{price:g} 起(不含税)"
+        f"Air China | {flight_no or '-'} | {dep_time or '-'} | {dep_code or route.origin} | "
+        f"{arr_time or '-'} | {arr_code or route.destination} | ¥{price:g} 起(不含税)"
     )
     flight_details = [
         {
             "segment_index": 1,
-            "origin": route.origin,
-            "destination": route.destination,
+            "origin": str(route.origin or "").strip().upper(),
+            "destination": str(route.destination or "").strip().upper(),
             "departure_date": best.get("departure_date") or route.departure_date,
             "airline": airline,
             "flight_no": flight_no,
-            "cabin": best.get("cabin") or route.cabin,
+            "cabin": actual_cabin,
             "seat_class": None,
             "departure_time": dep_time,
-            "departure_airport": dep_airport,
+            "departure_airport": dep_code,
             "arrival_time": arr_time,
-            "arrival_airport": arr_airport,
+            "arrival_airport": arr_code,
             "aircraft": None,
         }
     ]
-    final_url = build_search_url(route)
+    try:
+        final_url = build_search_url(route)
+    except Exception:
+        final_url = str((report or {}).get("final_url") or "")
     return ParsedProviderResult(
         provider="airchina",
         price=price,
@@ -90,6 +158,8 @@ def outcome_from_inspection_report(route, report: dict) -> ProviderQueryOutcome:
             "detail_quality": "complete",
             "detail_source": "airchina_official_dom",
             "price_kind": "starting_fare",
+            "tax_included_by_default": False,
+            "cabin": actual_cabin,
             "alternatives_count": len(offers),
             "query_policy": (report or {}).get("query_policy"),
             "quote_terms": quote_terms(
@@ -130,8 +200,11 @@ async def query(runtime, provider, route, page, response_store):
 async def inspect(runtime, provider, route, page, *, flight_no=None, manual_wait_seconds=0,
                   progress=None, manual_handler=None, auto_confirm_notices=False, notice_callback=None,
                   diagnostic_callback=None, entry_mode="direct", entry_callback=None, access_callback=None):
-    """Navigate once, classify, wait for stable evidence, optionally expand ONE cabin.
+    """Classify and wait for stable evidence; optionally expand ONE cabin.
 
+    entry_mode="current" reads an already-verified target result page in place without
+    re-submitting the form; on a clean non-target official page it navigates directly
+    to the target URL, and on verification/external pages it never navigates away.
     Caller owns context lifetime and local report persistence. Runtime is the
     same ProviderRuntime facade used by Ctrip, not BrowserAutomation internals.
     """
@@ -144,13 +217,22 @@ async def inspect(runtime, provider, route, page, *, flight_no=None, manual_wait
     verification_cleared = False
 
     def finish(result):
+        page_host, page_path = "", ""
+        try:
+            parsed = urlsplit(str(getattr(page, "url", "") or ""))
+            page_host = str(parsed.hostname or "")
+            page_path = str(parsed.path or "")
+        except Exception:
+            page_host, page_path = "", ""
         if access_callback and result.get("state") in {"needs_verification", "blocked"}:
             access_callback(result["state"])
         return {**result, "notices": notices.entries, "entry_mode": entry_mode,
+                "page_host": page_host, "page_path": page_path,
                 "entry_evidence": entry_evidence, "verification_cleared": verification_cleared}
     if progress:
         progress("navigating")
     await runtime.throttle(provider)
+    in_place_current = False
     if entry_mode in {"form", "results"}:
         entry_class = ResultsRequery if entry_mode == "results" else FormEntry
         entry_options = {"callback": entry_callback, "progress": progress}
@@ -173,10 +255,29 @@ async def inspect(runtime, provider, route, page, *, flight_no=None, manual_wait
             })
         # SPA transition: homepage HTTP status is NOT a result-page response.
         status = None
+    elif entry_mode == "current":
+        current_text = await page.locator("body").inner_text(timeout=5000)
+        current_report = classify_page(page.url, current_text, target)
+        if current_report["state"] in {"needs_verification", "blocked"} or not current_report.get("official_host"):
+            return finish(current_report)
+        if same_page(page.url, target):
+            status = None
+            in_place_current = True
+            entry_evidence = {
+                "mode": "current", "reason": "in_place_result_read",
+                "submit_attempted": False, "result_page_observed": True,
+            }
+        else:
+            response = await page.goto(target, wait_until="domcontentloaded", timeout=provider.timeout_ms)
+            status = getattr(response, "status", None)
+            entry_evidence = {
+                "mode": "current", "reason": "target_url_navigated",
+                "submit_attempted": False,
+            }
     else:
         response = await page.goto(target, wait_until="domcontentloaded", timeout=provider.timeout_ms)
         status = getattr(response, "status", None)
-    if status is None or status < 400:
+    if not in_place_current and (status is None or status < 400):
         await page.wait_for_timeout(3000)
     text = await page.locator("body").inner_text(timeout=5000)
     report = classify_page(page.url, text, target, http_status=status)

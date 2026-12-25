@@ -1,10 +1,12 @@
 import json
+import math
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from backends import backend_registry_payload
+from domain.quotes import extract_quote_scope, same_quote_scope
 from providers.registry import provider_definition, provider_registry_payload
 from providers.response_capture import sanitize_payload_urls
 
@@ -17,6 +19,64 @@ CABIN_OPTIONS = [
     "business",
     "first",
 ]
+
+CITY_AGGREGATE_AIRPORT_NOTES = {
+    "SHA": "含同城机场（虹桥/浦东）",
+    "BJS": "含同城机场（首都/大兴）",
+    "CTU": "含同城机场（双流/天府）",
+    "TYO": "含同城机场（羽田/成田）",
+    "SEL": "含同城机场（金浦/仁川）",
+    "PAR": "含同城机场",
+    "MIL": "含同城机场",
+    "ROM": "含同城机场",
+    "OSA": "含同城机场",
+    "SPK": "含同城机场",
+    "JKT": "含同城机场",
+    "STO": "含同城机场",
+    "MOW": "含同城机场",
+    "CHI": "含同城机场",
+    "WAS": "含同城机场",
+    "ORL": "含同城机场",
+    "HOU": "含同城机场",
+    "YTO": "含同城机场",
+    "YMQ": "含同城机场",
+    "SAO": "含同城机场",
+    "BUE": "含同城机场",
+}
+
+
+def resolve_rate_limit_retry_seconds(
+    error_entry: dict[str, Any] | None,
+    recovery_mode: str,
+    error_kind: str,
+    airchina_query_policy: dict[str, Any] | None,
+    *,
+    now: datetime | None = None,
+) -> int:
+    raw_retry = safe_int(error_entry.get("retry_after_seconds"), 0) if isinstance(error_entry, dict) else 0
+    if recovery_mode != "rate_limit_wait" and error_kind != "rate_limit":
+        return raw_retry
+    elapsed = 0.0
+    raw_obs = error_entry.get("observed_at") if isinstance(error_entry, dict) else None
+    if raw_obs:
+        try:
+            parsed_obs = datetime.fromisoformat(str(raw_obs).strip().replace("Z", "+00:00"))
+            if parsed_obs.tzinfo is None:
+                parsed_obs = parsed_obs.replace(tzinfo=timezone.utc)
+            current = now or datetime.now(timezone.utc)
+            if current.tzinfo is None:
+                current = current.replace(tzinfo=timezone.utc)
+            elapsed = max(0.0, (current - parsed_obs).total_seconds())
+        except (TypeError, ValueError):
+            elapsed = 0.0
+    decayed = max(0, math.ceil(raw_retry - elapsed))
+    if isinstance(airchina_query_policy, dict):
+        if not airchina_query_policy.get("paused"):
+            return 0
+        if str(airchina_query_policy.get("pause_reason") or "") == "rate_limited":
+            return max(0, safe_int(airchina_query_policy.get("retry_after_seconds"), 0))
+        return 0
+    return decayed
 
 
 def build_dashboard_payload(
@@ -34,6 +94,7 @@ def build_dashboard_payload(
     latest_by_pair, previous_by_pair = build_snapshot_history_maps(snapshots)
 
     route_errors = summarize_route_errors(last_run_summary.get("errors", []))
+    route_error_details = last_run_summary.get("route_error_details")
     current_day = today_for_config(config)
     tasks = []
     for route in config.routes:
@@ -52,7 +113,32 @@ def build_dashboard_payload(
                 previous_by_pair.get(fallback_key) if fallback_key != key else None
             )
             expected_date = str(route.departure_date or "")
-            last_error = route_errors.get((provider_name, route.route_key))
+            legacy_error = route_errors.get((provider_name, route.route_key))
+            if legacy_error is None and fallback_key != key:
+                legacy_error = route_errors.get((provider_name, legacy_key))
+            error_entry: dict[str, Any] | None = None
+            if isinstance(route_error_details, dict):
+                candidate = route_error_details.get(key)
+                if candidate is None and fallback_key != key:
+                    candidate = route_error_details.get(fallback_key)
+                if isinstance(candidate, dict):
+                    error_entry = candidate
+            if error_entry is not None:
+                last_error = str(error_entry.get("message") or "") or legacy_error
+            else:
+                last_error = legacy_error
+            error_kind = ""
+            recovery_mode = ""
+            retry_after_seconds = 0
+            last_error_at = None
+            if last_error and error_entry is not None:
+                error_kind = str(error_entry.get("error_kind") or "")
+                recovery_mode = str(error_entry.get("recovery_mode") or "")
+                retry_after_seconds = resolve_rate_limit_retry_seconds(
+                    error_entry, recovery_mode, error_kind, airchina_query_policy,
+                )
+                raw_error_at = error_entry.get("observed_at")
+                last_error_at = str(raw_error_at) if raw_error_at is not None and str(raw_error_at) else None
             display_latest = None if last_error else latest
             display_previous = None if last_error else previous
             # Keep rebind history intact, but flag snapshots belonging to a prior departure date.
@@ -61,6 +147,38 @@ def build_dashboard_payload(
                 and str(display_latest.get("departure_date")) != expected_date
             )
             raw_payload = parse_json_field(display_latest.get("raw_payload")) if display_latest else {}
+            prev_raw_payload = parse_json_field(display_previous.get("raw_payload")) if display_previous else {}
+            previous_date_mismatch = bool(
+                display_previous is not None
+                and display_previous.get("departure_date")
+                and str(display_previous.get("departure_date")) != expected_date
+            )
+            price_scope_changed = bool(
+                not date_snapshot_mismatch
+                and not previous_date_mismatch
+                and display_latest is not None
+                and display_previous is not None
+                and not same_quote_scope(raw_payload, prev_raw_payload)
+            )
+            scope_info = extract_quote_scope(raw_payload)
+            scope_tax_included = scope_info["tax_included"]
+            scope_price_basis = scope_info["price_basis"]
+            scope_price_kind = scope_info["price_kind"]
+            if provider_name == "airchina" or (scope_tax_included is False and scope_price_kind == "starting_fare"):
+                price_scope_label = "每成人不含税起价"
+            elif scope_tax_included is False:
+                price_scope_label = "不含税价"
+            elif scope_tax_included is True and scope_price_basis == "per_person":
+                price_scope_label = "每成人含税价"
+            elif scope_tax_included is True:
+                price_scope_label = "含税价"
+            else:
+                price_scope_label = ""
+            target_price_scope_note = (
+                "不含税起价口径，机建燃油另计"
+                if scope_price_kind == "starting_fare" or scope_tax_included is False or provider_name == "airchina"
+                else ""
+            )
             best_offer = raw_payload.get("best_offer", {}) if isinstance(raw_payload, dict) else {}
             offer_summary = extract_offer_summary(best_offer.get("row_text"))
             segments = raw_payload.get("segments", []) if isinstance(raw_payload, dict) else []
@@ -89,6 +207,50 @@ def build_dashboard_payload(
             target_currency_matches = bool(
                 task_currency is None or str(task_currency).upper() == target_currency
             )
+            tax_exclusive_price = bool(
+                scope_tax_included is False or scope_price_kind == "starting_fare" or provider_name == "airchina"
+            )
+            latest_price_value = safe_float(display_latest.get("price")) if display_latest is not None else None
+            target_price_hit = bool(
+                not tax_exclusive_price
+                and not date_snapshot_mismatch
+                and target_price is not None
+                and target_currency_matches
+                and last_error is None
+                and display_latest is not None
+                and latest_price_value is not None
+                and latest_price_value <= float(target_price)
+            )
+            target_price_reference_below = bool(
+                tax_exclusive_price
+                and not date_snapshot_mismatch
+                and target_price is not None
+                and target_currency_matches
+                and last_error is None
+                and display_latest is not None
+                and display_latest.get("price") is not None
+                and latest_price_value is not None
+                and latest_price_value <= float(target_price)
+            )
+            stale_latest_price = latest["price"] if last_error and latest else None
+            stale_last_query_time = (
+                latest.get("observed_at")
+                if stale_latest_price is not None and latest is not None
+                else None
+            )
+            effective_transfer_policy = "direct_only" if provider_name == "airchina" else route.transfer_policy
+            transfer_scope_note = (
+                "仅直飞（国航暂不查中转）"
+                if provider_name == "airchina" and route.transfer_policy != "direct_only"
+                else ""
+            )
+            coverage_note = build_coverage_note(provider_name, route.origin, route.destination)
+            delta_unavailable = bool(
+                display_latest is None
+                or date_snapshot_mismatch
+                or previous_date_mismatch
+                or price_scope_changed
+            )
             tasks.append(
                 {
                     "provider": provider_name,
@@ -101,17 +263,28 @@ def build_dashboard_payload(
                     "return_date": route.return_date,
                     "cabin": route.cabin,
                     "transfer_policy": route.transfer_policy,
+                    "effective_transfer_policy": effective_transfer_policy,
+                    "transfer_scope_note": transfer_scope_note,
+                    "coverage_note": coverage_note,
                     "passengers": route.passengers,
                     "preferred_airlines": route.preferred_airlines or [],
                     "latest_price": display_latest["price"] if display_latest else None,
                     "previous_price": display_previous["price"] if display_previous else None,
-                    "latest_price_delta_amount": None if date_snapshot_mismatch else price_delta_amount(display_latest, display_previous),
-                    "latest_price_delta_direction": None if date_snapshot_mismatch else price_delta_direction(display_latest, display_previous),
-                    "stale_latest_price": latest["price"] if last_error and latest else None,
+                    "latest_price_delta_amount": None if delta_unavailable else price_delta_amount(display_latest, display_previous),
+                    "latest_price_delta_direction": None if delta_unavailable else price_delta_direction(display_latest, display_previous),
+                    "price_scope_label": price_scope_label,
+                    "target_price_scope_note": target_price_scope_note,
+                    "price_scope_changed": price_scope_changed,
+                    "stale_latest_price": stale_latest_price,
+                    "stale_last_query_time": stale_last_query_time,
                     "currency": task_currency or config.default_currency,
                     "last_query_time": display_latest["observed_at"] if display_latest else None,
                     "last_saved_time": display_latest["scraped_at"] if display_latest else None,
                     "last_error": last_error,
+                    "error_kind": error_kind,
+                    "recovery_mode": recovery_mode,
+                    "retry_after_seconds": retry_after_seconds,
+                    "last_error_at": last_error_at,
                     "status": "idle" if date_snapshot_mismatch else build_task_status(display_latest, route.auto_query_enabled, last_error, expired),
                     "date_snapshot_mismatch": date_snapshot_mismatch,
                     "is_expired": expired,
@@ -132,16 +305,10 @@ def build_dashboard_payload(
                     "target_price": target_price,
                     "target_currency": target_currency,
                     "target_currency_mismatch": bool(target_price is not None and not target_currency_matches),
-                    "target_price_hit": bool(
-                        not date_snapshot_mismatch
-                        and target_price is not None
-                        and target_currency_matches
-                        and last_error is None
-                        and display_latest is not None
-                        and safe_float(display_latest.get("price")) is not None
-                        and safe_float(display_latest.get("price")) <= float(target_price)
-                    ),
+                    "target_price_hit": target_price_hit,
+                    "target_price_reference_below": target_price_reference_below,
                     "quote_terms": raw_payload.get("quote_terms") if isinstance(raw_payload.get("quote_terms"), dict) else None,
+                    "price_kind": scope_price_kind,
                 }
             )
 
@@ -154,11 +321,19 @@ def build_dashboard_payload(
         )
         for route in config.routes
     }
+    route_departure_dates: dict[str, str] = {}
+    for route in config.routes:
+        expected_date = str(getattr(route, "departure_date", "") or "")
+        route_departure_dates[str(route.route_key)] = expected_date
+        legacy_key = getattr(route, "legacy_route_key", route.route_key)
+        if legacy_key:
+            route_departure_dates[str(legacy_key)] = expected_date
     run_feedback = build_run_feedback(
         latest_by_pair=latest_by_pair,
         previous_by_pair=previous_by_pair,
         last_run_summary=last_run_summary,
         route_display_map=route_display_map,
+        route_departure_dates=route_departure_dates,
     )
     payload = {
         "tasks": tasks,
@@ -213,9 +388,11 @@ def build_run_feedback(
     previous_by_pair: dict[str, dict[str, Any]],
     last_run_summary: dict[str, Any],
     route_display_map: dict[str, str] | None = None,
+    route_departure_dates: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     saved_pairs = [item for item in (last_run_summary.get("saved_pairs") or []) if isinstance(item, dict)]
     display_map = route_display_map or {}
+    expected_dates = route_departure_dates or {}
     changes: list[dict[str, Any]] = []
     for item in saved_pairs:
         key = f"{item.get('provider')}::{item.get('route_key')}"
@@ -223,9 +400,10 @@ def build_run_feedback(
         previous = previous_by_pair.get(key)
         latest_price = safe_float((latest or {}).get("price"))
         previous_price = safe_float((previous or {}).get("price"))
+        has_both_prices = latest_price is not None and previous_price is not None
         direction = "new"
         amount = None
-        if latest_price is not None and previous_price is not None:
+        if has_both_prices:
             amount = round(latest_price - previous_price, 2)
             if amount < 0:
                 direction = "down"
@@ -233,7 +411,54 @@ def build_run_feedback(
                 direction = "up"
             else:
                 direction = "same"
+
+        latest_raw = parse_json_field((latest or {}).get("raw_payload")) if latest else {}
+        previous_raw = parse_json_field((previous or {}).get("raw_payload")) if previous else {}
+        cur_terms = item.get("quote_terms")
+        if cur_terms is None:
+            cur_terms = latest_raw.get("quote_terms")
+        if cur_terms is None and isinstance((latest or {}).get("quote_terms"), dict):
+            cur_terms = (latest or {}).get("quote_terms")
+        cur_kind = item.get("price_kind")
+        if cur_kind is None:
+            cur_kind = latest_raw.get("price_kind")
+        if cur_kind is None:
+            cur_kind = (latest or {}).get("price_kind")
+
+        prev_terms = previous_raw.get("quote_terms")
+        if prev_terms is None and isinstance((previous or {}).get("quote_terms"), dict):
+            prev_terms = (previous or {}).get("quote_terms")
+        if prev_terms is None:
+            prev_terms = item.get("prior_quote_terms")
+        prev_kind = previous_raw.get("price_kind")
+        if prev_kind is None and (previous or {}).get("price_kind") is not None:
+            prev_kind = (previous or {}).get("price_kind")
+        if prev_kind is None:
+            prev_kind = item.get("prior_price_kind")
+
+        price_scope_changed = bool(
+            has_both_prices
+            and not same_quote_scope(
+                {"quote_terms": cur_terms, "price_kind": cur_kind},
+                {"quote_terms": prev_terms, "price_kind": prev_kind},
+            )
+        )
         route_key = item.get("route_key")
+        expected_date = str(expected_dates.get(str(route_key or "")) or "")
+        latest_date = str((latest or {}).get("departure_date") or "")
+        previous_date = str((previous or {}).get("departure_date") or "")
+        date_mismatch = bool(
+            has_both_prices
+            and (
+                (expected_date and latest_date and latest_date != expected_date)
+                or (latest_date and previous_date and latest_date != previous_date)
+                or (expected_date and previous_date and previous_date != expected_date)
+            )
+        )
+        if price_scope_changed or date_mismatch:
+            direction = "incomparable"
+            amount = None
+
         changes.append(
             {
                 "provider": item.get("provider"),
@@ -244,6 +469,10 @@ def build_run_feedback(
                 "currency": (latest or {}).get("currency") or "CNY",
                 "direction": direction,
                 "delta_amount": amount,
+                "price_scope_changed": price_scope_changed,
+                "date_snapshot_mismatch": date_mismatch,
+                "quote_terms": cur_terms if isinstance(cur_terms, dict) else None,
+                "price_kind": extract_quote_scope({"quote_terms": cur_terms, "price_kind": cur_kind})["price_kind"],
                 "observed_at": (latest or item).get("observed_at"),
             }
         )
@@ -252,6 +481,7 @@ def build_run_feedback(
         "up": sum(1 for item in changes if item["direction"] == "up"),
         "same": sum(1 for item in changes if item["direction"] == "same"),
         "new": sum(1 for item in changes if item["direction"] == "new"),
+        "incomparable": sum(1 for item in changes if item["direction"] == "incomparable"),
     }
     top_down = sorted(
         [item for item in changes if item["direction"] == "down" and item["delta_amount"] is not None],
@@ -271,6 +501,9 @@ def build_run_feedback(
             "completed_targets": int(last_run_summary.get("completed_targets", 0) or 0),
             "total_targets": int(last_run_summary.get("total_targets", 0) or 0),
             "current_target": last_run_summary.get("current_target"),
+            "current_stage": str(last_run_summary.get("current_stage") or ""),
+            "skipped_count": safe_int(last_run_summary.get("skipped_count"), 0),
+            "skipped_summary": str(last_run_summary.get("skipped_summary") or ""),
             "started_at": last_run_summary.get("started_at"),
             "finished_at": last_run_summary.get("finished_at"),
             "recent_successes": list(last_run_summary.get("recent_successes") or []),
@@ -299,6 +532,21 @@ def usable_provider_names(config: Any, provider_names: list[str]) -> list[str]:
 def provider_has_handler(provider_name: str) -> bool:
     definition = provider_definition(provider_name)
     return bool(definition and definition.has_handler)
+
+
+def build_coverage_note(provider_name: str, origin: Any, destination: Any) -> str:
+    origin_code = str(origin or "").strip().upper()
+    destination_code = str(destination or "").strip().upper()
+    if provider_name == "airchina":
+        return f"仅 {origin_code}–{destination_code} 直飞"
+    if provider_name == "ctrip":
+        notes = [
+            CITY_AGGREGATE_AIRPORT_NOTES[code]
+            for code in (origin_code, destination_code)
+            if code in CITY_AGGREGATE_AIRPORT_NOTES
+        ]
+        return "；".join(dict.fromkeys(notes)) if notes else ""
+    return ""
 
 
 def today_for_config(config: Any) -> date:
@@ -374,7 +622,10 @@ def build_task_groups(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     payload: list[dict[str, Any]] = []
     for group in groups.values():
         group_tasks = group["tasks"]
-        priced = [task for task in group_tasks if task.get("latest_price")]
+        priced = [
+            task for task in group_tasks
+            if task.get("latest_price") and not task.get("date_snapshot_mismatch")
+        ]
         comparison_keys = [task_comparison_key(task) for task in priced]
         comparable = bool(priced) and all(key is not None for key in comparison_keys) and len(set(comparison_keys)) == 1
         lowest = min(priced, key=lambda item: item["latest_price"]) if comparable else None
@@ -422,6 +673,15 @@ def safe_float(value: Any) -> float | None:
         return float(value)
     except Exception:
         return None
+
+
+def safe_int(value: Any, default: int = 0) -> int:
+    try:
+        if value is None or value == "":
+            return default
+        return int(value)
+    except Exception:
+        return default
 
 
 def price_delta_amount(latest: dict[str, Any] | None, previous: dict[str, Any] | None) -> float | None:

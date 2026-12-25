@@ -602,6 +602,8 @@ class RouteService:
         today = self._today_for_config(config)
         self._validate_airport_pair(route.origin, route.destination)
         departure = self._parse_future_date(route.departure_date, "departure_date", today=today)
+        if "airchina" in providers and departure > today + timedelta(days=365):
+            raise ValueError("国航航线出发日期不能超过未来 365 天，请调整出发日期后再保存。")
         if route.return_date:
             return_date = self._parse_future_date(route.return_date, "return_date", today=today)
             if return_date <= departure:

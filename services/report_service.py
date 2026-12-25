@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from core.analyzer import PriceAnalyzer
+from core.analyzer import PriceAnalyzer, flat_quote_scope_fields
 from core.config_manager import AppConfig
 from core.data_storage import PriceRepository
 
@@ -24,9 +24,14 @@ class ReportService:
         snapshots = self.repository.fetch_snapshots(
             provider=provider,
             route_key=route_key,
-            include_raw_payload=False,
+            include_raw_payload=True,
         )
-        artifacts = analyzer.generate_report(snapshots, route_key=route_key, provider=provider)
+        flat_snapshots: list[dict[str, Any]] = []
+        for row in snapshots:
+            item = {key: value for key, value in dict(row).items() if key != "raw_payload"}
+            item.update(flat_quote_scope_fields(row))
+            flat_snapshots.append(item)
+        artifacts = analyzer.generate_report(flat_snapshots, route_key=route_key, provider=provider)
         logging.info("report csv: %s", artifacts.csv_path)
         logging.info("report markdown: %s", artifacts.markdown_path)
         return self._artifact_paths(artifacts)

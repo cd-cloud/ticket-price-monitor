@@ -38,7 +38,7 @@ Python 测试报告只上传 `test-results/python.xml`，保留 7 天；
 python -m pip install -r requirements-dev.txt -c requirements-constraints.txt
 python -m pytest tests -q -ra --allow-hosts=127.0.0.1,::1 --allow-unix-socket --junitxml=test-results/python.xml
 for file in static/app.js static/app/*.js static/airchina_experiment.js; do node --check "$file"; done
-node --test tests/test_tail_ui.cjs tests/test_app_infrastructure.cjs
+node --test tests/test_tail_ui.cjs tests/test_app_infrastructure.cjs tests/test_airchina_ui.cjs tests/test_airchina_frontend_parity.cjs tests/test_airchina_dashboard_r2.cjs tests/test_airchina_form_parity.cjs
 ```
 
 测试报告目录已加入 Git 忽略规则。上述 Python/Node 回归无需浏览器；可选的 patchright、rebrowser-playwright 未安装时会跳过。复现 CI 的离线浏览器 job：
@@ -46,6 +46,7 @@ node --test tests/test_tail_ui.cjs tests/test_app_infrastructure.cjs
 ```sh
 python -m playwright install chromium
 FLIGHT_TRACKER_TEST_BROWSER_CHANNEL= python tests/browser_airchina_smoke.py --output-dir /tmp/airchina-smoke
+FLIGHT_TRACKER_TEST_BROWSER_CHANNEL= python tests/browser_airchina_formal_smoke.py --output-dir /tmp/airchina-formal-smoke
 FLIGHT_TRACKER_TEST_BROWSER_CHANNEL= python tests/browser_ui_stress.py --output-dir /tmp/ui-stress
 ```
 

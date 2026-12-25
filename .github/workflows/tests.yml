@@ -68,7 +68,7 @@ jobs:
             node --check "$file"
           done
       - name: Run frontend tests
-        run: node --test tests/test_tail_ui.cjs tests/test_app_infrastructure.cjs
+        run: node --test tests/test_tail_ui.cjs tests/test_app_infrastructure.cjs tests/test_airchina_ui.cjs tests/test_airchina_frontend_parity.cjs tests/test_airchina_dashboard_r2.cjs tests/test_airchina_form_parity.cjs
 
   browser-smoke:
     name: Offline browser smoke
@@ -95,5 +95,7 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Run offline Air China browser smoke
         run: python tests/browser_airchina_smoke.py --output-dir /tmp/airchina-smoke
+      - name: Run offline Air China formal monitor smoke
+        run: python tests/browser_airchina_formal_smoke.py --output-dir /tmp/airchina-formal-smoke
       - name: Run offline UI stress smoke
         run: python tests/browser_ui_stress.py --output-dir /tmp/ui-stress
