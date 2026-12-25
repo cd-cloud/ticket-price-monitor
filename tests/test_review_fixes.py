@@ -714,6 +714,8 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
             }
             config_path.write_text(json.dumps(raw), encoding="utf-8")
 
+            from datetime import date, timedelta
+            future_dep = (date.today() + timedelta(days=30)).isoformat()
             with TestClient(create_app(str(config_path))) as client:
                 # Rejects city-only aggregate code BJS for airchina.
                 bad_city = client.post(
@@ -721,7 +723,7 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                     json={
                         "origin": "BJS",
                         "destination": "SHA",
-                        "departure_date": "2099-07-01",
+                        "departure_date": future_dep,
                         "providers": ["airchina"],
                     },
                 )
@@ -734,7 +736,7 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                     json={
                         "origin": "PEK",
                         "destination": "SHA",
-                        "departure_date": "2099-07-01",
+                        "departure_date": future_dep,
                         "transfer_policy": "transfer_only",
                         "providers": ["airchina"],
                     },
@@ -747,7 +749,7 @@ class ArchitectureAndUiReviewFixTests(unittest.TestCase):
                     json={
                         "origin": "PEK",
                         "destination": "SHA",
-                        "departure_date": "2099-07-01",
+                        "departure_date": future_dep,
                         "cabin": "economy",
                         "passengers": 1,
                         "providers": ["airchina"],

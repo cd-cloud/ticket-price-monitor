@@ -101,7 +101,7 @@
               <legend>查询平台</legend>
               <div id="providerCheckboxes" class="provider-options"></div>
               <p id="providerCapabilityHint" class="muted provider-capability-hint" hidden></p>
-              <p id="airchinaRouteHint" class="muted provider-capability-hint" hidden>首次查国航前，请先在「国航官网」或「浏览器档案」完成登录与验证。</p>
+              <p id="airchinaRouteHint" class="muted provider-capability-hint" hidden>国航仅支持单程直飞、1 成人、明确机场三字码（如 PEK/PKX）；列表价为每成人不含税起价（机建燃油另计），低于目标价的不含税起价仅作参考提示，不计含税达标。</p>
             </fieldset>
 
             <details id="routeMoreOptions" class="span-2 route-more-options">
@@ -355,6 +355,7 @@
             <div class="actions airchina-primary-actions">
               <button type="submit" class="primary">开始查询</button>
               <button id="airchinaFormReset" type="button" class="ghost">重置条件</button>
+              <button id="airchinaUseAsRouteBtn" type="button" class="ghost">将此条件加入航线监控</button>
             </div>
             <details id="airchinaAdvancedSettings" class="airchina-secondary">
               <summary id="airchinaAdvancedSettingsSummary">指定航班与通知（可选）</summary>

@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from domain.sanitization import sanitize_payload_urls
+from core.analyzer import flat_quote_scope_fields
 from core.private_files import ensure_private_directory, make_file_private
 from core.repositories.helpers import _safe_export_payload, _sanitize_stored_row
 
@@ -197,10 +200,12 @@ class SnapshotRepositoryMixin:
         rows = snapshots if snapshots is not None else self.fetch_snapshots()
         safe_rows = []
         for row in rows:
+            scope_fields = flat_quote_scope_fields(row)
             item = dict(row)
             for field in ("notes", "raw_payload"):
                 if field in item and item[field] is not None:
                     item[field] = _safe_export_payload(item[field])
+            item.update(scope_fields)
             safe_rows.append(item)
         ensure_private_directory(output_path.parent)
         fieldnames = [
@@ -215,6 +220,10 @@ class SnapshotRepositoryMixin:
             "passengers",
             "currency",
             "price",
+            "price_kind",
+            "tax_included",
+            "price_basis",
+            "price_scope_label",
             "observed_at",
             "scraped_at",
             "notes",
@@ -225,10 +234,30 @@ class SnapshotRepositoryMixin:
             "browser_backend",
             "raw_payload",
         ]
-        with output_path.open("w", newline="", encoding="utf-8-sig") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(safe_rows)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                suffix=".csv",
+                prefix=f".{output_path.name}.",
+                dir=str(output_path.parent),
+                delete=False,
+                newline="",
+                encoding="utf-8-sig",
+            ) as fh:
+                tmp_path = Path(fh.name)
+                writer = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(safe_rows)
+            make_file_private(tmp_path)
+            os.replace(tmp_path, output_path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return make_file_private(output_path)
 
     def latest_snapshot(self, provider: str, route_key: str) -> dict[str, Any] | None:

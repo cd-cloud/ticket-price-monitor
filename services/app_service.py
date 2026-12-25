@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import logging
 from logging.handlers import RotatingFileHandler
 import threading
@@ -9,7 +10,9 @@ from typing import Any
 
 from services.browser_profile_service import BrowserProfileService
 from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
+from core.analyzer import flat_quote_scope_fields, quote_scope_source
 from core.config_manager import ConfigManager
+from domain.quotes import extract_quote_scope, same_quote_scope
 from web.dashboard_builder import build_dashboard_payload, parse_json_field, safe_float
 from core.data_storage import PriceRepository
 from experiments.experimental_query_service import ExperimentalQueryService
@@ -110,7 +113,13 @@ class FlightPriceApplication:
         self.browser_profile_service = BrowserProfileService(
             config=self.config,
             repository=self.repository,
-            airchina_session_active=lambda: self.experimental_queries.has_active_browser_session(),
+            airchina_session_active=lambda: (
+                self.experimental_queries.has_active_browser_session()
+                or self.query_service.airchina_monitor_session_status().get("state")
+                in {"preparing", "waiting_user", "ready"}
+            ),
+            session_activity_provider=self._session_activity_for_provider,
+            profile_activity_provider=self._profile_activity_extra,
         )
         self.state_store = get_state_store(self.config.database_path)
         self.run_summary = RunSummaryStore(state_store=self.state_store)
@@ -134,6 +143,17 @@ class FlightPriceApplication:
         self.experimental_queries = ExperimentalQueryService(
             query_service=self.query_service, repository=self.repository, run_lock=self.coordinator,
         )
+        shared_session_runner = getattr(self.experimental_queries, "_session_runner", None)
+        if shared_session_runner is None:
+            shared_session_runner = getattr(self.experimental_queries, "session_runner", None)
+        if shared_session_runner is None:
+            shared_session_runner = getattr(
+                getattr(self.experimental_queries, "experimental_sessions", None), "session_runner", None,
+            )
+        if shared_session_runner is not None:
+            setter = getattr(self.query_service, "set_airchina_shared_session_runner", None)
+            if callable(setter):
+                setter(shared_session_runner)
         self.auto_query_worker = AutoQueryWorker(
             self,
             interval_hours=self.AUTO_QUERY_INTERVAL_HOURS,
@@ -219,14 +239,36 @@ class FlightPriceApplication:
         return result
 
     def _mark_run_summary_finished(self, saved: int, errors: list[str]) -> None:
-        self.run_summary.finished(
-            saved=saved,
-            errors=[sanitize_sensitive_text(error) for error in errors],
+        logging.debug(
+            "tail discovery finished (saved=%s, error_count=%s); route run summary left unchanged",
+            saved,
+            len(errors or []),
         )
 
     def save_credentials(self, provider: str, username: str, password: str) -> None:
         path = self.config_manager.save_credentials(provider, username, password)
         logging.info("encrypted credentials saved to %s", path)
+
+    def _browser_runtime_for_provider(self, provider: str) -> tuple[Any, str | None]:
+        if provider != "airchina":
+            return self.config, None
+        config = replace(
+            self.config,
+            headless=False,
+            browser_backend="chrome",
+            browser_backend_fallbacks=[],
+        )
+        provider_cfg = config.providers.get("airchina")
+        if provider_cfg is not None and (
+            getattr(provider_cfg, "browser_backend", None)
+            or getattr(provider_cfg, "browser_backend_fallbacks", None)
+        ):
+            providers = dict(config.providers)
+            providers["airchina"] = replace(
+                provider_cfg, browser_backend="chrome", browser_backend_fallbacks=[],
+            )
+            config = replace(config, providers=providers)
+        return config, "chrome"
 
     async def bootstrap_session(
         self,
@@ -236,8 +278,10 @@ class FlightPriceApplication:
     ) -> None:
         from browser.browser_automation import BrowserAutomation
 
+        config, forced_backend = self._browser_runtime_for_provider(provider)
         credentials = self.config_manager.load_credentials(allow_missing=True)
-        async with BrowserAutomation(self.config, credentials, backend_override=backend_override) as automation:
+        effective_backend = forced_backend or backend_override
+        async with BrowserAutomation(config, credentials, backend_override=effective_backend) as automation:
             artifact = await automation.bootstrap_session(provider, manual=manual)
         logging.info(
             "browser session saved provider=%s backend=%s kind=%s path=%s",
@@ -257,8 +301,10 @@ class FlightPriceApplication:
         from browser.browser_automation import BrowserAutomation
 
         route = self.config.routes[route_index]
+        config, forced_backend = self._browser_runtime_for_provider(provider)
         credentials = {} if provider == "airchina" else self.config_manager.load_credentials(allow_missing=True)
-        async with BrowserAutomation(self.config, credentials, backend_override=backend_override) as automation:
+        effective_backend = forced_backend or backend_override
+        async with BrowserAutomation(config, credentials, backend_override=effective_backend) as automation:
             path = await automation.inspect_query_page(provider, route, pause=pause)
         logging.info("inspection saved to %s", path)
         return path
@@ -339,6 +385,23 @@ class FlightPriceApplication:
             backend_override=backend_override,
             lease=lease,
         )
+
+    def airchina_monitor_session_status(self) -> dict[str, Any]:
+        return self.query_service.airchina_monitor_session_status()
+
+    def prepare_airchina_monitor_session(self, route_key: str | None = None) -> dict[str, Any]:
+        return self.query_service.prepare_airchina_monitor_session(route_key=route_key)
+
+    def run_airchina_monitor_continue_blocking(
+        self,
+        route_keys: list[str],
+        *,
+        lease: ExecutionLease | None = None,
+    ) -> dict[str, Any]:
+        return self.query_service.run_airchina_monitor_continue_blocking(route_keys, lease=lease)
+
+    def close_airchina_monitor_session(self) -> None:
+        self.query_service.close_airchina_monitor_session()
 
     async def run_tail_discovery(
         self,
@@ -474,8 +537,19 @@ class FlightPriceApplication:
         provider: str | None = None,
         limit: int = 60,
     ) -> dict[str, Any]:
-        route = next((item for item in self.config.routes if item.route_key == route_key), None)
+        config = self.config
+        get_config = getattr(self, "get_config", None)
+        if callable(get_config):
+            try:
+                config = get_config() or self.config
+            except Exception:
+                config = self.config
+        routes = list(getattr(config, "routes", None) or [])
+        route = next((item for item in routes if getattr(item, "route_key", None) == route_key), None)
+        if route is None:
+            route = next((item for item in routes if getattr(item, "legacy_route_key", None) == route_key), None)
         legacy_key = getattr(route, "legacy_route_key", None) if route else None
+        expected_departure_date = str(getattr(route, "departure_date", "") or "") if route else ""
         rows = self.repository.fetch_route_price_history(
             route_key,
             provider=provider,
@@ -483,6 +557,7 @@ class FlightPriceApplication:
             limit=limit,
         )
         points: list[dict[str, Any]] = []
+        scope_sources: list[dict[str, Any]] = []
         for row in rows:
             raw = parse_json_field(row.get("raw_payload"))
             best_offer = raw.get("best_offer") if isinstance(raw.get("best_offer"), dict) else {}
@@ -491,38 +566,94 @@ class FlightPriceApplication:
             departure_time = best_offer.get("departure_time") or first_leg.get("departure_time") or raw.get("departure_time")
             flight_no = first_leg.get("flight_no")
             price = safe_float(row.get("price"))
+            currency = row.get("currency") or self.config.default_currency
+            scope_fields = flat_quote_scope_fields(row)
             points.append(
                 {
                     "id": row.get("id"),
                     "provider": row.get("provider"),
                     "price": price,
-                    "currency": row.get("currency") or self.config.default_currency,
+                    "currency": currency,
                     "observed_at": row.get("observed_at"),
+                    "departure_date": row.get("departure_date") or "",
                     "departure_time": departure_time,
                     "flight_no": flight_no,
                     "browser_backend": row.get("browser_backend"),
+                    "price_scope_label": scope_fields["price_scope_label"],
                 }
             )
+            scope_sources.append(quote_scope_source(row))
+
+        latest_currency = points[-1]["currency"] if points else self.config.default_currency
+        scope_infos = [extract_quote_scope(source) for source in scope_sources]
+        date_flags = [
+            not expected_departure_date or str(point.get("departure_date") or "") == expected_departure_date
+            for point in points
+        ]
+        preferred_ccy = str(getattr(self.config, "default_currency", "CNY") or "CNY").upper()
+        def _ccy_matches(index: int) -> bool:
+            ccy = str(points[index].get("currency") or "").upper()
+            return not ccy or ccy == preferred_ccy
+
+        baseline_idx: int | None = None
+        for require_preferred_ccy in (True, False):
+            if baseline_idx is not None:
+                break
+            for index in range(len(points) - 1, -1, -1):
+                if (
+                    date_flags[index]
+                    and scope_infos[index]["tax_included"] is not None
+                    and (not require_preferred_ccy or _ccy_matches(index))
+                ):
+                    baseline_idx = index
+                    break
+        if baseline_idx is None:
+            for require_preferred_ccy in (True, False):
+                if baseline_idx is not None:
+                    break
+                for index in range(len(points) - 1, -1, -1):
+                    if date_flags[index] and (not require_preferred_ccy or _ccy_matches(index)):
+                        baseline_idx = index
+                        break
+        if baseline_idx is None and points:
+            baseline_idx = len(points) - 1
+
+        baseline_currency = str(points[baseline_idx]["currency"] or "") if baseline_idx is not None else ""
+        baseline_source = scope_sources[baseline_idx] if baseline_idx is not None else None
+        scope_label = str(points[baseline_idx]["price_scope_label"] or "") if baseline_idx is not None else ""
+        for index, point in enumerate(points):
+            point_currency = str(point.get("currency") or "")
+            currency_ok = (
+                not baseline_currency
+                or not point_currency
+                or point_currency.upper() == baseline_currency.upper()
+            )
+            scope_ok = baseline_source is not None and same_quote_scope(scope_sources[index], baseline_source)
+            point["in_scope"] = bool(date_flags[index] and currency_ok and scope_ok)
+
+        in_scope_points = [item for item in points if item["in_scope"]]
+        active_prices = [float(item["price"]) for item in in_scope_points if item.get("price") is not None]
         priced_points = [item for item in points if item.get("price") is not None]
         by_currency: dict[str, list[float]] = {}
         for item in priced_points:
             by_currency.setdefault(str(item["currency"]).upper(), []).append(float(item["price"]))
-        latest_currency = points[-1]["currency"] if points else self.config.default_currency
-        active_prices = by_currency.get(str(latest_currency).upper(), [])
         stats = {
-            "count": len(points),
-            "priced_count": len(priced_points),
+            "count": len(in_scope_points),
+            "priced_count": len(active_prices),
             "min_price": min(active_prices) if active_prices else None,
             "max_price": max(active_prices) if active_prices else None,
             "avg_price": round(sum(active_prices) / len(active_prices), 2) if active_prices else None,
             "latest_price": active_prices[-1] if active_prices else None,
-            "currency": latest_currency,
+            "currency": baseline_currency or latest_currency,
             "mixed_currencies": len(by_currency) > 1,
             "currencies": sorted(by_currency),
+            "excluded_count": len(points) - len(in_scope_points),
+            "scope_label": scope_label,
         }
         return {
             "route_key": route_key,
             "provider": provider,
+            "currency": baseline_currency or latest_currency,
             "target_price": getattr(route, "target_price", None) if route else None,
             "target_currency": str(getattr(route, "target_currency", None) or "CNY") if route else "CNY",
             "stats": stats,
@@ -571,6 +702,132 @@ class FlightPriceApplication:
     def browser_profiles(self) -> dict[str, Any]:
         return self.browser_profile_service.browser_profiles()
 
+    def _session_activity_for_provider(self, provider_name: str) -> dict[str, Any]:
+        if provider_name != "airchina":
+            return {}
+
+        monitor: dict[str, Any] = {}
+        qs = getattr(self, "query_service", None)
+        monitor_fn = getattr(qs, "airchina_monitor_session_status", None)
+        if callable(monitor_fn):
+            try:
+                value = monitor_fn()
+                if isinstance(value, dict):
+                    monitor = value
+            except Exception:
+                monitor = {}
+
+        summary: dict[str, Any] = {}
+        store = getattr(self, "run_summary", None)
+        get_summary = getattr(store, "get", None)
+        if callable(get_summary):
+            try:
+                value = get_summary()
+                if isinstance(value, dict):
+                    summary = value
+            except Exception:
+                summary = {}
+        if not summary:
+            fallback_summary = getattr(qs, "last_run_summary", None)
+            if isinstance(fallback_summary, dict):
+                summary = fallback_summary
+
+        owner: str | None = None
+        coordinator = getattr(self, "coordinator", None)
+        active_owner_fn = getattr(coordinator, "active_owner", None)
+        if callable(active_owner_fn):
+            try:
+                owner = active_owner_fn()
+            except Exception:
+                owner = None
+
+        formal_flag: bool | None = None
+        batch_flag = getattr(qs, "airchina_formal_batch_active", None)
+        if batch_flag is not None:
+            try:
+                formal_flag = bool(batch_flag() if callable(batch_flag) else batch_flag)
+            except Exception:
+                formal_flag = None
+
+        m_state = str(monitor.get("state") or "")
+        m_active = bool(monitor.get("active")) or m_state == "running"
+        query_owners = {
+            "query", "route_query", "route_group_query",
+            "run_once", "run_route_once", "run_route_group_once",
+            "background_query", "airchina_monitor_continue",
+        }
+        current_target = summary.get("current_target") if isinstance(summary.get("current_target"), dict) else {}
+        summary_running = bool(summary.get("running"))
+        airchina_target_running = bool(
+            owner in query_owners and summary_running and current_target.get("provider") == "airchina"
+        )
+        if m_active or formal_flag or airchina_target_running:
+            return {"active_session_kind": "formal_query"}
+        if m_state in {"preparing", "waiting_user", "ready"}:
+            return {"active_session_kind": "monitor_verify"}
+
+        experiment_active = False
+        eq = getattr(self, "experimental_queries", None)
+        if eq is not None:
+            try:
+                if getattr(eq, "_control", None) is not None:
+                    experiment_active = True
+                thread = getattr(eq, "_thread", None)
+                if thread is not None and thread.is_alive():
+                    experiment_active = True
+                exp_sessions = getattr(eq, "experimental_sessions", None)
+                if exp_sessions is not None:
+                    if getattr(exp_sessions, "_control", None) is not None:
+                        experiment_active = True
+                    exp_state = getattr(exp_sessions, "_state", None)
+                    if isinstance(exp_state, dict):
+                        exp_state_name = str(exp_state.get("state") or "")
+                        if exp_state_name in {"preparing", "waiting_user"} or (
+                            exp_state_name == "ready"
+                            and exp_state.get("retention_reason") == "manual_session_prepared"
+                        ):
+                            experiment_active = True
+            except Exception:
+                experiment_active = False
+        if experiment_active or (isinstance(owner, str) and "experiment" in owner):
+            return {"active_session_kind": "experiment"}
+        return {}
+
+    def _profile_activity_extra(self, provider_name: str) -> dict[str, Any]:
+        summary: dict[str, Any] = {}
+        store = getattr(self, "run_summary", None)
+        get_summary = getattr(store, "get", None)
+        if callable(get_summary):
+            try:
+                value = get_summary()
+                if isinstance(value, dict):
+                    summary = value
+            except Exception:
+                summary = {}
+
+        errors: list[tuple[str, str | None]] = []
+        details = summary.get("route_error_details")
+        if isinstance(details, dict):
+            prefix = f"{provider_name}::"
+            for key, entry in details.items():
+                if not str(key).startswith(prefix) or not isinstance(entry, dict):
+                    continue
+                observed = entry.get("observed_at") or entry.get("last_error_at")
+                if observed:
+                    message = entry.get("message")
+                    errors.append((str(observed), str(message) if message else None))
+        for item in summary.get("recent_failures") or []:
+            if isinstance(item, dict) and item.get("provider") == provider_name and item.get("observed_at"):
+                message = item.get("error") or item.get("message")
+                errors.append((str(item["observed_at"]), str(message) if message else None))
+        if not errors:
+            return {}
+        latest_at, latest_message = max(errors, key=lambda pair: pair[0])
+        result: dict[str, Any] = {"last_failure_at": latest_at}
+        if latest_message is not None:
+            result["last_failure_reason"] = latest_message
+        return result
+
     def cancel_active_query(self) -> bool:
         return self.query_service.request_cancel()
 
@@ -590,7 +847,11 @@ class FlightPriceApplication:
 
     def _profile_maintenance(self, provider_name: str, operation) -> dict[str, Any]:
         if provider_name == "airchina":
-            return self.experimental_queries.without_browser_session(operation)
+            def guarded_operation():
+                self.query_service.close_airchina_monitor_session()
+                return operation()
+
+            return self.experimental_queries.without_browser_session(guarded_operation)
         with self.coordinator.admit("profile_maintenance") as admission:
             if admission is None:
                 raise RuntimeError("已有查询正在运行，请先结束任务。")

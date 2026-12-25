@@ -41,7 +41,10 @@ async def wait_for_results(page, route, *, expected_url, timeout_ms=30000, poll_
     """Require two matching validated fare samples, not entire volatile DOM.
 
     No navigation, scrolling, dialog actions or response interception. Empty or
-    changing lists are inconclusive, never evidence of no flights/full coverage.
+    changing lists without explicit no-results markers stay inconclusive; only two
+    consecutive visible no_results_visible samples stop early with page_reports_no_results
+    (state remains query_page_unverified, coverage_complete False). Timeouts and budget
+    exhaustion retain the last guard-clean preview and its parser reason.
     The poll cap also bounds mock/fast clocks; the wall clock bounds browser I/O.
     Raw snapshots stay in memory and never enter diagnostic reports.
     """
@@ -50,6 +53,8 @@ async def wait_for_results(page, route, *, expected_url, timeout_ms=30000, poll_
     polls = 0
     started = time.monotonic()
     last = None
+    last_preview = None
+    no_results_streak = 0
     transitions = []
     stable_samples = 0
 
@@ -86,6 +91,10 @@ async def wait_for_results(page, route, *, expected_url, timeout_ms=30000, poll_
                 observation = _diagnostic(snapshot, preview, stop)
                 changed = observation != last
                 last = observation
+                guards_clear = isinstance(snapshot, dict) and all(
+                    snapshot.get(field) is False for field in LIVE_GUARDS
+                )
+                last_preview = preview if (not stop and guards_clear and isinstance(preview, dict)) else None
                 if changed:
                     transitions.append({"poll": polls, "parser_reason": last["parser_reason"],
                                         "visible_rows": last["visible_rows"]})
@@ -93,6 +102,14 @@ async def wait_for_results(page, route, *, expected_url, timeout_ms=30000, poll_
                 if stop:
                     stable_samples = 0
                     return finish(stop, stop)
+                empty_visible = (
+                    isinstance(snapshot, dict)
+                    and snapshot.get("no_results_visible") is True
+                    and preview.get("reason") == "page_reports_no_results"
+                )
+                no_results_streak = no_results_streak + 1 if empty_visible else 0
+                if no_results_streak >= 2:
+                    return finish("query_page_unverified", "no_results_visible", preview)
                 ready = (
                     all(snapshot.get(field) is False for field in LIVE_GUARDS)
                     and preview["status"] == "reference_fares_observed"
@@ -111,5 +128,5 @@ async def wait_for_results(page, route, *, expected_url, timeout_ms=30000, poll_
                 if index + 1 < max(2, math.ceil(timeout_ms / poll_ms)):
                     await page.wait_for_timeout(poll_ms)
     except TimeoutError:
-        return finish("query_page_unverified", "result_wait_timeout")
-    return finish("query_page_unverified", "result_wait_budget")
+        return finish("query_page_unverified", "result_wait_timeout", last_preview)
+    return finish("query_page_unverified", "result_wait_budget", last_preview)

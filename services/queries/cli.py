@@ -7,7 +7,13 @@ from typing import Any
 
 from domain.models import AppConfig, RouteQuery
 from domain.sanitization import sanitize_sensitive_text
-from services.queries.common import CliProviderRuntime, ProviderSnapshotResult, _RunCancelled, _route_is_expired
+from services.queries.common import (
+    CliProviderRuntime,
+    ProviderSnapshotResult,
+    _RunCancelled,
+    _route_is_expired,
+    resolve_prior_quote_scope,
+)
 
 
 class CliQueryMixin:
@@ -23,6 +29,7 @@ class CliQueryMixin:
         saved_pairs_seed: list[dict[str, Any]] | None = None,
         recent_successes_seed: list[dict[str, Any]] | None = None,
         recent_failures_seed: list[dict[str, Any]] | None = None,
+        prior_quote_scopes: dict[tuple[str, str], tuple[dict[str, Any] | None, str | None]] | None = None,
     ) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         saved = 0
         completed_targets = 0
@@ -38,21 +45,20 @@ class CliQueryMixin:
             if provider_module is None:
                 provider_module = importlib.import_module(f"providers.{provider_name}")
                 modules[provider_name] = provider_module
-            self._set_summary(
-                {
-                    **self.last_run_summary,
-                    "running": True,
-                    "current_target": self._target_payload(route, provider_name),
-                    "completed_targets": completed_offset + completed_targets,
-                    "total_targets": total_targets,
-                    "saved": saved_offset + saved,
-                    "errors": list(errors),
-                    "saved_pairs": [*(saved_pairs_seed or []), *saved_pairs],
-                    "recent_successes": ([*(recent_successes_seed or []), *recent_successes])[-8:],
-                    "recent_failures": ([*(recent_failures_seed or []), *recent_failures])[-8:],
-                }
+            self._patch_summary(
+                running=True,
+                current_target=self._target_payload(route, provider_name),
+                completed_targets=completed_offset + completed_targets,
+                total_targets=total_targets,
+                saved=saved_offset + saved,
+                saved_pairs=[*(saved_pairs_seed or []), *saved_pairs],
+                recent_successes=([*(recent_successes_seed or []), *recent_successes])[-8:],
+                recent_failures=([*(recent_failures_seed or []), *recent_failures])[-8:],
             )
             try:
+                prior_terms, prior_kind = resolve_prior_quote_scope(
+                    self.repository, provider_name, route.route_key, prior_quote_scopes,
+                )
                 timeout_seconds = self._provider_query_timeout_seconds(config, provider_cfg)
                 result = await self._await_with_cancel(
                     provider_module.query(runtime, provider_cfg, route, None, []),
@@ -73,12 +79,19 @@ class CliQueryMixin:
                     raw_payload=raw_payload,
                 )
                 self._insert_snapshot(route, snapshot_result)
+                self._clear_route_error(provider_name, route.route_key)
                 saved += 1
+                quote_terms_value = raw_payload.get("quote_terms")
+                price_kind_value = raw_payload.get("price_kind")
                 saved_pair = {
                     "provider": provider_name,
                     "route_key": route.route_key,
                     "price": result.price,
                     "observed_at": snapshot_result.observed_at,
+                    "quote_terms": quote_terms_value if isinstance(quote_terms_value, dict) else None,
+                    "price_kind": price_kind_value if isinstance(price_kind_value, str) else None,
+                    "prior_quote_terms": prior_terms,
+                    "prior_price_kind": prior_kind,
                 }
                 saved_pairs.append(saved_pair)
                 recent_successes.append(
@@ -89,6 +102,8 @@ class CliQueryMixin:
                         "price": result.price,
                         "currency": config.default_currency,
                         "observed_at": snapshot_result.observed_at,
+                        "quote_terms": quote_terms_value if isinstance(quote_terms_value, dict) else None,
+                        "price_kind": price_kind_value if isinstance(price_kind_value, str) else None,
                     }
                 )
                 recent_successes[:] = recent_successes[-8:]
@@ -101,11 +116,12 @@ class CliQueryMixin:
             except _RunCancelled:
                 break
             except asyncio.TimeoutError:
-                message = (
-                    f"provider={provider_name} route={route.route_key} failed: "
-                    f"query timed out after {timeout_seconds:.1f}s"
+                reason = f"query timed out after {timeout_seconds:.1f}s"
+                self._record_route_error(
+                    provider_name, route.route_key, reason,
+                    error_kind="timeout", recovery_mode="retry_once",
                 )
-                errors.append(message)
+                self._sync_errors_list(errors)
                 recent_failures.append(
                     {
                         "provider": provider_name,
@@ -115,11 +131,14 @@ class CliQueryMixin:
                     }
                 )
                 recent_failures[:] = recent_failures[-8:]
-                logging.error(message)
+                logging.error("provider=%s route=%s failed: %s", provider_name, route.route_key, reason)
             except Exception as exc:
                 safe_error = sanitize_sensitive_text(exc)
-                message = f"provider={provider_name} route={route.route_key} failed: {safe_error}"
-                errors.append(message)
+                self._record_route_error(
+                    provider_name, route.route_key, safe_error,
+                    error_kind="other", recovery_mode="retry_once",
+                )
+                self._sync_errors_list(errors)
                 recent_failures.append(
                     {
                         "provider": provider_name,
@@ -129,21 +148,17 @@ class CliQueryMixin:
                     }
                 )
                 recent_failures[:] = recent_failures[-8:]
-                logging.error(message)
+                logging.error("provider=%s route=%s failed: %s", provider_name, route.route_key, safe_error)
             completed_targets += 1
-            self._set_summary(
-                {
-                    **self.last_run_summary,
-                    "running": True,
-                    "current_target": self._target_payload(route, provider_name),
-                    "completed_targets": completed_offset + completed_targets,
-                    "total_targets": total_targets,
-                    "saved": saved_offset + saved,
-                    "errors": list(errors),
-                    "saved_pairs": [*(saved_pairs_seed or []), *saved_pairs],
-                    "recent_successes": ([*(recent_successes_seed or []), *recent_successes])[-8:],
-                    "recent_failures": ([*(recent_failures_seed or []), *recent_failures])[-8:],
-                }
+            self._patch_summary(
+                running=True,
+                current_target=self._target_payload(route, provider_name),
+                completed_targets=completed_offset + completed_targets,
+                total_targets=total_targets,
+                saved=saved_offset + saved,
+                saved_pairs=[*(saved_pairs_seed or []), *saved_pairs],
+                recent_successes=([*(recent_successes_seed or []), *recent_successes])[-8:],
+                recent_failures=([*(recent_failures_seed or []), *recent_failures])[-8:],
             )
+        self._sync_errors_list(errors)
         return saved, completed_targets, saved_pairs, recent_successes, recent_failures
-

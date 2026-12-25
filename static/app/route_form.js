@@ -2,7 +2,7 @@ import { airportInputDisplayText, resolveAirportEntry, enhanceAirportInputs } fr
 import { responseErrorMessage, fetchApi } from "./api.js";
 import { dashboardState } from "./store.js";
 import { notifyComplete, normalizeAirlines, normalizeCode, parseCityList } from "./common.js";
-import { providerLabel, routeLabel, fetchDashboard, fetchLog, runAsyncQuery, scheduleDashboardPolling, syncRouteProviderPills } from "./dashboard.js";
+import { providerLabel, routeLabel, fetchDashboard, fetchLog, runAsyncQuery, scheduleDashboardPolling, syncRouteProviderPills, runStartToastMessage } from "./dashboard.js";
 import { setWorkspaceTab } from "./workspace.js";
 export function isRouteGroupEnabled() {
   return Boolean(document.getElementById("routeGroupEnabled")?.checked);
@@ -241,8 +241,8 @@ export function syncProviderCapabilities() {
     if (reason) {
       if (checkbox.checked) {
         checkbox.dataset.wasCheckedBeforeDisable = "true";
-        autoUnchecked.push(`${providerLabel(checkbox.value)}（${reason}）`);
       }
+      autoUnchecked.push(`${providerLabel(checkbox.value)}（${reason}）`);
       checkbox.checked = false;
       checkbox.disabled = true;
       if (pill) {
@@ -274,7 +274,7 @@ export function syncProviderCapabilities() {
   if (hint) {
     hint.hidden = autoUnchecked.length === 0;
     hint.textContent = autoUnchecked.length
-      ? `已按当前条件取消勾选不支持的平台：${autoUnchecked.join("、")}`
+      ? `不支持当前条件并已停用的平台：${autoUnchecked.join("、")}`
       : "";
   }
   const airchinaHint = document.getElementById("airchinaRouteHint");
@@ -677,6 +677,19 @@ export function validateRouteFormFields() {
       return markFieldError(document.getElementById("expansionModeSelect"), issue.replace(/^，/, "")), false;
     }
   }
+  const airchinaSelected = Array.from(document.querySelectorAll('#providerCheckboxes input[type="checkbox"]:checked:not(:disabled)'))
+    .some((checkbox) => checkbox.value === "airchina");
+  if (airchinaSelected && !isMultiCity) {
+    const departureVal = document.getElementById("departureDateInput").value;
+    const todayText = formatDateInputValue(new Date());
+    const maxAirchinaDate = shiftDateInputValue(todayText, 365);
+    if (departureVal && departureVal > maxAirchinaDate) {
+      return markFieldError(document.getElementById("departureDateInput"), "国航出发日期需在今日起未来 365 天内，请调整出发日期"), false;
+    }
+    if (departureVal && departureVal < todayText) {
+      return markFieldError(document.getElementById("departureDateInput"), "国航出发日期不能早于今天，请选择今天起 365 天内的日期"), false;
+    }
+  }
   const targetRaw = document.getElementById("targetPriceInput")?.value?.trim();
   if (targetRaw) {
     const targetNum = Number(targetRaw);
@@ -792,10 +805,12 @@ export async function runRouteGroup(groupId, provider = "") {
   if (!response.ok) {
     throw new Error(await responseErrorMessage(response, "查询整组失败"));
   }
-  notifyComplete(provider ? `已开始查询${providerLabel(provider)}航线组` : "已开始查询整组");
+  const data = await response.json().catch(() => ({}));
   await fetchDashboard();
   await fetchLog();
+  notifyComplete(runStartToastMessage(data, provider ? `已开始查询${providerLabel(provider)}航线组` : "已开始查询整组"));
   scheduleDashboardPolling(1200);
+  return data;
 }
 
 export async function toggleAutoQuery(routeKey, enabled) {

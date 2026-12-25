@@ -13,6 +13,10 @@ DEFAULT_RUN_SUMMARY = {
     "completed_targets": 0,
     "total_targets": 0,
     "current_target": None,
+    "current_stage": "",
+    "route_error_details": {},
+    "skipped_count": 0,
+    "skipped_summary": "",
     "started_at": None,
     "finished_at": None,
     "saved_pairs": [],
@@ -48,10 +52,14 @@ class RunSummaryStore:
                     **persisted,
                     "running": False,
                     "current_target": None,
+                    "current_stage": "",
+                    "route_error_details": {},
+                    "skipped_count": 0,
+                    "skipped_summary": "",
                     "errors": [],
                     "recent_failures": [],
                 }
-        self._summary = dict(restored or DEFAULT_RUN_SUMMARY)
+        self._summary = self._copy_summary(restored or DEFAULT_RUN_SUMMARY)
 
     def get(self) -> dict[str, Any]:
         with self._lock:
@@ -61,12 +69,30 @@ class RunSummaryStore:
         with self._lock:
             self._summary = self._copy_summary(summary)
             snapshot = self._copy_summary(self._summary)
-        if self._state_store is not None and not snapshot.get("running"):
-            try:
-                self._state_store.set(self.STATE_KEY, {**snapshot, "current_target": None})
-            except Exception:
-                pass
+        if not snapshot.get("running"):
+            self._persist_terminal(snapshot)
         return snapshot
+
+    def update(self, **changes: Any) -> dict[str, Any]:
+        with self._lock:
+            merged = dict(self._summary)
+            merged.update(changes)
+            self._summary = self._copy_summary(merged)
+            snapshot = self._copy_summary(self._summary)
+        if not snapshot.get("running"):
+            self._persist_terminal(snapshot)
+        return snapshot
+
+    def _persist_terminal(self, snapshot: dict[str, Any]) -> None:
+        if self._state_store is None:
+            return
+        try:
+            self._state_store.set(
+                self.STATE_KEY,
+                {**snapshot, "current_target": None, "route_error_details": {}},
+            )
+        except Exception:
+            pass
 
     def idle(self) -> dict[str, Any]:
         return self.set(DEFAULT_RUN_SUMMARY)
@@ -82,6 +108,12 @@ class RunSummaryStore:
         copied = dict(summary)
         if isinstance(copied.get("errors"), list):
             copied["errors"] = list(copied["errors"])
+        details = copied.get("route_error_details")
+        if isinstance(details, dict):
+            copied["route_error_details"] = {
+                str(key): dict(item) if isinstance(item, dict) else item
+                for key, item in details.items()
+            }
         if isinstance(copied.get("saved_pairs"), list):
             copied["saved_pairs"] = [dict(item) if isinstance(item, dict) else item for item in copied["saved_pairs"]]
         if isinstance(copied.get("recent_successes"), list):

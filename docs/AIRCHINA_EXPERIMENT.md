@@ -23,8 +23,22 @@
 ```
 
 没有另复制一套浏览器引擎或 SQLite 存储。实验查询、会话准备、普通查询、
-甩尾任务与档案维护统一经 `ExecutionCoordinator`（`ExecutionLease`）串行准入；主面板国航正式查询在
-发起 `fresh` 检查前，通过显式注入的 `release_idle_browser_session()` 释放空闲常驻会话，避免档案自撞锁。
+甩尾任务与档案维护统一经 `ExecutionCoordinator`（`ExecutionLease`）串行准入。主面板国航正式监控
+（含人工恢复续查）通过共享会话 runner（与实验会话服务共享 runner 生命周期，应用关闭时统一清理）
+以 `session_mode="persistent"` 复用常驻标签页，不受实验会话 10/30 分钟空闲计时器影响，也不在多条航线间
+反复冷启动；普通批遇到验证会话准备/等待人工时记录冲突提示而不抢占同一窗口。
+
+实验表单下方的「将此条件加入航线监控」按钮（`#airchinaUseAsRouteBtn`）只做条件预填与跳转：
+校验三字码、日期后带入「航线配置」表单（单程、`direct_only`、1 成人、仅勾选国航，若指定了 `flight_no`
+仅提示正式监控按航线最低起价、不锁定航班号），由用户确认目标价后走正式 `POST /api/routes` 保存；
+不会替用户隐式创建航线，也不会把实验结果直接写入正式 `price_snapshots`。
+
+正式监控的人工恢复闭环独立于单次实验任务：任务行「处理国航验证并重查」调用
+`POST /api/airchina/monitor-session/prepare`（202 异步）打开/复用有头国航窗口，用户在浏览器完成验证后
+点「我已完成验证，继续查询」调用 `POST /api/airchina/monitor-session/continue` 对目标航线以
+`entry_mode="current"` 原地续读并写入正式快照；`GET /api/airchina/monitor-session/status` 返回
+`{state,message,active,run_seq}` 供前端横幅轮询。前端仅在一轮恢复覆盖的航线全部成功且其他待验证行
+均已消除错误后才收起横幅并提示完成，部分恢复保留横幅与剩余原因。
 加载/过期/人工提示不可作为有效列表；若产品读取阶段失败，丢弃此前列表预览，
 不让早先读到的价格继续冒充本次有效结果。
 

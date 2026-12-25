@@ -1,3 +1,5 @@
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -5,12 +7,65 @@ from typing import Any
 import pandas as pd
 
 from core.private_files import atomic_write_text, ensure_private_directory, make_file_private
+from domain.quotes import extract_quote_scope
 
 
 @dataclass(slots=True)
 class ReportArtifacts:
     csv_path: Path
     markdown_path: Path
+
+
+def parse_raw_payload(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            loaded = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+        return dict(loaded) if isinstance(loaded, Mapping) else {}
+    return {}
+
+
+def quote_scope_source(row: Mapping[str, Any]) -> dict[str, Any]:
+    source = parse_raw_payload(row.get("raw_payload"))
+    terms = row.get("quote_terms")
+    if isinstance(terms, str):
+        terms = parse_raw_payload(terms) or None
+    if isinstance(terms, Mapping) and "quote_terms" not in source:
+        source["quote_terms"] = dict(terms)
+    if row.get("price_kind") is not None and source.get("price_kind") is None:
+        source["price_kind"] = row.get("price_kind")
+    return source
+
+
+def price_scope_label(scope: Mapping[str, Any], provider: str = "") -> str:
+    tax_included = scope.get("tax_included")
+    price_kind = scope.get("price_kind")
+    price_basis = scope.get("price_basis")
+    if tax_included is False and (
+        price_kind == "starting_fare" or price_basis == "starting_fare" or provider == "airchina"
+    ):
+        return "每成人不含税起价" if price_basis == "per_person" else "不含税起价"
+    if tax_included is False:
+        return "不含税价"
+    if tax_included is True and price_basis == "per_person":
+        return "每成人含税价"
+    if tax_included is True:
+        return "含税价"
+    return ""
+
+
+def flat_quote_scope_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+    scope = extract_quote_scope(quote_scope_source(row))
+    tax_included = scope["tax_included"]
+    return {
+        "price_kind": scope["price_kind"] or "",
+        "tax_included": "true" if tax_included is True else "false" if tax_included is False else "",
+        "price_basis": scope["price_basis"] or "",
+        "price_scope_label": price_scope_label(scope, provider=str(row.get("provider") or "")),
+    }
 
 
 class PriceAnalyzer:
@@ -31,8 +86,18 @@ class PriceAnalyzer:
             return pd.DataFrame()
 
         ordered = frame.sort_values("observed_at")
+        group_columns = ["provider", "route_key", "currency"]
+        scope_columns = [
+            col for col in ("price_scope_label", "price_basis", "price_kind")
+            if col in ordered.columns
+        ]
+        if scope_columns:
+            ordered = ordered.copy()
+            for col in scope_columns:
+                ordered[col] = ordered[col].fillna("").astype(str)
+            group_columns.extend(scope_columns)
         summary = (
-            ordered.groupby(["provider", "route_key", "currency"], dropna=False)
+            ordered.groupby(group_columns, dropna=False)
             .agg(
                 min_price=("price", "min"),
                 max_price=("price", "max"),
@@ -61,28 +126,48 @@ class PriceAnalyzer:
         if frame.empty:
             return atomic_write_text(path, f"# {title}\n\nNo snapshots available.\n")
 
+        scope_group = [
+            col for col in ("price_scope_label", "price_basis", "price_kind")
+            if col in frame.columns
+        ]
+        has_scope = bool(scope_group)
+        if has_scope:
+            frame = frame.copy()
+            for col in scope_group:
+                frame[col] = frame[col].fillna("").astype(str)
+        if summary is not None and not summary.empty:
+            summary = summary.copy()
+            for col in scope_group:
+                if col in summary.columns:
+                    summary[col] = summary[col].fillna("").astype(str)
+
         priced = frame.dropna(subset=["price"])
         if priced.empty:
             best_rows = frame.iloc[0:0].copy()
         else:
             indices = priced.groupby(
-                ["route_key", "provider", "currency"], dropna=False
+                ["route_key", "provider", "currency", *scope_group], dropna=False
             )["price"].idxmin()
             best_rows = frame.loc[indices].sort_values(
-                ["route_key", "provider", "currency", "price", "observed_at"]
+                ["route_key", "provider", "currency", *scope_group, "price", "observed_at"]
             )
-        lines = [
-            f"# {title}",
-            "",
+        best_columns = ["provider", "route_key", "price", "currency", "observed_at", *scope_group]
+        lines = [f"# {title}", ""]
+        if has_scope:
+            lines.extend([
+                "价格口径（price_scope_label）说明：不同价格口径（含税/不含税起价）分开统计，不跨口径比较最低价。",
+                "",
+            ])
+        lines.extend([
             "## Summary",
             "",
             summary.to_markdown(index=False),
             "",
             "## Lowest Price By Provider",
             "",
-            best_rows[["provider", "route_key", "price", "currency", "observed_at"]].to_markdown(index=False),
+            best_rows[best_columns].to_markdown(index=False),
             "",
-        ]
+        ])
         return atomic_write_text(path, "\n".join(lines))
 
     def generate_report(

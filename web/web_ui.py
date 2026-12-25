@@ -169,9 +169,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
             yield
         finally:
             await asyncio.to_thread(service.stop_auto_query_worker)
+            await asyncio.to_thread(service.close_airchina_monitor_session)
             await asyncio.to_thread(service.experimental_queries.close)
 
     app = FastAPI(title="Flight Price Tracker UI", lifespan=lifespan)
+    app.state.service = service
     app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
     static_version = str(int(time()))
     ui_token = os.getenv("FLIGHT_TRACKER_UI_TOKEN", "").strip()
@@ -336,8 +338,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.post("/api/experiments/airchina/session/close")
     async def close_airchina_session() -> dict:
+        def close_all_sessions() -> dict:
+            service.close_airchina_monitor_session()
+            return {"closed": True}
+
         try:
-            return await asyncio.to_thread(service.experimental_queries.without_browser_session)
+            return await asyncio.to_thread(service.experimental_queries.without_browser_session, close_all_sessions)
         except RuntimeError:
             raise HTTPException(status_code=409, detail="已有查询运行或服务正在关闭，未关闭会话。")
         except Exception:
@@ -420,15 +426,150 @@ def create_app(config_path: str | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    def _query_busy_detail(fallback: str) -> str:
+        try:
+            owner = service.query_service.coordinator.active_owner()
+        except Exception:
+            owner = None
+        desc = {
+            "airchina_monitor_continue": "国航恢复查询正在运行",
+            "airchina_monitor_prepare": "国航验证窗口准备任务正在运行",
+            "query": "全部航线查询正在运行",
+            "route_query": "航线查询正在运行",
+            "route_group_query": "航线组查询正在运行",
+            "run_once": "航线查询正在运行",
+            "run_route_once": "航线查询正在运行",
+            "run_route_group_once": "航线组查询正在运行",
+            "service": "其他任务正在运行（可能是国航实验或验证会话正在等待人工处理）",
+            "external": "外部查询进程正在运行",
+        }.get(str(owner or ""), "")
+        return f"{desc}，请等待当前任务结束后再试。" if desc else fallback
+
+    def _route_plan_for(config, route_items: list, provider_filter: str | None):
+        qs = service.query_service
+        plan_fn = getattr(qs, "_safe_plan_targets", None)
+        if not callable(plan_fn):
+            return None
+        return plan_fn(config, route_items, provider_filter)
+
+    @app.get("/api/airchina/monitor-session/status")
+    async def airchina_monitor_session_status() -> dict:
+        return await asyncio.to_thread(service.airchina_monitor_session_status)
+
+    @app.post("/api/airchina/monitor-session/prepare", status_code=202)
+    async def prepare_airchina_monitor_session(payload: dict | None = Body(default=None)) -> dict:
+        body = payload or {}
+        route_key = body.get("route_key") if isinstance(body, dict) else None
+        if route_key is not None and not isinstance(route_key, str):
+            raise HTTPException(status_code=400, detail="route_key 必须为字符串。")
+        try:
+            return await asyncio.to_thread(
+                lambda: service.query_service.prepare_airchina_monitor_session(route_key=route_key)
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/airchina/monitor-session/continue")
+    async def continue_airchina_monitor_session(payload: dict | None = Body(default=None)) -> dict:
+        body = payload or {}
+        raw_keys = body.get("route_keys") if isinstance(body, dict) else None
+        keys: list[str] = []
+        if isinstance(raw_keys, list):
+            keys.extend(str(item).strip() for item in raw_keys if isinstance(item, str) and item.strip())
+        single = body.get("route_key") if isinstance(body, dict) else None
+        if isinstance(single, str) and single.strip():
+            keys.append(single.strip())
+        keys = list(dict.fromkeys(keys))
+        if not keys:
+            raise HTTPException(status_code=400, detail="请指定要继续查询的国航航线 route_keys。")
+        try:
+            await asyncio.to_thread(service.refresh_config)
+        except Exception:
+            pass
+        qs = service.query_service
+        config = qs.get_config()
+        providers_map = getattr(config, "providers", None) or {}
+        ac_cfg = providers_map.get("airchina")
+        ac_enabled = bool(ac_cfg is not None and getattr(ac_cfg, "enabled", False))
+        routes_by_key = {route.route_key: route for route in config.routes}
+        for key in keys:
+            route_obj = routes_by_key.get(key)
+            route_providers = (getattr(route_obj, "providers", None) or list(providers_map.keys())) if route_obj is not None else []
+            if route_obj is None or not ac_enabled or "airchina" not in route_providers:
+                raise HTTPException(
+                    status_code=400,
+                    detail="部分航线已修改、删除或未启用国航，请刷新列表后重试",
+                )
+
+        monitor_status = qs.airchina_monitor_session_status()
+        if monitor_status.get("active"):
+            raise HTTPException(status_code=409, detail="国航恢复查询正在运行，请等待本轮结束后再试。")
+        if monitor_status.get("state") == "preparing":
+            raise HTTPException(status_code=409, detail="国航验证窗口正在准备打开中（正在等待窗口就绪），请稍候再点击继续。")
+
+        lease = service.try_claim_background_query("airchina_monitor_continue")
+        if lease is None:
+            raise HTTPException(
+                status_code=409,
+                detail=_query_busy_detail("已有查询正在运行，请等待当前任务结束后再继续国航查询。"),
+            )
+        run_seq = qs.claim_airchina_monitor_run_seq()
+
+        def run_and_report() -> None:
+            with lease:
+                try:
+                    result = qs.run_airchina_monitor_continue_blocking(
+                        keys, lease=lease, run_seq=run_seq, manage_active=True,
+                    )
+                    if not (isinstance(result, dict) and result.get("running")):
+                        try:
+                            service.report()
+                        except Exception:
+                            LOGGER.exception("airchina monitor continue report failed")
+                except Exception:
+                    LOGGER.exception("background airchina monitor continue query failed")
+                finally:
+                    qs.reset_airchina_monitor_active()
+
+        try:
+            asyncio.create_task(asyncio.to_thread(run_and_report))
+        except Exception:
+            qs.reset_airchina_monitor_active()
+            lease.release()
+            raise
+        return {
+            "started": True,
+            "message": f"已开始继续查询 {len(keys)} 条国航航线",
+            "route_keys": keys,
+            "run_seq": run_seq,
+        }
+
     @app.post("/api/run-once")
     async def run_once(provider: str | None = None) -> dict:
         try:
             routes = service.list_routes()
             if provider and not any(provider in (route.get("providers") or []) for route in routes):
-                raise HTTPException(status_code=404, detail="Provider not found in routes")
+                raise HTTPException(status_code=404, detail=f"航线列表中未配置平台 {provider}，或该平台不可用。")
+            config = service.query_service.get_config()
+            plan = _route_plan_for(config, config.routes, provider)
             lease = service.try_claim_background_query("run_once")
             if lease is None:
-                raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
+                raise HTTPException(
+                    status_code=409,
+                    detail=_query_busy_detail("已有查询或任务正在运行，请等待当前任务结束后再试。"),
+                )
+            if plan is not None and not plan[0]:
+                lease.release()
+                return {
+                    "running": False,
+                    "started": False,
+                    "saved": 0,
+                    "errors": [],
+                    "message": "没有可查询的目标：航线已过期或平台已停用",
+                    "skipped_count": plan[1],
+                    "skipped_summary": plan[2],
+                    "provider": provider,
+                }
 
             def run_and_report() -> None:
                 with lease:
@@ -444,7 +585,15 @@ def create_app(config_path: str | None = None) -> FastAPI:
             except Exception:
                 lease.release()
                 raise
-            return {"running": True, "saved": 0, "errors": [], "provider": provider}
+            skipped_count = plan[1] if plan else 0
+            return {
+                "running": True,
+                "saved": 0,
+                "errors": [],
+                "provider": provider,
+                "skipped_count": skipped_count,
+                "skipped_summary": plan[2] if plan else "",
+            }
         except HTTPException:
             raise
         except Exception as exc:
@@ -455,12 +604,31 @@ def create_app(config_path: str | None = None) -> FastAPI:
         try:
             route = next((item for item in service.list_routes() if item.get("route_key") == route_key), None)
             if route is None:
-                raise HTTPException(status_code=404, detail="Route not found")
+                raise HTTPException(status_code=404, detail="未找到指定航线，可能已被修改或删除。")
             if provider and provider not in (route.get("providers") or []):
-                raise HTTPException(status_code=404, detail="Provider not found in route")
+                raise HTTPException(status_code=404, detail=f"该航线未配置平台 {provider}。")
+            config = service.query_service.get_config()
+            matched_route = next((item for item in config.routes if item.route_key == route_key), None)
+            plan = _route_plan_for(config, [matched_route] if matched_route is not None else [], provider)
             lease = service.try_claim_background_query("run_route_once")
             if lease is None:
-                raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
+                raise HTTPException(
+                    status_code=409,
+                    detail=_query_busy_detail("已有查询或任务正在运行，请等待当前任务结束后再试。"),
+                )
+            if plan is not None and not plan[0]:
+                lease.release()
+                return {
+                    "running": False,
+                    "started": False,
+                    "saved": 0,
+                    "errors": [],
+                    "message": "没有可查询的目标：航线已过期或平台已停用",
+                    "skipped_count": plan[1],
+                    "skipped_summary": plan[2],
+                    "route_key": route_key,
+                    "provider": provider,
+                }
 
             def run_and_report() -> None:
                 with lease:
@@ -476,7 +644,15 @@ def create_app(config_path: str | None = None) -> FastAPI:
             except Exception:
                 lease.release()
                 raise
-            return {"running": True, "saved": 0, "errors": [], "route_key": route_key, "provider": provider}
+            return {
+                "running": True,
+                "saved": 0,
+                "errors": [],
+                "route_key": route_key,
+                "provider": provider,
+                "skipped_count": plan[1] if plan else 0,
+                "skipped_summary": plan[2] if plan else "",
+            }
         except HTTPException:
             raise
         except Exception as exc:
@@ -487,12 +663,32 @@ def create_app(config_path: str | None = None) -> FastAPI:
         try:
             routes = [route for route in service.list_routes() if route.get("group_id") == group_id]
             if not routes:
-                raise HTTPException(status_code=404, detail="Route group not found")
+                raise HTTPException(status_code=404, detail="未找到指定航线组。")
             if provider and not any(provider in (route.get("providers") or []) for route in routes):
-                raise HTTPException(status_code=404, detail="Provider not found in route group")
+                raise HTTPException(status_code=404, detail=f"该航线组未配置平台 {provider}。")
+            config = service.query_service.get_config()
+            matched_routes = [item for item in config.routes if item.group_id == group_id]
+            plan = _route_plan_for(config, matched_routes, provider)
             lease = service.try_claim_background_query("run_route_group_once")
             if lease is None:
-                raise HTTPException(status_code=409, detail="已有查询或任务正在运行，请等待当前任务结束后再试。")
+                raise HTTPException(
+                    status_code=409,
+                    detail=_query_busy_detail("已有查询或任务正在运行，请等待当前任务结束后再试。"),
+                )
+            if plan is not None and not plan[0]:
+                lease.release()
+                return {
+                    "running": False,
+                    "started": False,
+                    "saved": 0,
+                    "errors": [],
+                    "message": "没有可查询的目标：航线已过期或平台已停用",
+                    "skipped_count": plan[1],
+                    "skipped_summary": plan[2],
+                    "group_id": group_id,
+                    "provider": provider,
+                    "providers": [provider] if provider else _route_group_providers(routes),
+                }
 
             def run_and_report() -> None:
                 with lease:
@@ -519,6 +715,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "group_id": group_id,
                 "provider": provider,
                 "providers": [provider] if provider else _route_group_providers(routes),
+                "skipped_count": plan[1] if plan else 0,
+                "skipped_summary": plan[2] if plan else "",
             }
         except HTTPException:
             raise
@@ -748,7 +946,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.post("/api/run-once/cancel")
     async def cancel_run_once() -> dict:
         cancelled = service.cancel_active_query()
-        return {"cancelling": cancelled}
+        if cancelled:
+            return {"cancelling": True, "message": "已发送停止信号，将尽快中止当前及剩余查询"}
+        try:
+            owner = service.query_service.coordinator.active_owner()
+        except Exception:
+            owner = None
+        if owner is not None:
+            return {
+                "cancelling": False,
+                "message": "当前运行的是国航实验/验证会话，请到对应面板停止或完成人工处理",
+            }
+        return {"cancelling": False}
 
     @app.get("/download/csv")
     async def download_csv() -> FileResponse:

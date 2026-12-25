@@ -133,7 +133,58 @@ class AutoQueryWorker:
                     "next_allowed_run_at": format_iso_datetime(next_allowed),
                 }
 
-            route = due_routes[0]
+            providers_cfg = getattr(self.service.config, "providers", None)
+            route = None
+            first_skip_result: dict[str, Any] | None = None
+            for candidate in due_routes:
+                route_providers = list(getattr(candidate, "providers", None) or [])
+                enabled_non_ac = [
+                    name for name in route_providers
+                    if name != "airchina"
+                    and (not isinstance(providers_cfg, dict) or getattr(providers_cfg.get(name), "enabled", True))
+                ]
+                skip_result = None
+                if "airchina" in route_providers and not enabled_non_ac:
+                    providers_map = providers_cfg if isinstance(providers_cfg, dict) else {}
+                    ac_cfg = providers_map.get("airchina")
+                    if ac_cfg is not None and not getattr(ac_cfg, "enabled", True):
+                        skip_result = {
+                            "running": False, "saved": 0, "errors": [],
+                            "skipped": "airchina_disabled",
+                            "message": "国航平台已停用，本次自动查询已跳过",
+                        }
+                    else:
+                        gate_status = self._airchina_gate_status()
+                        if gate_status and gate_status.get("paused"):
+                            logging.info(
+                                "auto query skipped while airchina gate paused route=%s reason=%s",
+                                candidate.route_key, gate_status.get("pause_reason"),
+                            )
+                            skip_result = {
+                                "running": False, "saved": 0, "errors": [],
+                                "skipped": "airchina_gate_paused",
+                                "message": "国航查询保护暂停中，本次自动查询已跳过（未打开浏览器、未消耗 12h 周期）",
+                            }
+                if skip_result is not None:
+                    if first_skip_result is None:
+                        first_skip_result = skip_result
+                    try:
+                        self.update_route_next_run(
+                            candidate.route_key,
+                            started_at=now,
+                            override_interval=timedelta(minutes=30),
+                        )
+                    except ConfigConflictError:
+                        logging.warning(
+                            "auto query defer schedule update conflicted route=%s",
+                            candidate.route_key,
+                        )
+                    continue
+                route = candidate
+                break
+
+            if route is None:
+                return first_skip_result or {"running": False, "saved": 0, "errors": []}
             previous_started_at = self._last_query_started_at
             self._last_query_started_at = now
             logging.info("starting auto query for route=%s", route.route_key)
@@ -145,7 +196,11 @@ class AutoQueryWorker:
                 logging.info("auto query deferred because another query is active route=%s", route.route_key)
                 return result
             try:
-                self.update_route_next_run(route.route_key, started_at=now)
+                self.update_route_next_run(
+                    route.route_key,
+                    started_at=now,
+                    override_interval=self._airchina_retry_interval(route, result),
+                )
             except ConfigConflictError:
                 self._last_query_started_at = previous_started_at
                 logging.warning("auto query schedule update conflicted; retrying next tick route=%s", route.route_key)
@@ -205,7 +260,72 @@ class AutoQueryWorker:
             existing.auto_query_next_run_at = updated.auto_query_next_run_at
             existing.auto_query_interval_hours = updated.auto_query_interval_hours
 
-    def update_route_next_run(self, route_key: str, started_at: datetime) -> None:
+    def _airchina_gate_status(self) -> dict[str, Any] | None:
+        query_service = getattr(self.service, "query_service", None)
+        gate_loader = getattr(query_service, "airchina_query_gate", None) if query_service is not None else None
+        if not callable(gate_loader):
+            return None
+        try:
+            return gate_loader().status()
+        except Exception:
+            return None
+
+    def _airchina_retry_interval(self, route: Any, result: dict[str, Any]) -> timedelta | None:
+        route_providers = list(getattr(route, "providers", None) or [])
+        if "airchina" not in route_providers or not isinstance(result, dict):
+            return None
+        if result.get("saved") and not result.get("errors"):
+            return None
+        details = result.get("route_error_details")
+        own_keys = {str(getattr(route, "route_key", "") or "")}
+        legacy_key = getattr(route, "legacy_route_key", None)
+        if legacy_key:
+            own_keys.add(str(legacy_key))
+        ac_entries: list[dict[str, Any]] = []
+        if isinstance(details, dict):
+            for key, item in details.items():
+                text_key = str(key)
+                if not text_key.startswith("airchina::") or not isinstance(item, dict):
+                    continue
+                if text_key.split("::", 1)[1] in own_keys:
+                    ac_entries.append(item)
+        has_ac_failure = bool(ac_entries) or not result.get("saved")
+        if not has_ac_failure:
+            return None
+        now = utc_now()
+        remaining_seconds: list[int] = []
+        for item in ac_entries:
+            if item.get("error_kind") != "rate_limit":
+                continue
+            try:
+                raw_retry = int(item.get("retry_after_seconds") or 0)
+            except (TypeError, ValueError):
+                raw_retry = 0
+            if raw_retry <= 0:
+                continue
+            elapsed = 0.0
+            observed_at = item.get("observed_at")
+            if observed_at:
+                try:
+                    parsed = datetime.fromisoformat(str(observed_at).strip().replace("Z", "+00:00"))
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=timezone.utc)
+                    elapsed = max(0.0, (now - parsed.astimezone(timezone.utc)).total_seconds())
+                except (TypeError, ValueError):
+                    elapsed = 0.0
+            remaining_seconds.append(max(0, int(raw_retry - elapsed)))
+        rate_retry = max(remaining_seconds, default=0)
+        if rate_retry > 0:
+            return timedelta(seconds=min(max(rate_retry, 300), 3600))
+        return timedelta(minutes=30)
+
+    def update_route_next_run(
+        self,
+        route_key: str,
+        started_at: datetime,
+        *,
+        override_interval: timedelta | None = None,
+    ) -> None:
         lock = getattr(self.service.config_manager, "lock", None)
         with lock if lock is not None else nullcontext():
             for attempt in range(4):
@@ -216,8 +336,12 @@ class AutoQueryWorker:
                     return
 
                 previous_due = parse_iso_datetime(route.auto_query_next_run_at) if route.auto_query_next_run_at else started_at
-                interval = timedelta(hours=max(route.auto_query_interval_hours, self.interval_hours))
-                route.auto_query_next_run_at = format_iso_datetime(max(started_at + interval, previous_due + interval))
+                interval = (
+                    override_interval if override_interval is not None
+                    else timedelta(hours=max(route.auto_query_interval_hours, self.interval_hours))
+                )
+                next_at = started_at + interval if override_interval is not None else max(started_at + interval, previous_due + interval)
+                route.auto_query_next_run_at = format_iso_datetime(next_at)
                 self.rebalance(routes)
                 try:
                     self.service.config_manager.save_routes(routes)

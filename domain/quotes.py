@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -79,6 +80,71 @@ def quote_terms(provider: str, passengers: int, currency: str = "CNY", **overrid
     }
     terms.update(overrides)
     return terms
+
+
+def _scope_mapping(value: Any) -> Mapping[str, Any]:
+    if isinstance(value, Mapping):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            loaded = json.loads(value)
+        except (ValueError, TypeError):
+            return {}
+        return loaded if isinstance(loaded, Mapping) else {}
+    return {}
+
+
+def extract_quote_scope(value: Mapping[str, Any] | None) -> dict[str, Any]:
+    payload = _scope_mapping(value)
+    if "raw_payload" in payload and "quote_terms" not in payload:
+        scope = extract_quote_scope(_scope_mapping(payload.get("raw_payload")))
+        if payload.get("price_kind") is not None:
+            kind = str(payload.get("price_kind")).strip().lower()
+            scope["price_kind"] = kind or None
+        return scope
+    if "quote_terms" in payload:
+        terms = _scope_mapping(payload.get("quote_terms"))
+        raw_kind = payload.get("price_kind")
+        if raw_kind is None:
+            raw_kind = terms.get("price_kind")
+    else:
+        terms = payload
+        raw_kind = payload.get("price_kind")
+
+    currency_raw = terms.get("currency")
+    currency = str(currency_raw).strip().upper() if currency_raw is not None and str(currency_raw).strip() else None
+    basis_raw = terms.get("price_basis")
+    price_basis = str(basis_raw).strip().lower() if basis_raw is not None and str(basis_raw).strip() else None
+    tax_raw = terms.get("tax_included")
+    tax_included = tax_raw if isinstance(tax_raw, bool) else None
+    price_kind = str(raw_kind).strip().lower() if raw_kind is not None and str(raw_kind).strip() else None
+    return {
+        "currency": currency,
+        "price_basis": price_basis,
+        "tax_included": tax_included,
+        "price_kind": price_kind,
+    }
+
+
+def same_quote_scope(left: Mapping[str, Any] | None, right: Mapping[str, Any] | None) -> bool:
+    left_scope = extract_quote_scope(left)
+    right_scope = extract_quote_scope(right)
+
+    l_currency, r_currency = left_scope["currency"], right_scope["currency"]
+    if l_currency and r_currency and l_currency != r_currency:
+        return False
+
+    l_basis, r_basis = left_scope["price_basis"], right_scope["price_basis"]
+    if l_basis and r_basis and l_basis != "unknown" and r_basis != "unknown" and l_basis != r_basis:
+        return False
+
+    l_tax, r_tax = left_scope["tax_included"], right_scope["tax_included"]
+    if l_tax != r_tax:
+        return False
+
+    l_kind = left_scope["price_kind"] or "quote"
+    r_kind = right_scope["price_kind"] or "quote"
+    return l_kind == r_kind
 
 
 def annotate_quote(result: dict[str, Any], *, ttl_minutes: int = 20, rechecked: bool = False) -> dict[str, Any]:
