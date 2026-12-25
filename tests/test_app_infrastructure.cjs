@@ -412,6 +412,32 @@ test('airport UI resolves Chinese cities to preferred airports and parses traili
   assert.equal(vm.runInContext('airportShortLabel("PEK")', ctx), '北京 PEK');
   assert.equal(vm.runInContext('airportShortLabel("FCO")', ctx), '罗马 FCO');
   assert.equal(vm.runInContext('airportShortLabel("ZZZ")', ctx), 'ZZZ');
+  assert.equal(vm.runInContext('airportInputDisplayText(resolveAirportEntry("成都 双流 (CTU)"))', ctx), '成都 双流 (CTU)', 'picking Shuangliu must not flip to city-all CTU');
+  assert.equal(vm.runInContext('airportInputDisplayText(resolveAirportEntry("成都全部 (CTU)"))', ctx), '成都全部 (CTU)', 'picking city-all CTU must not flip to Shuangliu');
+  assert.equal(vm.runInContext('airportInputDisplayText(resolveAirportEntry("上海全部 (SHA)"))', ctx), '上海全部 (SHA)', 'city-all SHA must not flip to Hongqiao');
+  assert.equal(vm.runInContext('resolveAirportEntry("上海全部 (SHA)").airport', ctx), '上海城市');
+  assert.equal(vm.runInContext('resolveAirportCode("xyz123")', ctx), '', 'invalid long codes must not pass through uppercased');
+});
+
+test('disabled platforms never produce a login guide even when previously awaiting login', async () => {
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null},
+    window: {},
+    document: {getElementById: () => null, addEventListener() {}},
+  }, ['app/store.js', 'app/browser_profiles.js']);
+  const guide = vm.runInContext(`resolveLoginGuide({
+    enabledProviders: ['feizhu'],
+    awaitingProvider: 'ctrip',
+    hints: [{provider: 'ctrip', needs_login: true, kind: 'missing', has_activity: true}],
+    profiles: [],
+  })`, ctx);
+  assert.equal(guide, null);
+  const alsoDisabledItem = vm.runInContext(`resolveLoginGuide({
+    enabledProviders: ['ctrip'],
+    profiles: [{provider: 'ctrip', login_state: 'disabled', chrome_enabled: false, chrome_profile: {}}],
+    awaitingProvider: 'ctrip',
+  })`, ctx);
+  assert.equal(alsoDisabledItem, null);
 });
 
 test('login guide surfaces deployment switch, login wall, waiting state and post-login recovery', async () => {
@@ -434,7 +460,7 @@ test('login guide surfaces deployment switch, login wall, waiting state and post
   })`, ctx);
   assert.equal(switched.mode, 'action');
   assert.equal(switched.kind, 'missing');
-  assert.match(switched.title, /切换部署后需重新登录携程/);
+  assert.match(switched.title, /携程尚未登录/);
 
   // Profile exists on disk but Ctrip blocked the query with a login overlay.
   const blocked = vm.runInContext(`resolveLoginGuide({
@@ -779,4 +805,69 @@ test('settings page masks configured endpoints, preserves secrets on save and ne
   assert.equal(payload.clear_bark, true);
   assert.equal(payload.min_drop_amount, 80);
   assert.equal(payload.macos_notify, true);
+});
+
+
+test('airport entry resolves spaced names and airport aliases without flipping to city-all', async () => {
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null}, window: {}, document: {addEventListener() {}},
+  }, ['app/store.js', 'airport_ui.js']);
+  const airportOf = (value) => vm.runInContext(`(resolveAirportEntry(${JSON.stringify(value)}) || {}).airport || ''`, ctx);
+  assert.equal(airportOf('双流 (CTU)'), '双流国际机场');
+  assert.equal(airportOf('双流机场 (CTU)'), '双流国际机场');
+  assert.equal(airportOf('成都双流国际机场 (CTU)'), '双流国际机场');
+  assert.equal(airportOf('虹桥机场 (SHA)'), '虹桥国际机场');
+  assert.equal(airportOf('成都全部 (CTU)'), '成都城市');
+  assert.equal(airportOf('上海全部 (SHA)'), '上海城市');
+  assert.equal(vm.runInContext('resolveAirportEntry("成都xyz (CTU)")', ctx), null);
+  assert.equal(vm.runInContext('resolveAirportCode("成都xyz (CTU)")', ctx), '');
+  assert.equal(vm.runInContext('resolveAirportEntry("上海 虹桥")?.airport', ctx), '虹桥国际机场');
+  const labelMatches = vm.runInContext('matchAirportSuggestions("成都 双流 (CTU)")', ctx);
+  assert.equal(labelMatches[0]?.code, 'CTU');
+  assert.equal(labelMatches[0]?.airport, '双流国际机场');
+  assert.equal(vm.runInContext('matchAirportSuggestions("桂林")[0]?.code', ctx), 'KWL');
+  assert.equal(vm.runInContext('resolveAirportCode("KWL")', ctx), 'KWL');
+});
+
+test('error-only log filter handles compound summary and benign lines precisely', async () => {
+  const {ctx} = await createEsmContext({
+    localStorage: {getItem: () => null}, window: {}, document: {addEventListener() {}},
+  }, ['app/store.js', 'app/common.js', 'app/dashboard.js']);
+  const check = (line) => vm.runInContext(`isAnomalousLogLine(${JSON.stringify(line)})`, ctx);
+  assert.equal(check('INFO 本轮查询汇总 saved=3 failed=0'), false);
+  assert.equal(check('INFO 本轮统计 errors=0'), false);
+  assert.equal(check('INFO 查询已恢复正常，无错误'), false);
+  assert.equal(check('INFO 暂停已解除'), false);
+  assert.equal(check('INFO 未失效'), false);
+  assert.equal(check('INFO 验证通过'), false);
+  assert.equal(check('ERROR 重试失败，随后暂停已解除'), true);
+  assert.equal(check('任务完成（errors=0 failed=0）但有一条 warning 记录'), true);
+  assert.equal(check('ERROR 携程查询超时'), true);
+});
+
+
+test('notifyComplete positions toast below visible workspace tabs without overlapping them', async () => {
+  const props = {};
+  const toast = {
+    id: 'completionToast', hidden: true, title: '', textContent: '', className: '',
+    style: {setProperty: (k, v, p) => { props[k] = {v, p}; }},
+    setAttribute() {}, classList: {toggle() {}}, addEventListener() {},
+  };
+  const tabs = {getBoundingClientRect: () => ({top: 65, bottom: 134, height: 69})};
+  const documentStub = {
+    getElementById: (id) => id === 'completionToast' ? toast : (id === 'workspaceTabs' ? tabs : null),
+    createElement: () => toast,
+    body: {appendChild() {}},
+    addEventListener() {},
+  };
+  const {ctx} = await createEsmContext({
+    document: documentStub,
+    window: {innerWidth: 1440, innerHeight: 960, clearTimeout, setTimeout, addEventListener() {}},
+    localStorage: {getItem: () => null},
+  }, ['app/store.js', 'app/common.js']);
+  toast.hidden = false;
+  vm.runInContext('notifyComplete("提示消息", {durationMs: 5000})', ctx);
+  assert.equal(toast.hidden, false);
+  assert.equal(props.top.v, '142px', 'toast sits 8px below nav bottom at scrollY=0 (134+8=142)');
+  assert.equal(props.top.p, 'important');
 });

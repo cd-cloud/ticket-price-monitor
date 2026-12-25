@@ -603,6 +603,14 @@ class AuditBugfixRegressionTests(unittest.TestCase):
             sanitize_url("https://x.test/callback/abcdefghijklmnopqrstuv"),
         )
 
+    def test_sanitize_url_keeps_safe_date_query_and_drops_tokens(self) -> None:
+        url = sanitize_url("https://flights.ctrip.com/online/list/oneway-ctu-can?ddate=2099-01-02&token=SECRET&sign=abc")
+        self.assertIn("ddate=2099-01-02", url)
+        self.assertNotIn("SECRET", url)
+        self.assertNotIn("token=", url)
+        self.assertNotIn("sign=", url)
+        self.assertEqual(sanitize_url("javascript:alert(1)?ddate=2099-01-02"), "")
+
     def test_setup_failure_never_persists_raw_secret_in_log_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             log_path = Path(tmp_dir) / "runtime" / "tracker.log"

@@ -163,7 +163,7 @@ class RouteService:
                 route_type=route_type,
                 existing_route=existing_route,
             )
-            self._validate_route(route)
+            self._validate_route(route, allowed_disabled_providers=existing_route.providers if existing_route is not None else None)
             if previous_key and previous_key != route.route_key and any(
                 item.route_key == route.route_key and item.route_key != previous_key
                 for item in config.routes
@@ -211,8 +211,15 @@ class RouteService:
             )
             if not routes_to_add:
                 raise ValueError("Route group did not produce any routes.")
+            prior_group_providers = {
+                provider
+                for item in config.routes
+                if (previous_group_id and item.group_id == previous_group_id)
+                or (effective_payload.get("group_id") and item.group_id == effective_payload.get("group_id"))
+                for provider in (item.providers or [])
+            }
             for route in routes_to_add:
-                self._validate_route(route)
+                self._validate_route(route, allowed_disabled_providers=prior_group_providers)
 
             group_id = routes_to_add[0].group_id
             route_keys_to_add = {item.route_key for item in routes_to_add}
@@ -517,7 +524,7 @@ class RouteService:
             if isinstance(item, dict) and item.get("origin") and item.get("destination") and item.get("departure_date")
         ]
 
-    def _validate_route(self, route: RouteQuery) -> None:
+    def _validate_route(self, route: RouteQuery, *, allowed_disabled_providers: Any = None) -> None:
         config = self.get_config()
         if route.route_type not in {"one_way", "multi_city"}:
             raise ValueError("route_type must be one_way or multi_city.")
@@ -548,7 +555,7 @@ class RouteService:
             provider_config = config.providers.get(provider)
             if provider_config is None:
                 raise ValueError(f"Unknown provider: {provider}.")
-            if not provider_config.enabled:
+            if not provider_config.enabled and provider not in set(allowed_disabled_providers or ()):
                 raise ValueError(f"Provider is disabled: {provider}.")
             if route.is_multi_city and not definition.supports_multi_city:
                 raise ValueError(f"Provider does not support multi-city routes: {provider}.")

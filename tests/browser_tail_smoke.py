@@ -214,7 +214,7 @@ async def run(output: Path):
                 tailState.job.selected = {...tailState.job.selected, status:'finished'};
                 renderTailJobProgress(tailState.job.selected);
             }""")
-            assert "primary" in await page.locator("#tailViewResultsBtn").get_attribute("class")
+            assert "ghost" in await page.locator("#tailViewResultsBtn").get_attribute("class")
             assert await page.locator("#tailViewResultsBtn").inner_text() == "查看方案 ↓"
             await page.evaluate("""async () => {
                 const {tailState} = await import('/static/app/store.js');
@@ -223,7 +223,8 @@ async def run(output: Path):
                 renderTailJobProgress(tailState.job.selected);
             }""")
             assert "ghost" in await page.locator("#tailViewResultsBtn").get_attribute("class")
-            assert "primary" in await page.locator("button[data-tail-action='resume']").get_attribute("class")
+            assert "ghost" in await page.locator("button[data-tail-action='resume']").get_attribute("class")
+            assert await page.locator("#tailJobSummary button.primary").count() == 0
             await page.locator("#tailViewResultsBtn").click()
             assert await page.locator("#tailResultsHeading").evaluate("el => el === document.activeElement")
             assert await page.locator(".tail-option-card").count() == 4
@@ -610,7 +611,7 @@ async def run(output: Path):
             assert await page.locator(".tail-provider-progress-card").nth(1).locator("summary .tail-warning").is_visible()
             await page.locator(".tail-provider-progress-card").first.locator("summary").click()
             await page.locator("#tailResultFilterSummary").click()
-            await page.locator("#tailResultProviderFilter").select_option("feizhu")
+            await page.locator("#tailProviderQuickFilter [data-tail-provider='feizhu']").click()
             assert await page.locator(".tail-result-card").count() == 1
             card_text = await page.locator(".tail-result-card").inner_text()
             assert "比直飞" not in card_text and "无法判断能省多少" not in card_text and "可比价差" not in card_text
@@ -643,9 +644,9 @@ async def run(output: Path):
                 await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                 toolbar_top = await page.locator(".tail-result-tools").evaluate("el => el.getBoundingClientRect().top")
                 if width > 640:
-                    assert abs(toolbar_top - 76) < 4, f"toolbar top {width}: {toolbar_top}"
                     nav_bottom = await page.locator("#workspaceTabs").evaluate("el => el.getBoundingClientRect().bottom")
-                    assert toolbar_top >= nav_bottom - 1, f"toolbar overlaps navigation: {toolbar_top} < {nav_bottom}"
+                    assert abs(toolbar_top - nav_bottom) < 3, f"toolbar top {width}: {toolbar_top} vs nav bottom {nav_bottom}"
+                    assert toolbar_top < 90, f"toolbar sticks too low: {toolbar_top}"
                 else:
                     assert await page.locator(".tail-result-tools").evaluate("el => getComputedStyle(el).position === 'static'")
                 assert not await page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"), f"dual overflow {width}"

@@ -114,6 +114,12 @@ export function ensureSettingsPanel() {
   document.getElementById("autostartSwitch")?.addEventListener("click", () => {
     toggleAutostart().catch((error) => showSettingsError(error));
   });
+  panel.addEventListener("input", (event) => {
+    if (!event.target.closest("#platformToggleList")) settingsFormDirty = true;
+  });
+  panel.addEventListener("change", (event) => {
+    if (!event.target.closest("#platformToggleList")) settingsFormDirty = true;
+  });
   panel.addEventListener("click", (event) => handleSettingsClick(event).catch((error) => showSettingsError(error)));
   panel.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -125,12 +131,21 @@ function showSettingsError(error) {
   notifyComplete(error?.message || "设置操作失败", { kind: "warning", durationMs: 4200 });
 }
 
-export async function fetchSettings(announce = false) {
+let settingsFormDirty = false;
+
+export async function fetchSettings(announce = false, options = {}) {
   ensureSettingsPanel();
+  const force = options?.force === true || announce;
   const response = await fetchApi("/api/settings");
   if (!response.ok) throw new Error(await responseErrorMessage(response, "读取设置失败"));
   settingsData = await response.json();
-  renderSettings(settingsData);
+  if (force || !settingsFormDirty) {
+    renderSettings(settingsData, { force });
+    if (force) settingsFormDirty = false;
+  } else {
+    renderPlatformToggles(settingsData.platforms || []);
+    renderRuntime(settingsData.runtime || {}, settingsData.autostart || {});
+  }
   if (announce) notifyComplete("设置状态已刷新");
   return settingsData;
 }
@@ -145,7 +160,7 @@ function renderEndpointStatus(el, configured, masked, provider) {
     <label class="inline-toggle settings-clear-toggle"><input type="checkbox" id="clear_${provider}_endpoint" />清除已保存地址</label>`;
 }
 
-export function renderSettings(data) {
+export function renderSettings(data, { force = false } = {}) {
   const notify = data.notifications || {};
   const enabledInput = document.getElementById("notifyEnabledInput");
   if (enabledInput) enabledInput.checked = Boolean(notify.enabled);
@@ -159,15 +174,15 @@ export function renderSettings(data) {
   const dropInput = document.getElementById("notifyPriceDropInput");
   if (dropInput) dropInput.checked = notify.notify_price_drop !== false;
   const minDropInput = document.getElementById("notifyMinDropInput");
-  if (minDropInput && document.activeElement !== minDropInput) minDropInput.value = String(notify.min_drop_amount ?? 50);
+  if (minDropInput && (force || document.activeElement !== minDropInput)) minDropInput.value = String(notify.min_drop_amount ?? 50);
 
   const barkInput = document.getElementById("notifyBarkInput");
   const webhookInput = document.getElementById("notifyWebhookInput");
-  if (barkInput && document.activeElement !== barkInput) {
+  if (barkInput && (force || document.activeElement !== barkInput)) {
     barkInput.value = "";
     barkInput.placeholder = notify.bark_configured ? "已保存，输入新地址可替换" : "https://api.day.app/你的Key/";
   }
-  if (webhookInput && document.activeElement !== webhookInput) {
+  if (webhookInput && (force || document.activeElement !== webhookInput)) {
     webhookInput.value = "";
     webhookInput.placeholder = notify.webhook_configured ? "已保存，输入新地址可替换" : "https://…（可选）";
   }
@@ -363,6 +378,7 @@ async function saveNotifications() {
     if (!response.ok) throw new Error(await responseErrorMessage(response, "保存通知设置失败"));
     const data = await response.json();
     if (settingsData) settingsData.notifications = data.notifications;
+    settingsFormDirty = false;
     renderSettings(settingsData || { notifications: data.notifications });
     const feedback = document.getElementById("notificationFeedback");
     if (feedback) {
@@ -441,8 +457,12 @@ async function handleSettingsClick(event) {
       notifyComplete(`${label}已${enabled ? "启用" : "停用"}`);
       const { fetchDashboard } = await import("./dashboard.js");
       await fetchDashboard().catch(() => {});
-      const { fetchBrowserProfiles } = await import("./browser_profiles.js");
+      const { fetchBrowserProfiles, loginGuideState, renderLoginGuideBanner } = await import("./browser_profiles.js");
+      if (!enabled && loginGuideState.awaitingProvider === name) loginGuideState.awaitingProvider = "";
       await fetchBrowserProfiles().catch(() => {});
+      renderLoginGuideBanner();
+      const { syncProviderCapabilities } = await import("./route_form.js");
+      syncProviderCapabilities();
     } finally {
       platformBtn.disabled = false;
     }
@@ -491,7 +511,8 @@ async function handleSettingsSubmit(event) {
       });
       if (!response.ok) throw new Error(await responseErrorMessage(response, "保存主密钥失败"));
       if (input) input.value = "";
-      await fetchSettings();
+      settingsFormDirty = false;
+      await fetchSettings(false, { force: true });
       notifyComplete("主密钥已保存");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
@@ -522,6 +543,7 @@ async function handleSettingsSubmit(event) {
       if (!response.ok) throw new Error(await responseErrorMessage(response, "保存飞猪 API 配置失败"));
       const data = await response.json();
       editingCredentialProvider = "";
+      settingsFormDirty = false;
       if (settingsData) settingsData.credentials = data.credentials;
       renderCredentials(data.credentials);
       notifyComplete("飞猪 API 配置已加密保存");
@@ -544,6 +566,7 @@ async function handleSettingsSubmit(event) {
       if (!response.ok) throw new Error(await responseErrorMessage(response, "保存凭据失败"));
       const data = await response.json();
       editingCredentialProvider = "";
+      settingsFormDirty = false;
       if (settingsData) settingsData.credentials = data.credentials;
       renderCredentials(data.credentials);
       notifyComplete("平台凭据已加密保存");

@@ -97,6 +97,7 @@ TAIL_DESTINATIONS: tuple[TailDestination, ...] = (
     TailDestination("SWA", "\u63ed\u9633", "domestic"),
     TailDestination("HKG", "\u9999\u6e2f", "special_region"),
     TailDestination("MFM", "\u6fb3\u95e8", "special_region"),
+    TailDestination("KWL", "桂林", "domestic"),
 )
 
 
@@ -168,6 +169,7 @@ AIRLINE_TAIL_DEFAULTS: dict[str, tuple[str, ...]] = {
 
 
 TAIL_CODE_TEXT: dict[str, tuple[str, ...]] = {
+    "KWL": ("桂林", "两江", "KWL"),
     "BJS": ("\u5317\u4eac", "\u9996\u90fd", "\u5927\u5174", "PEK", "PKX"),
     "PEK": ("\u5317\u4eac", "\u9996\u90fd", "PEK"),
     "PKX": ("\u5317\u4eac", "\u5927\u5174", "PKX"),

@@ -524,7 +524,7 @@ def tail_attempt_diagnostic(attempt: dict[str, Any]) -> dict[str, str]:
     if phase == "negative_cache":
         return {"code": "negative_cache", "label": "近期无结果缓存", "severity": "low"}
     if phase == "route_absent":
-        return {"code": "route_absent", "label": "确认无航班", "severity": "medium"}
+        return {"code": "route_absent", "label": "本次未发现联程（可重试）", "severity": "medium"}
     if phase == "no_via_transfer":
         return {"code": "no_via_transfer", "label": "有航班但不经过中转点", "severity": "medium"}
     if phase == "parse_incomplete":

@@ -246,9 +246,9 @@ async def run(output: Path):
             await page.locator("#tailLoadMoreBtn").click()
             await page.wait_for_function("document.querySelectorAll('.tail-result-card').length === 240")
             assert await page.locator("#tailLoadMoreBtn").is_hidden()
-            await page.locator("#tailResultFilterSummary").click()
-            await page.locator("#tailResultProviderFilter").select_option("feizhu")
+            await page.locator("#tailProviderQuickFilter [data-tail-provider='feizhu']").click()
             assert await page.locator(".tail-result-card").count() == 80
+            await page.locator("#tailResultFilterSummary").click()
             await page.locator("#tailClearFiltersBtn").click()
             assert await page.locator(".tail-result-card").count() == 240
             for mode in ["time", "confidence", "price"] * 3:

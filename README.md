@@ -43,15 +43,15 @@
 - 查询结果写入本地 SQLite，并生成 CSV 和 Markdown 报告。
 - 凭证、`.env`、浏览器 profile 和登录状态只保存在本机；POSIX 下运行目录尽量为 `0700`、敏感文件为 `0600`，既有状态文件和 FlyClaw local config 加载时也会迁移权限。
 - 报价入库前统一核对实际机场、日期、舱位、中转和 provider 能力；无法确认的实验报价会失败关闭。
-- 完整网络响应正文不写入 SQLite；CLI/甩尾/浏览器路径的持久化 URL 会去掉 query/fragment 并清理 token-like path，日志、`/api/log`、dashboard、内存 job、queue、attempt 和 CSV 会脱敏；普通查询/甩尾诊断的完整页面截图/HTML、trace 只有显式设置 `FLIGHT_TRACKER_CAPTURE_DEBUG_PAGES=true` 才保存（显式 inspect/probe 命令另有各自开关）。
+- 完整网络响应正文不写入 SQLite；CLI/甩尾/浏览器路径的持久化 URL 仅保留白名单业务 query（如出发日期 `ddate`）并去除 fragment、token 等敏感参数及 token-like path，日志、`/api/log`、dashboard、内存 job、queue、attempt 和 CSV 会脱敏；普通查询/甩尾诊断的完整页面截图/HTML、trace 只有显式设置 `FLIGHT_TRACKER_CAPTURE_DEBUG_PAGES=true` 才保存（显式 inspect/probe 命令另有各自开关）。
 - 路线组的原始机场、provider、航司和 segment 集合在规范化前限制规模；配置写入使用跨进程锁，检测到其他进程已更新时返回冲突而不是覆盖。
 - 甩尾查询先过滤再选优，按完整购票行程平铺展示方案卡（买到尾段城市、只坐航段、出发日期徽标、乘坐/不坐航段与各平台独立报价）；单条「重新查此行程」原地复核并原位更新价格，不切换当前任务。
 - 甩尾可一次并行查询携程和飞猪，分别展示平台状态，并统一查看、按平台筛选结果。
 - 支持断点继续、刷新已发现报价、单行程复核与城市/时间/结果数预算。
 - 支持把当前甩尾条件保存为每天、每 2 天或每周定时查询；服务运行时自动执行，日期过期自动停用。
 - 甩尾仅查询 A→C 联程（只坐 A→B），不查询直飞基准或计算直飞差价；结果按完整购票行程平铺展示各平台独立报价、采集时效与含税/人数口径。
-- 「设置」页可开关各查询平台、配置飞猪 FlyAI API Key（主密钥加密存储）、降价通知（Bark/Webhook/macOS）与 macOS 开机自启。
-- 「航线配置」与「查询任务」对出发日期已过的航线提供「已过期」筛选与一键顺延至未来指定天数出发。
+- 「设置」页可开关各查询平台、配置飞猪 FlyAI API Key（主密钥加密存储）、降价通知（Bark/Webhook/macOS）与 macOS 开机自启。临时停用平台时，已含该平台的存量航线编辑默认保留该勾选（标「已停用 / 保留中」，取消勾选才移除），航线卡与任务摘要明示停用影响。
+- 「航线配置」与「查询任务」对出发日期已过的航线提供「已过期」筛选与一键顺延至未来指定天数出发；航线改期后旧日期快照标为「待查新日期 / 改期前参考」，不计入当前最低价、目标价达标或降价统计。
 
 甩尾执行模式、数据迁移和测试说明见 [docs/TAIL_DISCOVERY.md](docs/TAIL_DISCOVERY.md)。
 新版甩尾工作区、任务结果隔离、断线恢复与 UI 测试见 [docs/TAIL_UI_WORKSPACE.md](docs/TAIL_UI_WORKSPACE.md)。

@@ -51,9 +51,15 @@ def build_dashboard_payload(
             previous = previous_by_pair.get(key) if key in latest_by_pair else (
                 previous_by_pair.get(fallback_key) if fallback_key != key else None
             )
+            expected_date = str(route.departure_date or "")
             last_error = route_errors.get((provider_name, route.route_key))
             display_latest = None if last_error else latest
             display_previous = None if last_error else previous
+            # Keep rebind history intact, but flag snapshots belonging to a prior departure date.
+            date_snapshot_mismatch = bool(
+                display_latest and display_latest.get("departure_date")
+                and str(display_latest.get("departure_date")) != expected_date
+            )
             raw_payload = parse_json_field(display_latest.get("raw_payload")) if display_latest else {}
             best_offer = raw_payload.get("best_offer", {}) if isinstance(raw_payload, dict) else {}
             offer_summary = extract_offer_summary(best_offer.get("row_text"))
@@ -99,14 +105,15 @@ def build_dashboard_payload(
                     "preferred_airlines": route.preferred_airlines or [],
                     "latest_price": display_latest["price"] if display_latest else None,
                     "previous_price": display_previous["price"] if display_previous else None,
-                    "latest_price_delta_amount": price_delta_amount(display_latest, display_previous),
-                    "latest_price_delta_direction": price_delta_direction(display_latest, display_previous),
+                    "latest_price_delta_amount": None if date_snapshot_mismatch else price_delta_amount(display_latest, display_previous),
+                    "latest_price_delta_direction": None if date_snapshot_mismatch else price_delta_direction(display_latest, display_previous),
                     "stale_latest_price": latest["price"] if last_error and latest else None,
                     "currency": task_currency or config.default_currency,
                     "last_query_time": display_latest["observed_at"] if display_latest else None,
                     "last_saved_time": display_latest["scraped_at"] if display_latest else None,
                     "last_error": last_error,
-                    "status": build_task_status(display_latest, route.auto_query_enabled, last_error, expired),
+                    "status": "idle" if date_snapshot_mismatch else build_task_status(display_latest, route.auto_query_enabled, last_error, expired),
+                    "date_snapshot_mismatch": date_snapshot_mismatch,
                     "is_expired": expired,
                     "lowest_departure_time": best_offer.get("departure_time"),
                     "lowest_flight_no": extract_flight_number(best_offer.get("row_text")),
@@ -126,7 +133,8 @@ def build_dashboard_payload(
                     "target_currency": target_currency,
                     "target_currency_mismatch": bool(target_price is not None and not target_currency_matches),
                     "target_price_hit": bool(
-                        target_price is not None
+                        not date_snapshot_mismatch
+                        and target_price is not None
                         and target_currency_matches
                         and last_error is None
                         and display_latest is not None

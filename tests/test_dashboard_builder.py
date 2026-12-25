@@ -305,6 +305,38 @@ class DashboardBuilderTests(unittest.TestCase):
         self.assertNotIn("SEGMENT_SECRET", serialized)
         self.assertNotIn("RUN_SECRET", serialized)
 
+    def test_edited_route_date_marks_rebound_snapshot_as_prior_reference_not_queried(self) -> None:
+        route = RouteQuery(
+            origin="PEK", destination="SHA", departure_date="2099-02-03",
+            providers=["ctrip"], target_price=700,
+        )
+        config = SimpleNamespace(
+            routes=[route],
+            providers={"ctrip": SimpleNamespace(enabled=True)},
+            default_currency="CNY", timezone="Asia/Shanghai",
+        )
+        older = {
+            "provider": "ctrip", "route_key": route.route_key, "departure_date": "2099-01-01",
+            "price": 700, "currency": "CNY", "observed_at": "2026-05-15T10:00:00",
+            "scraped_at": "2026-05-15T10:00:00", "raw_payload": {},
+        }
+        snapshot = {
+            "provider": "ctrip", "route_key": route.route_key, "departure_date": "2099-01-01",
+            "price": 640, "currency": "CNY", "observed_at": "2026-05-16T10:00:00",
+            "scraped_at": "2026-05-16T10:00:00", "raw_payload": {},
+        }
+        payload = build_dashboard_payload(
+            config=config, routes=[], snapshots=[older, snapshot], report_paths={},
+            last_run_summary={"errors": []}, auto_query_interval_hours=12, auto_query_min_gap_minutes=10,
+        )
+        task = payload["tasks"][0]
+        assert task["latest_price"] == 640
+        assert task["date_snapshot_mismatch"] is True
+        assert task["status"] == "idle"
+        assert task["target_price_hit"] is False
+        assert task["latest_price_delta_amount"] is None
+        assert task["latest_price_delta_direction"] is None
+
 
 if __name__ == "__main__":
     unittest.main()

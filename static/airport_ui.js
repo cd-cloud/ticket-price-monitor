@@ -52,9 +52,26 @@ export function airportShortLabel(code) {
 }
 
 export function airportSearchTokens(item) {
-  return [item.code, item.city, item.airport, item.pinyin, ...(item.aliases || [])]
+  const labelNoCode = airportInputDisplayText(item).replace(/\s*\([A-Za-z]{3}\)\s*$/, "");
+  const shortName = shortAirportName(item);
+  return [item.code, item.city, item.airport, item.pinyin, labelNoCode, `${item.city}${shortName}`, `${shortName}机场`, ...(item.aliases || [])]
     .filter(Boolean)
     .map((token) => String(token).toLowerCase());
+}
+
+function compactToken(value) {
+  return String(value || "").toLowerCase().replace(/\s+/g, "");
+}
+
+function airportResolveAliases(item) {
+  const shortName = shortAirportName(item);
+  const values = [
+    shortName, `${shortName}机场`, item.airport,
+    `${item.city}${shortName}`, `${item.city}${shortName}机场`, `${item.city}${item.airport}`,
+    ...(item.aliases || []),
+  ];
+  if (isCityWideAirport(item)) values.push(item.city, `${item.city}全部`, `${item.city}全部机场`);
+  return new Set(values.filter(Boolean).map(compactToken));
 }
 
 export const AIRPORT_PREFERRED_CODE_BY_CITY = {
@@ -64,14 +81,21 @@ export const AIRPORT_PREFERRED_CODE_BY_CITY = {
 };
 
 export function matchAirportSuggestions(keyword) {
-  const normalized = keyword.trim().toLowerCase();
+  const raw = String(keyword || "").trim();
+  const withoutCode = raw.replace(/\s*\([A-Za-z]{3}\)\s*$/, "").trim();
+  const normalized = (withoutCode || raw).toLowerCase();
   if (!normalized) return [];
+  const compactQuery = compactToken(normalized);
+  const matchesToken = (token) => {
+    const text = String(token).toLowerCase();
+    return text.includes(normalized) || (compactQuery && compactToken(text).includes(compactQuery));
+  };
   return AIRPORT_UI_SUGGESTIONS
     .map((item, index) => ({ item, index, tokens: airportSearchTokens(item) }))
-    .filter(({ item, tokens }) => item.code.toLowerCase() === normalized || tokens.some((token) => token.includes(normalized)))
+    .filter(({ item, tokens }) => item.code.toLowerCase() === normalized || tokens.some(matchesToken))
     .sort((left, right) => {
-      const leftExact = airportSearchTokens(left.item).some((token) => token === normalized) ? 0 : 1;
-      const rightExact = airportSearchTokens(right.item).some((token) => token === normalized) ? 0 : 1;
+      const leftExact = left.tokens.some((token) => token === normalized || compactToken(token) === compactQuery) ? 0 : 1;
+      const rightExact = right.tokens.some((token) => token === normalized || compactToken(token) === compactQuery) ? 0 : 1;
       if (leftExact !== rightExact) return leftExact - rightExact;
       const leftPreferred = AIRPORT_PREFERRED_CODE_BY_CITY[left.item.city] === left.item.code ? 0 : 1;
       const rightPreferred = AIRPORT_PREFERRED_CODE_BY_CITY[right.item.city] === right.item.code ? 0 : 1;
@@ -83,32 +107,56 @@ export function matchAirportSuggestions(keyword) {
 }
 
 export function resolveAirportEntry(value) {
-  const normalized = value.trim();
+  const normalized = String(value || "").trim();
   if (!normalized) return null;
-  const upper = normalized.toUpperCase();
-  const directCodeMatch = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === upper);
-  if (directCodeMatch) return directCodeMatch;
+  const exactLabel = AIRPORT_UI_SUGGESTIONS.find((item) =>
+    airportInputDisplayText(item) === normalized
+    || airportDisplayText(item) === normalized
+    || airportFullDisplayText(item) === normalized);
+  if (exactLabel) return exactLabel;
+  if (/^[A-Za-z]{3}$/.test(normalized)) {
+    const code = normalized.toUpperCase();
+    return AIRPORT_UI_SUGGESTIONS.find((item) => item.code === code && isCityWideAirport(item))
+      || AIRPORT_UI_SUGGESTIONS.find((item) => item.code === code) || null;
+  }
   const trailingCode = /[/,，、;]/.test(normalized)
     ? null
     : normalized.match(/\(([A-Za-z]{3})\)\s*$/);
   if (trailingCode) {
-    const codeEntry = AIRPORT_UI_SUGGESTIONS.find((item) => item.code === trailingCode[1].toUpperCase());
-    if (codeEntry) return codeEntry;
+    const code = trailingCode[1].toUpperCase();
+    const prefix = normalized.slice(0, trailingCode.index).replace(/\s+/g, "");
+    const candidates = AIRPORT_UI_SUGGESTIONS.filter((item) => item.code === code);
+    if (!candidates.length) return null;
+    if (!prefix) return candidates.find((item) => isCityWideAirport(item)) || candidates[0];
+    const compactPrefix = prefix.toLowerCase();
+    const byPrefix = candidates.find((item) => {
+      const labelNoCode = airportInputDisplayText(item).replace(/\s*\([A-Za-z]{3}\)\s*$/, "").replace(/\s+/g, "");
+      return labelNoCode.toLowerCase() === compactPrefix;
+    });
+    if (byPrefix) return byPrefix;
+    const byAlias = candidates.find((item) => airportResolveAliases(item).has(compactPrefix));
+    if (byAlias) return byAlias;
+    const cityMatches = candidates.filter((item) => String(item.city || "").toLowerCase() === compactPrefix);
+    return cityMatches.find((item) => isCityWideAirport(item)) || cityMatches[0] || null;
   }
   const lowered = normalized.toLowerCase();
+  const compactLowered = compactToken(lowered);
   return matchAirportSuggestions(lowered).find((item) =>
-    airportSearchTokens(item).some((token) => token === lowered)
+    airportSearchTokens(item).some((token) => token === lowered || compactToken(token) === compactLowered)
   ) || null;
 }
 
 export function resolveAirportCode(value) {
-  const normalized = value.trim();
+  const normalized = String(value || "").trim();
   if (!normalized) return "";
   const entry = resolveAirportEntry(normalized);
   if (entry) return entry.code;
-  const codeMatch = normalized.match(/\(([A-Za-z]{3})\)$/);
-  if (codeMatch) return codeMatch[1].toUpperCase();
-  return /^[A-Za-z]{3}$/.test(normalized) ? normalized.toUpperCase() : normalized.toUpperCase();
+  const codeMatch = !/[/,，、;]/.test(normalized) && normalized.match(/\(([A-Za-z]{3})\)\s*$/);
+  if (codeMatch) {
+    const prefix = normalized.slice(0, codeMatch.index).replace(/\s+/g, "");
+    return prefix ? "" : codeMatch[1].toUpperCase();
+  }
+  return /^[A-Za-z]{3}$/.test(normalized) ? normalized.toUpperCase() : "";
 }
 
 export const activeAirportFields = new Set();
@@ -129,6 +177,8 @@ export function bindGlobalAirportOutsideClick() {
   });
 }
 
+let airportFieldSequence = 0;
+
 export function ensureAirportField(input) {
   if (!input || input.dataset.airportEnhanced === "true") return;
   input.dataset.airportEnhanced = "true";
@@ -144,14 +194,38 @@ export function ensureAirportField(input) {
   meta.className = "airport-meta";
   shell.appendChild(meta);
 
+  const boxId = `airportSuggestions-${++airportFieldSequence}`;
   const suggestionBox = document.createElement("div");
+  suggestionBox.id = boxId;
   suggestionBox.className = "airport-suggestions";
   suggestionBox.hidden = true;
+  suggestionBox.setAttribute("role", "listbox");
   shell.appendChild(suggestionBox);
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", boxId);
+  input.setAttribute("aria-expanded", "false");
+
+  let currentSuggestions = [];
+  let activeIndex = -1;
+  let lastPointerSelect = 0;
+  let showUnresolvedMeta = false;
 
   const renderMeta = () => {
-    const entry = resolveAirportEntry(input.value);
-    meta.textContent = entry ? `已匹配：${airportDisplayText(entry)}` : "";
+    const raw = String(input.value || "").trim();
+    const entry = resolveAirportEntry(raw);
+    meta.classList.remove("is-unresolved", "is-code-only");
+    if (entry) {
+      meta.textContent = `已匹配：${airportDisplayText(entry)}`;
+    } else if (showUnresolvedMeta && /^[A-Za-z]{3}$/.test(raw)) {
+      meta.textContent = `未收录三字码 ${raw.toUpperCase()}，将按代码查询`;
+      meta.classList.add("is-code-only");
+    } else if (showUnresolvedMeta && raw) {
+      meta.textContent = "未识别该写法，请从下拉建议中选择或输入三字码";
+      meta.classList.add("is-unresolved");
+    } else {
+      meta.textContent = "";
+    }
   };
 
   const setSuggestionVisibility = (visible) => {
@@ -159,28 +233,45 @@ export function ensureAirportField(input) {
     suggestionBox.hidden = !visible;
     suggestionBox.setAttribute("aria-hidden", visible ? "false" : "true");
     suggestionBox.style.display = visible ? "grid" : "none";
+    input.setAttribute("aria-expanded", visible ? "true" : "false");
+    if (!visible) input.removeAttribute("aria-activedescendant");
   };
 
   const hideSuggestions = () => {
     setSuggestionVisibility(false);
     suggestionBox.innerHTML = "";
+    currentSuggestions = [];
+    activeIndex = -1;
   };
 
-  const applySelection = (entry) => {
+  const highlightOption = (index) => {
+    const options = Array.from(suggestionBox.querySelectorAll(".airport-suggestion"));
+    options.forEach((option, idx) => {
+      const active = idx === index;
+      option.classList.toggle("is-active", active);
+      option.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    const activeEl = options[index];
+    if (activeEl) {
+      input.setAttribute("aria-activedescendant", activeEl.id);
+      activeEl.scrollIntoView?.({ block: "nearest" });
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+  };
+
+  const applySelection = (entry, { focusInput = true } = {}) => {
     input.dataset.suggestionLockUntil = String(Date.now() + 400);
     input.dataset.suggestionSuppressed = "true";
     shell.classList.add("suggestions-locked");
     input.value = airportInputDisplayText(entry);
     renderMeta();
     hideSuggestions();
+    if (focusInput) input.focus({ preventScroll: true });
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    window.requestAnimationFrame(() => {
-      hideSuggestions();
-      input.blur();
-    });
   };
 
-  const renderSuggestions = () => {
+  const renderSuggestions = ({ preselectFirst = false } = {}) => {
     const lockUntil = Number(input.dataset.suggestionLockUntil || 0);
     const suppressed = input.dataset.suggestionSuppressed === "true";
     if (suppressed || Date.now() < lockUntil) {
@@ -195,11 +286,17 @@ export function ensureAirportField(input) {
       return;
     }
 
+    currentSuggestions = suggestions;
+    activeIndex = preselectFirst ? 0 : (activeIndex >= 0 && activeIndex < suggestions.length ? activeIndex : -1);
     suggestionBox.innerHTML = "";
-    suggestions.forEach((entry) => {
+    suggestions.forEach((entry, idx) => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "airport-suggestion";
+      button.tabIndex = -1;
+      button.id = `${boxId}-opt-${idx}`;
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", idx === activeIndex ? "true" : "false");
+      button.className = `airport-suggestion${idx === activeIndex ? " is-active" : ""}`;
       const main = document.createElement("span");
       main.className = "airport-suggestion-main";
       main.textContent = airportDisplayText(entry);
@@ -215,11 +312,18 @@ export function ensureAirportField(input) {
         event.stopPropagation();
         applySelection(entry);
       };
-      button.addEventListener("pointerdown", selectSuggestion);
-      button.addEventListener("click", selectSuggestion);
+      button.addEventListener("pointerdown", (event) => {
+        lastPointerSelect = Date.now();
+        selectSuggestion(event);
+      });
+      button.addEventListener("click", (event) => {
+        if (Date.now() - lastPointerSelect < 400) return;
+        selectSuggestion(event);
+      });
       suggestionBox.appendChild(button);
     });
     setSuggestionVisibility(true);
+    if (activeIndex >= 0) highlightOption(activeIndex);
     renderMeta();
   };
 
@@ -228,24 +332,63 @@ export function ensureAirportField(input) {
   });
   input.addEventListener("input", () => {
     input.dataset.suggestionSuppressed = "false";
+    input.dataset.suggestionLockUntil = "0";
     shell.classList.remove("suggestions-locked");
-    renderSuggestions();
+    showUnresolvedMeta = false;
+    activeIndex = -1;
+    renderSuggestions({ preselectFirst: true });
   });
   input.addEventListener("focus", () => {
-    if (input.dataset.suggestionSuppressed === "true") {
-      hideSuggestions();
-      return;
+    showUnresolvedMeta = false;
+    renderMeta();
+  });
+  input.addEventListener("keydown", (event) => {
+    const visible = !suggestionBox.hidden;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!visible || !currentSuggestions.length) {
+        input.dataset.suggestionSuppressed = "false";
+        input.dataset.suggestionLockUntil = "0";
+        activeIndex = event.key === "ArrowDown" ? 0 : -1;
+        renderSuggestions({ preselectFirst: event.key === "ArrowDown" });
+        if (activeIndex < 0 && currentSuggestions.length) {
+          activeIndex = currentSuggestions.length - 1;
+          highlightOption(activeIndex);
+        }
+        return;
+      }
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const len = currentSuggestions.length;
+      activeIndex = activeIndex < 0 ? (step > 0 ? 0 : len - 1) : (activeIndex + step + len) % len;
+      highlightOption(activeIndex);
+    } else if (event.key === "Enter") {
+      if (visible && activeIndex >= 0 && currentSuggestions[activeIndex]) {
+        event.preventDefault();
+        event.stopPropagation();
+        applySelection(currentSuggestions[activeIndex]);
+      } else if (visible) {
+        event.preventDefault();
+        hideSuggestions();
+      }
+    } else if (event.key === "Escape") {
+      if (visible) {
+        event.preventDefault();
+        event.stopPropagation();
+        input.dataset.suggestionSuppressed = "true";
+        hideSuggestions();
+      }
     }
-    renderSuggestions();
   });
   input.addEventListener("blur", () => {
     window.setTimeout(() => {
+      if (typeof document !== "undefined" && document.activeElement === input) return;
       const entry = resolveAirportEntry(input.value);
       if (entry) {
         input.value = airportInputDisplayText(entry);
       } else if (/^[A-Za-z]{3}$/.test(input.value.trim())) {
         input.value = input.value.trim().toUpperCase();
       }
+      showUnresolvedMeta = true;
       renderMeta();
       hideSuggestions();
     }, 120);

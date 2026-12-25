@@ -41,6 +41,7 @@ export const tailState = {
     activeTimer: null,
     pollSeq: 0,
     cooldownTimer: null,
+    switching: false,
     items: [],
     historyItems: [],
     selectedId: "",

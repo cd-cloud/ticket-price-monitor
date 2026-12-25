@@ -483,6 +483,21 @@ class TailRepositoryMixin:
             rows = conn.execute(sql, roots).fetchall()
         return {str(row["job_id"]): float(row["min_price"]) for row in rows if row["min_price"] is not None}
 
+    def fetch_tail_checkpoint_saved_counts(self, job_ids: list[str]) -> dict[str, int]:
+        roots = list(dict.fromkeys(str(item) for item in job_ids if item))
+        if not roots:
+            return {}
+        placeholders = ",".join("?" for _ in roots)
+        sql = f"""
+            SELECT c.job_id AS job_id, COUNT(DISTINCT CAST(j.value AS INTEGER)) AS n
+            FROM tail_candidate_checkpoints AS c, json_each(c.result_ids) AS j
+            WHERE c.job_id IN ({placeholders})
+            GROUP BY c.job_id
+        """
+        with self.connect() as conn:
+            rows = conn.execute(sql, roots).fetchall()
+        return {str(row["job_id"]): int(row["n"] or 0) for row in rows}
+
     def insert_tail_discovery_attempt(self, attempt: TailDiscoveryAttempt | dict[str, Any]) -> int:
         attempt = coerce_tail_attempt(attempt).to_record()
         with self.connect() as conn:

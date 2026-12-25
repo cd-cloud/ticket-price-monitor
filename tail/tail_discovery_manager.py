@@ -124,6 +124,7 @@ class TailDiscoveryManager:
         if payload.get("provider") == "both":
             return self._submit_batch(payload)
         request = normalize_tail_discovery_request(payload)
+        payload["candidates"] = list(request.candidates) if request.search_scope != "open" else []
         if not request.candidates and request.search_scope != "hybrid":
             raise ValueError("请选择至少一个有效的尾段目的地。")
         if request.provider not in self.config.providers or not self.config.providers[request.provider].enabled:
@@ -283,8 +284,17 @@ class TailDiscoveryManager:
                        source_result_id=result_id, max_candidates=1, target_results=0, max_price=None)
         return self.submit_tail_discovery(payload)
 
+    def _with_checkpoint_saved(self, job: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not job:
+            return job
+        roots = list(dict.fromkeys(self._tail_checkpoint_roots(job)))
+        counts = self.repository.fetch_tail_checkpoint_saved_counts(roots)
+        job["checkpoint_saved"] = sum(int(counts.get(root, 0)) for root in roots)
+        job["checkpoint_roots"] = roots
+        return job
+
     def tail_discovery_job(self, job_id: str) -> dict[str, Any]:
-        return self.job_manager.get(job_id)
+        return self._with_checkpoint_saved(self.job_manager.get(job_id))
 
     def cancel_tail_discovery_job(self, job_id: str) -> dict[str, Any]:
         return self.job_manager.cancel(job_id)
@@ -314,15 +324,11 @@ class TailDiscoveryManager:
         failed_codes = list(dict.fromkeys([code for code in failed_codes if code]))
         if not failed_codes:
             raise ValueError("No failed destinations found for this job.")
-        if payload.get("search_scope") == "hybrid":
-            return self.restart_job(job_id, "resume")
-        payload["candidates"] = failed_codes
-        payload["retry_of"] = job_id
-        payload.update(mode="explore", ignore_cache=True)
-        return self.submit_tail_discovery(payload)
+        # Reuse resume semantics: share original checkpoint root and query only unfinished/failed cities.
+        return self.restart_job(job_id, "resume")
 
     def latest_tail_discovery_job(self) -> dict[str, Any] | None:
-        return self.job_manager.latest()
+        return self._with_checkpoint_saved(self.job_manager.latest())
 
     def tail_discovery_jobs(self, limit: int = 20) -> list[dict[str, Any]]:
         jobs = self.job_manager.list_recent(limit=limit)
@@ -333,10 +339,15 @@ class TailDiscoveryManager:
             roots_by_job[str(job.get("job_id") or "")] = roots
             all_roots.extend(roots)
         prices = self.repository.fetch_tail_checkpoint_min_prices(all_roots)
+        counts = self.repository.fetch_tail_checkpoint_saved_counts(all_roots)
         for job in jobs:
-            values = [prices[root] for root in roots_by_job.get(str(job.get("job_id") or ""), []) if root in prices]
+            jid = str(job.get("job_id") or "")
+            unique_roots = list(dict.fromkeys(roots_by_job.get(jid, [])))
+            values = [prices[root] for root in unique_roots if root in prices]
             if values:
                 job["min_price"] = min(values)
+            job["checkpoint_saved"] = sum(int(counts.get(root, 0)) for root in unique_roots)
+            job["checkpoint_roots"] = unique_roots
         return jobs
 
     def _tail_checkpoint_roots(self, job: dict[str, Any]) -> list[str]:
