@@ -6519,6 +6519,33 @@ body[data-workspace="tail"] summary {
   background: rgba(255, 247, 237, 0.9);
 }
 
+.airchina-auto-continue-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.airchina-auto-continue-toggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: #0f766e;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .airchina-auto-continue-toggle {
+    flex: 1 1 100%;
+  }
+}
+
 .airchina-recovery-banner {
   scroll-margin-top: 96px;
   display: flex;

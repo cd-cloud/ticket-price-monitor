@@ -1769,6 +1769,12 @@ const airchinaRecoverySession = {
   finalizing: false,
   summaryTextHold: null,
   summaryTextHoldIsTimeout: false,
+  autoVerifyCleanCount: 0,
+  lastAutoVerifyProbeAt: 0,
+  autoVerifyInFlight: false,
+  autoVerifyHoldUntilChange: false,
+  autoTriggerNextContinue: false,
+  continueIsAuto: false,
   trackSeq: null,
   trackedRouteKeys: [],
   trackStartedAt: 0,
@@ -1900,6 +1906,7 @@ export function ensureAirchinaMonitorRecoveryBanner() {
       <p id="airchinaMonitorRecoveryText" class="airchina-recovery-text"></p>
     </div>
     <div class="airchina-recovery-actions">
+      <label class="airchina-auto-continue-toggle" title="人工在浏览器窗口完成验证后，自动检测并继续查询所有待恢复国航航线"><input type="checkbox" id="airchinaMonitorAutoContinueChk" checked /><span>过验证后自动继续</span><span id="airchinaAutoVerifyHint" class="muted"></span></label>
       <button type="button" class="secondary compact" id="airchinaMonitorContinueBtn" data-airchina-recovery-action="continue">我已完成验证，继续查询</button>
       <button type="button" class="ghost compact" id="airchinaMonitorContinueAllBtn" data-airchina-recovery-action="continue-all" hidden></button>
       <button type="button" class="ghost compact" id="airchinaMonitorReopenBtn" data-airchina-recovery-action="reopen">重新打开窗口</button>
@@ -1914,6 +1921,15 @@ export function ensureAirchinaMonitorRecoveryBanner() {
       handleAirchinaMonitorAction(btn.dataset.airchinaRecoveryAction || "", btn.dataset.key || "").catch((error) => {
         setAirchinaRecoveryText(chineseAirchinaErrorText(error, "国航恢复操作失败"));
       });
+    });
+  }
+  if (typeof banner.addEventListener === "function") {
+    banner.addEventListener("change", (event) => {
+      if (event.target && event.target.id === "airchinaMonitorAutoContinueChk") {
+        airchinaRecoverySession.autoVerifyCleanCount = 0;
+        airchinaRecoverySession.autoVerifyHoldUntilChange = false;
+        setAirchinaAutoVerifyHint("");
+      }
     });
   }
   if (tabs && typeof tabs.insertAdjacentElement === "function") {
@@ -2008,6 +2024,8 @@ export async function finalizeAirchinaContinueBatch(gen = airchinaRecoverySessio
 
     const tracked = Array.from(new Set((airchinaRecoverySession.trackedRouteKeys || []).map(String)));
     if (!tracked.length) {
+      if (airchinaRecoverySession.continueIsAuto) airchinaRecoverySession.autoVerifyHoldUntilChange = true;
+      airchinaRecoverySession.continueIsAuto = false;
       const statusMsg = airchinaRecoverySession.lastStatusMessage || "国航后台查询已结束，请核对任务列表结果。";
       airchinaRecoverySession.summaryTextHold = statusMsg;
       airchinaRecoverySession.summaryTextHoldIsTimeout = false;
@@ -2039,6 +2057,7 @@ export async function finalizeAirchinaContinueBatch(gen = airchinaRecoverySessio
       if (banner) banner.hidden = true;
       airchinaRecoverySession.active = false;
       airchinaRecoverySession.summaryTextHold = null;
+      airchinaRecoverySession.continueIsAuto = false;
       stopAirchinaRecoveryPolling();
       updateAirchinaRecoveryButtons();
       try { renderLoginGuideBanner(); } catch (_error) { /* ignore */ }
@@ -2054,6 +2073,8 @@ export async function finalizeAirchinaContinueBatch(gen = airchinaRecoverySessio
     const text = `已恢复 ${recoveredCount} 条，剩余 ${failedByKey.size} 条未恢复（原因：${reasonSummary || "待处理"}）`;
     airchinaRecoverySession.summaryTextHold = text;
     airchinaRecoverySession.summaryTextHoldIsTimeout = false;
+    if (airchinaRecoverySession.continueIsAuto) airchinaRecoverySession.autoVerifyHoldUntilChange = true;
+    airchinaRecoverySession.continueIsAuto = false;
     setAirchinaRecoveryText(text);
     updateAirchinaRecoveryButtons();
     try { notifyComplete("部分国航航线未恢复，请查看恢复横幅", { kind: "warning", durationMs: 4200 }); } catch (_error) { /* ignore */ }
@@ -2122,6 +2143,98 @@ async function applyAirchinaMonitorStatus(data, gen = airchinaRecoverySession.ge
     }
   }
   updateAirchinaRecoveryButtons();
+  maybeProbeAirchinaAutoContinue(gen);
+}
+
+function isAirchinaAutoContinueEnabled() {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return false;
+  try {
+    const chk = document.getElementById("airchinaMonitorAutoContinueChk");
+    return Boolean(chk && chk.checked);
+  } catch (_error) {
+    return false;
+  }
+}
+
+function setAirchinaAutoVerifyHint(text) {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  try {
+    const el = document.getElementById("airchinaAutoVerifyHint");
+    if (el) el.textContent = String(text || "");
+  } catch (_error) { /* ignore */ }
+}
+
+function maybeProbeAirchinaAutoContinue(gen) {
+  if (!airchinaRecoverySession.active || !isAirchinaRecoveryBannerOpen()) return;
+  if (!isAirchinaAutoContinueEnabled()) {
+    airchinaRecoverySession.autoVerifyCleanCount = 0;
+    setAirchinaAutoVerifyHint("");
+    return;
+  }
+  const state = String(airchinaRecoverySession.lastStatusState || "");
+  if (state !== "waiting_user" && state !== "ready") {
+    airchinaRecoverySession.autoVerifyCleanCount = 0;
+    setAirchinaAutoVerifyHint("");
+    return;
+  }
+  if (airchinaRecoverySession.continuing || airchinaRecoverySession.continuingRequest
+      || airchinaRecoverySession.preparing || airchinaRecoverySession.preparingSession
+      || airchinaRecoverySession.serverActive || airchinaRecoverySession.autoVerifyInFlight
+      || airchinaRecoverySession.finalizing || airchinaRecoverySession.autoTriggerNextContinue) {
+    return;
+  }
+  const now = Date.now();
+  if (now - Number(airchinaRecoverySession.lastAutoVerifyProbeAt || 0) < 2500) return;
+  airchinaRecoverySession.lastAutoVerifyProbeAt = now;
+  airchinaRecoverySession.autoVerifyInFlight = true;
+  callAirchinaMonitorEndpoint("/api/airchina/monitor-session/verify-probe", { method: "GET", timeoutMs: 12000 })
+    .then((data) => {
+      if (gen !== airchinaRecoverySession.gen || !isAirchinaRecoveryBannerOpen()) return;
+      if (!isAirchinaAutoContinueEnabled()) {
+        airchinaRecoverySession.autoVerifyCleanCount = 0;
+        setAirchinaAutoVerifyHint("");
+        return;
+      }
+      const keys = data && Array.isArray(data.pending_route_keys)
+        ? Array.from(new Set(data.pending_route_keys.map(String).filter(Boolean)))
+        : [];
+      if (data && data.cleared && keys.length && data.page_state === "query_page_unverified") {
+        if (airchinaRecoverySession.autoVerifyHoldUntilChange) {
+          airchinaRecoverySession.autoVerifyCleanCount = 0;
+          setAirchinaAutoVerifyHint("（上次自动恢复未完成，页面再次出现验证并解除后重试）");
+          return;
+        }
+        airchinaRecoverySession.autoVerifyCleanCount = Number(airchinaRecoverySession.autoVerifyCleanCount || 0) + 1;
+        if (airchinaRecoverySession.autoVerifyCleanCount >= 2) {
+          airchinaRecoverySession.autoVerifyCleanCount = 0;
+          setAirchinaAutoVerifyHint("");
+          airchinaRecoverySession.autoTriggerNextContinue = true;
+          handleAirchinaMonitorAction("continue", "", keys).catch((error) => {
+            airchinaRecoverySession.autoTriggerNextContinue = false;
+            if (airchinaRecoverySession.continueIsAuto) airchinaRecoverySession.autoVerifyHoldUntilChange = true;
+            setAirchinaRecoveryText(chineseAirchinaErrorText(error, "自动继续查询失败"));
+          });
+        } else {
+          setAirchinaAutoVerifyHint("（已检测到验证解除，复核中…）");
+        }
+      } else {
+        airchinaRecoverySession.autoVerifyCleanCount = 0;
+        if (data && data.cleared === false
+            && ["needs_verification", "blocked", "stale_results", "needs_notice_confirmation", "not_official_page"].includes(data.page_state)) {
+          airchinaRecoverySession.autoVerifyHoldUntilChange = false;
+        }
+        setAirchinaAutoVerifyHint("");
+      }
+    })
+    .catch(() => {
+      airchinaRecoverySession.autoVerifyCleanCount = 0;
+    })
+    .finally(() => {
+      airchinaRecoverySession.autoVerifyInFlight = false;
+      if (airchinaRecoverySession.active && isAirchinaRecoveryBannerOpen()) {
+        ensureAirchinaRecoveryTimer(1200);
+      }
+    });
 }
 
 function handleAirchinaStatusPollError(error) {
@@ -2162,13 +2275,15 @@ export async function pollAirchinaMonitorSessionStatus() {
   clearAirchinaRecoveryTimer();
   const gen = airchinaRecoverySession.gen;
   try {
-    if (!document.hidden) {
+    if (!document.hidden || airchinaRecoverySession.continuing) {
       const data = await callAirchinaMonitorEndpoint("/api/airchina/monitor-session/status", { method: "GET", timeoutMs: 8000 });
       if (gen === airchinaRecoverySession.gen) {
         airchinaRecoverySession.statusErrorSince = 0;
         airchinaRecoverySession.statusTimeoutNotified = false;
         await applyAirchinaMonitorStatus(data, gen);
       }
+    } else {
+      maybeProbeAirchinaAutoContinue(gen);
     }
   } catch (error) {
     if (gen === airchinaRecoverySession.gen && isAirchinaRecoveryBannerOpen()) {
@@ -2200,12 +2315,13 @@ export function syncAirchinaRecoveryAfterDashboard() {
     const stage = String(dashboardState.data?.run_feedback?.progress?.current_stage || dashboardState.data?.last_run?.current_stage || "").trim();
     setAirchinaRecoveryText(stage ? `正在后台继续查询… ${stage}` : "正在后台继续查询…");
     updateAirchinaRecoveryButtons();
-  } else if (airchinaRecoverySession.sawRunning && !airchinaRecoverySession.finalizing) {
-    Promise.resolve(finalizeAirchinaContinueBatch(airchinaRecoverySession.gen)).catch(() => {});
   }
+  // Completion is decided ONLY by authoritative /status active:false (true from before HTTP 200
+  // until _query_routes final summary/snapshots commit). dashboard's run_summary.running lags
+  // _airchina_monitor_query_active at batch start, so stale dashboard running:false must never finalize.
 }
 
-export async function handleAirchinaMonitorAction(action, routeKey = "") {
+export async function handleAirchinaMonitorAction(action, routeKey = "", explicitRouteKeys = null) {
   try {
     const kind = String(action || "").trim();
     if (kind === "dismiss" || kind === "close" || kind === "airchina-recover-dismiss") {
@@ -2219,6 +2335,11 @@ export async function handleAirchinaMonitorAction(action, routeKey = "") {
       airchinaRecoverySession.continuingRequest = false;
       airchinaRecoverySession.finalizing = false;
       airchinaRecoverySession.summaryTextHold = null;
+      airchinaRecoverySession.autoVerifyCleanCount = 0;
+      airchinaRecoverySession.autoVerifyHoldUntilChange = false;
+      airchinaRecoverySession.autoTriggerNextContinue = false;
+      airchinaRecoverySession.continueIsAuto = false;
+      setAirchinaAutoVerifyHint("");
       airchinaRecoverySession.trackSeq = null;
       airchinaRecoverySession.trackedRouteKeys = [];
       airchinaRecoverySession.statusErrorSince = 0;
@@ -2241,6 +2362,11 @@ export async function handleAirchinaMonitorAction(action, routeKey = "") {
       }
       airchinaRecoverySession.active = true;
       airchinaRecoverySession.summaryTextHold = null;
+      airchinaRecoverySession.autoVerifyCleanCount = 0;
+      airchinaRecoverySession.autoVerifyHoldUntilChange = false;
+      airchinaRecoverySession.autoTriggerNextContinue = false;
+      airchinaRecoverySession.continueIsAuto = false;
+      setAirchinaAutoVerifyHint("");
       refreshAirchinaProfilesCache();
       if (airchinaRecoverySession.continuing || airchinaRecoverySession.serverActive) {
         updateAirchinaRecoveryButtons();
@@ -2298,16 +2424,22 @@ export async function handleAirchinaMonitorAction(action, routeKey = "") {
       if (!banner) return null;
       banner.hidden = false;
       airchinaRecoverySession.active = true;
+      const isAutoContinue = Boolean(airchinaRecoverySession.autoTriggerNextContinue);
+      airchinaRecoverySession.autoTriggerNextContinue = false;
       airchinaRecoverySession.summaryTextHold = null;
+      airchinaRecoverySession.autoVerifyCleanCount = 0;
       if (airchinaRecoverySession.continuing || airchinaRecoverySession.serverActive || airchinaRecoverySession.continuingRequest) {
         updateAirchinaRecoveryButtons();
         startAirchinaRecoveryPolling();
         return null;
       }
+      if (!isAutoContinue) airchinaRecoverySession.autoVerifyHoldUntilChange = false;
       const isAll = kind === "continue-all" || kind === "airchina-recover-continue-all";
       const pendingKeys = pendingAirchinaIssueRouteKeys();
       let routeKeys = [];
-      if (isAll) {
+      if (Array.isArray(explicitRouteKeys) && explicitRouteKeys.length) {
+        routeKeys = Array.from(new Set(explicitRouteKeys.map(String).filter(Boolean)));
+      } else if (isAll) {
         routeKeys = pendingKeys.length ? pendingKeys : (airchinaRecoverySession.routeKey ? [airchinaRecoverySession.routeKey] : []);
       } else if (routeKey) {
         routeKeys = [String(routeKey)];
@@ -2330,6 +2462,7 @@ export async function handleAirchinaMonitorAction(action, routeKey = "") {
         try { notifyComplete(message, { kind: "warning", durationMs: 4000 }); } catch (_err) { /* ignore */ }
         return null;
       }
+      airchinaRecoverySession.continueIsAuto = isAutoContinue;
       const myGen = ++airchinaRecoverySession.gen;
       airchinaRecoverySession.continuingRequest = true;
       airchinaRecoverySession.finalizing = false;
@@ -2346,6 +2479,7 @@ export async function handleAirchinaMonitorAction(action, routeKey = "") {
         if (myGen !== airchinaRecoverySession.gen) return data;
         airchinaRecoverySession.continuingRequest = false;
         if (data && data.started === false) {
+          if (isAutoContinue) airchinaRecoverySession.autoVerifyHoldUntilChange = true;
           airchinaRecoverySession.continuing = false;
           const message = data.message || "国航重查未启动";
           setAirchinaRecoveryText(message);
@@ -2376,6 +2510,7 @@ export async function handleAirchinaMonitorAction(action, routeKey = "") {
       } catch (error) {
         if (myGen !== airchinaRecoverySession.gen) return null;
         airchinaRecoverySession.continuingRequest = false;
+        if (isAutoContinue) airchinaRecoverySession.autoVerifyHoldUntilChange = true;
         if (isAirchinaTimeoutOrAbort(error)) {
           if (isAirchinaRecoveryBannerOpen() && !airchinaRecoverySession.summaryTextHold) setAirchinaRecoveryText("请求超时，正在核对国航会话状态…");
           updateAirchinaRecoveryButtons();

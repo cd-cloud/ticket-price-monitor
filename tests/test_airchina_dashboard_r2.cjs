@@ -852,7 +852,7 @@ test('R2 P1-3: partial finalize sets summaryTextHold, survives >10s of generic s
   }
 });
 
-test('Contract §1: syncAirchinaRecoveryAfterDashboard fallback finalize when sawRunning and dashboard stops running; hidden tab skips fetch but keeps timer', async () => {
+test('Contract §1: /status.active is sole completion authority; stale dashboard running:false never finalizes early; hidden tab keeps timer', async () => {
   const clock = makeVirtualClock();
   const origNow = Date.now;
   Date.now = clock.now;
@@ -862,6 +862,7 @@ test('Contract §1: syncAirchinaRecoveryAfterDashboard fallback finalize when sa
   let statusCalls = 0;
   let backendRunning = false;
   let dashboardRunning = false;
+  let runSeq = 8;
 
   const { ctx, cleanup, dom } = await makeRecoveryHarness({
     clock, tasks, toasts: [],
@@ -872,12 +873,13 @@ test('Contract §1: syncAirchinaRecoveryAfterDashboard fallback finalize when sa
         return clock.after(statusDelayMs, () => ({
           state: backendRunning ? 'running' : 'waiting_user',
           active: backendRunning,
-          run_seq: backendRunning ? 9 : 8,
+          run_seq: runSeq,
           message: backendRunning ? '国航：正在查询' : '窗口可验证',
         }));
       }
       if (url.endsWith('/continue')) {
         backendRunning = true;
+        runSeq = 9;
         return clock.after(5, { started: true, route_keys: [keyA], run_seq: 9 });
       }
       if (url === '/api/dashboard') {
@@ -896,8 +898,21 @@ test('Contract §1: syncAirchinaRecoveryAfterDashboard fallback finalize when sa
     await clock.settle(ctx.handleAirchinaMonitorAction('continue'));
     assert.equal(ctx.airchinaRecoverySnapshot().continuing, true);
     assert.equal(ctx.airchinaRecoverySnapshot().sawRunning, true, 'immediate status poll already saw running=true');
-    statusDelayMs = 30000; // subsequent /status calls hang so fallback must come from dashboard sync
+    statusDelayMs = 30000; // subsequent /status calls hang: run is still active on backend
 
+    // Startup-window race: concurrent dashboard fetch returns stale run_summary.running=false
+    // even though monitor active=true already started. Must NEVER finalize from stale dashboard.
+    dashboardRunning = false;
+    ctx.renderDashboard({
+      tasks, routes: [], provider_options: ['airchina'], cabin_options: ['economy'], snapshots: [],
+      last_run: { running: false }, run_feedback: { progress: { running: false, current_stage: '' } },
+    });
+    ctx.syncAirchinaRecoveryAfterDashboard();
+    await clock.advance(200);
+    assert.equal(ctx.airchinaRecoverySnapshot().continuing, true, 'stale dashboard running:false must never finalize an active batch early');
+    assert.equal(dom.registry.get('airchinaMonitorRecoveryBanner').hidden, false);
+
+    // Running dashboard updates stage text only.
     dashboardRunning = true;
     ctx.renderDashboard({
       tasks, routes: [], provider_options: ['airchina'], cabin_options: ['economy'], snapshots: [],
@@ -905,16 +920,14 @@ test('Contract §1: syncAirchinaRecoveryAfterDashboard fallback finalize when sa
     });
     assert.equal(ctx.airchinaRecoverySnapshot().sawRunning, true);
 
+    // Once authoritative /status reports active:false after real finish, finalize succeeds.
+    statusDelayMs = 5;
     tasks = [baseAirchinaTask({ route_key: keyA, status: 'ok', last_error: null, last_error_at: null, error_kind: '', recovery_mode: '', latest_price: 470 })];
     backendRunning = false;
     dashboardRunning = false;
-    ctx.renderDashboard({
-      tasks, routes: [], provider_options: ['airchina'], cabin_options: ['economy'], snapshots: [],
-      last_run: { running: false }, run_feedback: { progress: { running: false, current_stage: '' } },
-    });
-    await clock.advance(100);
+    await clock.advance(32000);
     const snap = ctx.airchinaRecoverySnapshot();
-    assert.equal(snap.continuing, false, 'dashboard non-running fallback finalized batch without waiting 30s status');
+    assert.equal(snap.continuing, false, 'authoritative /status active:false finalizes completed batch');
     assert.equal(dom.registry.get('airchinaMonitorRecoveryBanner').hidden, true);
 
     // document.hidden: timer chain continues but skips /status HTTP requests.
@@ -1868,4 +1881,343 @@ test('Item 10: renderTaskGroupRow renders recover button in action stack when ex
   } finally {
     cleanup();
   }
+});
+
+// ============================================================================
+// Group J: Auto-continue after human passes verification in Chrome window
+// ============================================================================
+
+function makeAutoVerifyFetch({ clock, keyA, keyB, getCleared, state }) {
+  return (url, options = {}) => {
+    if (url.endsWith('/prepare')) {
+      return clock.after(10, { started: true, state: 'waiting_user', active: false, run_seq: state.monitor.run_seq, message: '窗口等待验证' });
+    }
+    if (url.endsWith('/status')) {
+      return clock.after(5, { ...state.monitor });
+    }
+    if (url.endsWith('/verify-probe')) {
+      state.probeCalls += 1;
+      const v = getCleared();
+      const isC = typeof v === 'object' ? Boolean(v.cleared) : Boolean(v);
+      const ps = typeof v === 'object' ? (v.page_state || (isC ? 'query_page_unverified' : 'needs_verification')) : (isC ? 'query_page_unverified' : 'needs_verification');
+      return clock.after(10, {
+        cleared: isC,
+        page_state: ps,
+        pending_route_keys: isC ? [keyA, keyB] : [],
+        message: isC ? '验证已通过' : '仍在验证页',
+      });
+    }
+    if (url.endsWith('/monitor-session/continue')) {
+      state.continueAttempts = (state.continueAttempts || 0) + 1;
+      if (state.rejectContinueStatus) {
+        const code = state.rejectContinueStatus;
+        return new Promise((resolve) => {
+          clock.fakeWindow.setTimeout(() => resolve(jsonResponse({ detail: '已有查询正在运行，请稍后重试' }, { ok: false, status: code })), 10);
+        });
+      }
+      const body = JSON.parse(options.body || '{}');
+      state.continueBodies.push(body.route_keys || []);
+      const runSeq = (state.monitor.run_seq || 0) + 1;
+      state.monitor = { state: 'running', active: true, run_seq: runSeq, message: '正在后台继续查询' };
+      clock.fakeWindow.setTimeout(() => {
+        state.monitor = {
+          state: state.keepUnrecovered ? 'waiting_user' : 'ready',
+          active: false, run_seq: runSeq,
+          message: state.keepUnrecovered ? '仍在验证' : '国航监控会话可用，可继续复用',
+        };
+        if (!state.keepUnrecovered) {
+          state.tasks = state.tasks.map((t) => (t.provider === 'airchina' ? { ...t, last_error: null, status: 'ok', error_kind: '', recovery_mode: '', latest_price: 700 } : t));
+        }
+      }, state.batchMs ?? 120);
+      return clock.after(15, { started: true, message: '已开始继续查询', route_keys: body.route_keys, run_seq: runSeq });
+    }
+    if (url === '/api/dashboard') {
+      return clock.after(5, {
+        tasks: state.tasks, routes: [], provider_options: ['airchina'], cabin_options: ['economy'], snapshots: [],
+        last_run: { running: state.monitor.active, current_stage: '' },
+        run_feedback: { progress: { running: state.monitor.active, current_stage: '', errors: [] }, changes: {} },
+      });
+    }
+    if (url === '/api/browser-profiles') return clock.after(5, { default_backend: 'chrome', providers: [] });
+    return clock.after(5, {});
+  };
+}
+
+test('auto-continue after verify: two clean probes >=2.5s apart trigger one continue for all pending keys and auto-hide banner', async () => {
+  const clock = makeVirtualClock();
+  const origNow = Date.now;
+  Date.now = clock.now;
+  const keyA = 'RK-AUTO-A';
+  const keyB = 'RK-AUTO-B';
+  const taskA = baseAirchinaTask({ route_key: keyA });
+  const taskB = baseAirchinaTask({ route_key: keyB });
+  const state = {
+    monitor: { state: 'waiting_user', active: false, run_seq: 0, message: '请在窗口完成验证' },
+    tasks: [taskA, taskB],
+    probeCalls: 0,
+    continueBodies: [],
+  };
+  let clearedNow = false;
+  const toasts = [];
+  const { ctx, cleanup, dom } = await makeRecoveryHarness({
+    clock, tasks: state.tasks, toasts,
+    extraSeedIds: ['airchinaMonitorAutoContinueChk', 'airchinaAutoVerifyHint'],
+    fetchHandler: makeAutoVerifyFetch({ clock, keyA, keyB, getCleared: () => clearedNow, state }),
+  });
+  try {
+    const banner = ctx.ensureAirchinaMonitorRecoveryBanner();
+    assert.ok(banner.innerHTML.includes('id="airchinaMonitorAutoContinueChk" checked'), 'auto-continue checkbox default checked in banner');
+    const chk = dom.registry.get('airchinaMonitorAutoContinueChk');
+    chk.checked = true;
+
+    await clock.settle(ctx.handleAirchinaMonitorAction('airchina-recover', keyA));
+    assert.equal(dom.registry.get('airchinaMonitorRecoveryBanner').hidden, false);
+
+    await clock.advance(6500);
+    assert.ok(state.probeCalls >= 1, 'probes run automatically while waiting_user');
+    assert.equal(state.continueBodies.length, 0, 'no continue while still on verification page');
+
+    clearedNow = true;
+    await clock.advance(9000);
+    assert.equal(state.continueBodies.length, 1, 'exactly one continue triggered after two clean probes');
+    assert.deepEqual(state.continueBodies[0], [keyA, keyB], 'uses backend probe pending_route_keys, not just clicked routeKey');
+    await clock.advance(3000);
+    assert.equal(dom.registry.get('airchinaMonitorRecoveryBanner').hidden, true, 'banner auto-hides after all recovered');
+    assert.equal(toasts.filter((t) => t.msg === '国航恢复查询已完成').length, 1, 'completion toast once');
+    assert.equal(ctx.airchinaRecoverySnapshot().continuing, false);
+
+    await clock.advance(8000);
+    assert.equal(state.continueBodies.length, 1, 'no duplicate continue after completion');
+  } finally {
+    Date.now = origNow;
+    cleanup();
+  }
+});
+
+test('auto-continue after verify: clean streak reset on dirty probe so transient pass never triggers continue', async () => {
+  const clock = makeVirtualClock();
+  const origNow = Date.now;
+  Date.now = clock.now;
+  const keyA = 'RK-AUTO-A';
+  const keyB = 'RK-AUTO-B';
+  const state = {
+    monitor: { state: 'waiting_user', active: false, run_seq: 0, message: '请在窗口完成验证' },
+    tasks: [baseAirchinaTask({ route_key: keyA }), baseAirchinaTask({ route_key: keyB })],
+    probeCalls: 0,
+    continueBodies: [],
+  };
+  let firstServed = false;
+  const { ctx, cleanup, dom } = await makeRecoveryHarness({
+    clock, tasks: state.tasks, toasts: [],
+    extraSeedIds: ['airchinaMonitorAutoContinueChk', 'airchinaAutoVerifyHint'],
+    fetchHandler: makeAutoVerifyFetch({
+      clock, keyA, keyB,
+      getCleared: () => {
+        if (!firstServed) { firstServed = true; return true; }
+        return false;
+      },
+      state,
+    }),
+  });
+  try {
+    dom.registry.get('airchinaMonitorAutoContinueChk').checked = true;
+    await clock.settle(ctx.handleAirchinaMonitorAction('airchina-recover', keyA));
+    await clock.advance(10000);
+    assert.ok(state.probeCalls >= 3, 'multiple probes ran');
+    assert.equal(state.continueBodies.length, 0, 'single transient clean sample never triggers continue');
+    assert.equal(ctx.airchinaRecoverySnapshot().autoVerifyCleanCount, 0);
+  } finally {
+    Date.now = origNow;
+    cleanup();
+  }
+
+});
+
+test('auto-continue after verify: unchecked toggle disables probing completely and re-checking resumes it', async () => {
+  const clock = makeVirtualClock();
+  const origNow = Date.now;
+  Date.now = clock.now;
+  const keyA = 'RK-AUTO-A';
+  const keyB = 'RK-AUTO-B';
+  const state = {
+    monitor: { state: 'waiting_user', active: false, run_seq: 0, message: '请在窗口完成验证' },
+    tasks: [baseAirchinaTask({ route_key: keyA }), baseAirchinaTask({ route_key: keyB })],
+    probeCalls: 0,
+    continueBodies: [],
+  };
+  const { ctx, cleanup, dom } = await makeRecoveryHarness({
+    clock, tasks: state.tasks, toasts: [],
+    extraSeedIds: ['airchinaMonitorAutoContinueChk', 'airchinaAutoVerifyHint'],
+    fetchHandler: makeAutoVerifyFetch({ clock, keyA, keyB, getCleared: () => true, state }),
+  });
+  try {
+    const actionPromise = ctx.handleAirchinaMonitorAction('airchina-recover', keyA);
+    await clock.flush();
+    const chk = dom.registry.get('airchinaMonitorAutoContinueChk');
+    chk.checked = false;
+    await clock.settle(actionPromise);
+    await clock.advance(8000);
+    assert.equal(state.probeCalls, 0, 'unchecked toggle never calls verify-probe');
+    assert.equal(state.continueBodies.length, 0);
+
+    chk.checked = true;
+    await clock.advance(9000);
+    assert.ok(state.probeCalls >= 2, 're-checking toggle resumes probing');
+    assert.equal(state.continueBodies.length, 1, 'auto continue fires after re-enabling');
+  } finally {
+    Date.now = origNow;
+    cleanup();
+  }
+});
+
+test('auto-continue circuit breaker: failed auto continue on unchanged clean page never loops; re-arms only after new challenge solved', async () => {
+  const clock = makeVirtualClock();
+  const origNow = Date.now;
+  Date.now = clock.now;
+  const keyA = 'RK-CB-A';
+  const keyB = 'RK-CB-B';
+  const state = {
+    monitor: { state: 'waiting_user', active: false, run_seq: 0, message: '请在窗口完成验证' },
+    tasks: [baseAirchinaTask({ route_key: keyA }), baseAirchinaTask({ route_key: keyB })],
+    probeCalls: 0, continueAttempts: 0, continueBodies: [],
+    keepUnrecovered: true,
+  };
+  let pageClean = true;
+  const toasts = [];
+  const { ctx, cleanup, dom } = await makeRecoveryHarness({
+    clock, tasks: state.tasks, toasts,
+    extraSeedIds: ['airchinaMonitorAutoContinueChk', 'airchinaAutoVerifyHint'],
+    fetchHandler: makeAutoVerifyFetch({
+      clock, keyA, keyB, state,
+      getCleared: () => pageClean ? true : { cleared: false, page_state: 'needs_verification' },
+    }),
+  });
+  try {
+    const openP = ctx.handleAirchinaMonitorAction('airchina-recover', keyA);
+    await clock.flush();
+    dom.registry.get('airchinaMonitorAutoContinueChk').checked = true;
+    await clock.settle(openP);
+    await clock.advance(35000);
+    assert.equal(state.continueAttempts, 1, `failed auto continue must fire at most once while page unchanged, got ${state.continueAttempts}`);
+    assert.equal(ctx.airchinaRecoverySnapshot().autoVerifyHoldUntilChange, true);
+    assert.ok(toasts.filter((t) => t.msg === '部分国航航线未恢复，请查看恢复横幅').length <= 1, 'no toast storm');
+
+    // Page returns to a new challenge -> hold clears but clean streak stays 0 until solved.
+    pageClean = false;
+    await clock.advance(8000);
+    assert.equal(state.continueAttempts, 1, 'still no auto continue while verification challenge displayed');
+    assert.equal(ctx.airchinaRecoverySnapshot().autoVerifyHoldUntilChange, false, 'hold released once new challenge observed');
+
+    // Human solves new challenge and this time recovery succeeds -> auto continues once more and finishes.
+    state.keepUnrecovered = false;
+    pageClean = true;
+    await clock.advance(12000);
+    assert.equal(state.continueAttempts, 2, 'second auto continue allowed after genuine new challenge -> solved');
+    assert.equal(dom.registry.get('airchinaMonitorRecoveryBanner').hidden, true, 'banner hides after successful second round');
+  } finally {
+    Date.now = origNow;
+    cleanup();
+  }
+});
+
+test('auto-continue circuit breaker: HTTP 409 continue rejection fires once in 30s and never spams toasts', async () => {
+  const clock = makeVirtualClock();
+  const origNow = Date.now;
+  Date.now = clock.now;
+  const keyA = 'RK-409-A';
+  const keyB = 'RK-409-B';
+  const state = {
+    monitor: { state: 'waiting_user', active: false, run_seq: 0, message: '请在窗口完成验证' },
+    tasks: [baseAirchinaTask({ route_key: keyA }), baseAirchinaTask({ route_key: keyB })],
+    probeCalls: 0, continueAttempts: 0, continueBodies: [],
+    rejectContinueStatus: 409,
+  };
+  const toasts = [];
+  const { ctx, cleanup, dom } = await makeRecoveryHarness({
+    clock, tasks: state.tasks, toasts,
+    extraSeedIds: ['airchinaMonitorAutoContinueChk', 'airchinaAutoVerifyHint'],
+    fetchHandler: makeAutoVerifyFetch({ clock, keyA, keyB, getCleared: () => true, state }),
+  });
+  try {
+    const openP = ctx.handleAirchinaMonitorAction('airchina-recover', keyA);
+    await clock.flush();
+    dom.registry.get('airchinaMonitorAutoContinueChk').checked = true;
+    await clock.settle(openP);
+    await clock.advance(30000);
+    assert.equal(state.continueAttempts, 1, `409 auto continue must not retry in a loop, got ${state.continueAttempts}`);
+    const warnCount = toasts.filter((t) => t.opts && t.opts.kind === 'warning').length;
+    assert.ok(warnCount <= 1, `409 rejection warning toast count must stay <=1, got ${warnCount}`);
+    assert.equal(ctx.airchinaRecoverySnapshot().autoVerifyHoldUntilChange, true);
+  } finally {
+    Date.now = origNow;
+    cleanup();
+  }
+});
+
+test('auto-continue dismiss resets clean count and hold flags', async () => {
+  const clock = makeVirtualClock();
+  const origNow = Date.now;
+  Date.now = clock.now;
+  const keyA = 'RK-D-A';
+  const keyB = 'RK-D-B';
+  const state = {
+    monitor: { state: 'waiting_user', active: false, run_seq: 0, message: '请在窗口完成验证' },
+    tasks: [baseAirchinaTask({ route_key: keyA }), baseAirchinaTask({ route_key: keyB })],
+    probeCalls: 0, continueAttempts: 0, continueBodies: [],
+    rejectContinueStatus: 409,
+  };
+  const { ctx, cleanup, dom } = await makeRecoveryHarness({
+    clock, tasks: state.tasks, toasts: [],
+    extraSeedIds: ['airchinaMonitorAutoContinueChk', 'airchinaAutoVerifyHint'],
+    fetchHandler: makeAutoVerifyFetch({ clock, keyA, keyB, getCleared: () => true, state }),
+  });
+  try {
+    const openP = ctx.handleAirchinaMonitorAction('airchina-recover', keyA);
+    await clock.flush();
+    dom.registry.get('airchinaMonitorAutoContinueChk').checked = true;
+    await clock.settle(openP);
+    await clock.advance(8000);
+    assert.equal(ctx.airchinaRecoverySnapshot().autoVerifyHoldUntilChange, true);
+    await clock.settle(ctx.handleAirchinaMonitorAction('dismiss'));
+    const snap = ctx.airchinaRecoverySnapshot();
+    assert.equal(snap.autoVerifyHoldUntilChange, false);
+    assert.equal(snap.autoVerifyCleanCount, 0);
+    assert.equal(snap.active, false);
+  } finally {
+    Date.now = origNow;
+    cleanup();
+  }
+});
+
+test('auto-continue runs and completes while web tab is hidden/covered during recovery', async () => {
+  const clock = makeVirtualClock();
+  const origNow = Date.now;
+  Date.now = clock.now;
+  const keyA = 'RK-HID-A';
+  const keyB = 'RK-HID-B';
+  const state = {
+    monitor: { state: 'waiting_user', active: false, run_seq: 0, message: '请在窗口完成验证' },
+    tasks: [baseAirchinaTask({ route_key: keyA }), baseAirchinaTask({ route_key: keyB })],
+    probeCalls: 0, continueAttempts: 0, continueBodies: [],
+  };
+  const { ctx, cleanup, dom } = await makeRecoveryHarness({
+    clock, tasks: state.tasks, toasts: [],
+    extraSeedIds: ['airchinaMonitorAutoContinueChk', 'airchinaAutoVerifyHint'],
+    fetchHandler: makeAutoVerifyFetch({ clock, keyA, keyB, getCleared: () => true, state }),
+  });
+  try {
+    await clock.settle(ctx.handleAirchinaMonitorAction('airchina-recover', keyA));
+    assert.equal(await documentIsHidden(dom), false);
+    dom.document.hidden = true;
+    await clock.advance(20000);
+    assert.ok(state.continueAttempts >= 1, 'auto continue fired even while web tab hidden');
+    assert.equal(dom.registry.get('airchinaMonitorRecoveryBanner').hidden, true, 'banner finalized and hidden while tab still hidden');
+    dom.document.hidden = false;
+  } finally {
+    dom.document.hidden = false;
+    Date.now = origNow;
+    cleanup();
+  }
+
+  async function documentIsHidden(d) { return Boolean(d.document.hidden); }
 });

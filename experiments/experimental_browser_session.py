@@ -77,6 +77,26 @@ class ExperimentalBrowserSession:
             if self._poisoned:
                 raise RuntimeError("实验浏览器清理结果不确定，请重启应用后再试。")
 
+    async def peek_page_text(self, *, timeout_ms=2000):
+        """Read-only peek of retained page text without lease, navigation, creation or disposal.
+
+        Never calls _dispose and never opens a browser: unavailable/in-use/closed/slow/error
+        all return {"available": False} with normal return (including task cancellation).
+        """
+        try:
+            if self._lock.locked() or self._poisoned or not self._record:
+                return {"available": False, "url": "", "text": ""}
+            record = self._record
+            lease = record.get("lease") if isinstance(record, dict) else None
+            page = lease.page if lease is not None else None
+            if page is None or page.is_closed():
+                return {"available": False, "url": "", "text": ""}
+            url = str(getattr(page, "url", "") or "")
+            text = await page.locator("body").inner_text(timeout=timeout_ms)
+            return {"available": True, "url": url, "text": str(text or "")}
+        except (Exception, asyncio.CancelledError):
+            return {"available": False, "url": "", "text": ""}
+
     async def snapshot(self):
         # Runs on the owner loop; do not wait for an active lease's lock.
         if self._poisoned:
