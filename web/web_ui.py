@@ -456,6 +456,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     async def airchina_monitor_session_status() -> dict:
         return await asyncio.to_thread(service.airchina_monitor_session_status)
 
+    @app.get("/api/airchina/monitor-session/verify-probe")
+    async def airchina_monitor_verify_probe() -> dict:
+        return await asyncio.to_thread(service.query_service.probe_airchina_monitor_verify_cleared)
+
     @app.post("/api/airchina/monitor-session/prepare", status_code=202)
     async def prepare_airchina_monitor_session(payload: dict | None = Body(default=None)) -> dict:
         body = payload or {}

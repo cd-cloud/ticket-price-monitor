@@ -149,6 +149,8 @@ async def run(output: Path) -> None:
     }
     monitor = {"state": "closed", "active": False, "run_seq": 0, "message": "国航监控会话尚未打开"}
     prepare_cfg = {"delay_s": 1.25, "async_preparing": True, "ready_polls": 2, "polls": 0, "instant_message": "国航窗口已就绪，请完成验证后点击继续查询"}
+    state["verify_probe"] = {"cleared": False, "keys": []}
+    state["on_continue_hook"] = None
     prepare_bodies = []
     continue_bodies = []
     status_log = []
@@ -263,6 +265,18 @@ async def run(output: Path) -> None:
                         await route.fulfill(status=200, json=payload)
                         return
 
+                    if path == "/api/airchina/monitor-session/verify-probe":
+                        vp = state["verify_probe"]
+                        is_clear = bool(vp.get("cleared"))
+                        keys = list(vp.get("keys") or [])
+                        await route.fulfill(status=200, json={
+                            "cleared": is_clear,
+                            "page_state": "query_page_unverified" if is_clear else "needs_verification",
+                            "message": "mock probe",
+                            "pending_route_keys": keys if is_clear else [],
+                        })
+                        return
+
                     if path == "/api/airchina/monitor-session/prepare":
                         assert request.method == "POST", request.method
                         body = json.loads(request.post_data or "{}")
@@ -295,6 +309,10 @@ async def run(output: Path) -> None:
                         monitor.update(state="running", active=True, message="国航：正在加载航班列表")
                         rm = state["run_mode"]
                         rm.update({"active": True, "allow_finish": False, "polls": 0, "stage": "国航：正在加载航班列表", "on_finish": None})
+                        if callable(state.get("on_continue_hook")):
+                            hook = state["on_continue_hook"]
+                            state["on_continue_hook"] = None
+                            hook()
                         await route.fulfill(status=200, json={
                             "started": True, "message": f"已开始继续查询 {len(keys)} 条国航航线",
                             "route_keys": keys, "run_seq": monitor["run_seq"],
@@ -555,6 +573,53 @@ async def run(output: Path) -> None:
                         await expect(row_b.locator('[data-task-action="airchina-recover"]')).to_be_visible()
                         await expect(row_a.locator('[data-task-action="airchina-recover"]')).to_have_count(0)
                         assert "国航恢复查询已完成" not in await page.locator("#completionToast").inner_text()
+
+                        # === Item 4b: auto-continue toggle OFF blocks, default ON auto-continues remaining B without web click ===
+                        auto_chk = page.locator("#airchinaMonitorAutoContinueChk")
+                        await expect(auto_chk).to_be_visible()
+                        assert await auto_chk.is_checked(), "auto-continue should default to checked"
+                        await auto_chk.uncheck()
+                        state["verify_probe"] = {"cleared": True, "keys": [key_b]}
+                        cb_before_off = len(continue_bodies)
+                        await page.wait_for_timeout(6500)
+                        assert len(continue_bodies) == cb_before_off, f"unchecked toggle must not auto-continue: {continue_bodies[-1:]}"
+                        await expect(banner).to_be_visible()
+                        await expect(row_b.locator('[data-task-action="airchina-recover"]')).to_be_visible()
+
+                        def finish_auto_b():
+                            recover_task(task_b, 470)
+                            state["verify_probe"]["cleared"] = False
+
+                        def setup_auto_b_finish():
+                            state["run_mode"]["on_finish"] = finish_auto_b
+                            state["run_mode"]["allow_finish"] = True
+                            state["run_mode"]["finish_message"] = "国航监控会话可用，可继续复用"
+
+                        state["on_continue_hook"] = setup_auto_b_finish
+                        await auto_chk.check()
+                        # Do NOT click #airchinaMonitorContinueBtn: auto-continue must fire by itself after 2 clean probes.
+                        t_wait_b = asyncio.get_event_loop().time()
+                        while len(continue_bodies) == cb_before_off and (asyncio.get_event_loop().time() - t_wait_b) < 15:
+                            await page.wait_for_timeout(150)
+                        assert len(continue_bodies) == cb_before_off + 1, f"auto continue did not fire once: {len(continue_bodies) - cb_before_off}"
+                        assert continue_bodies[-1] == {"route_keys": [key_b]}, continue_bodies[-1]
+                        await expect(banner).to_be_hidden(timeout=15000)
+                        await expect(page.locator("#completionToast")).to_contain_text("国航恢复查询已完成")
+                        await expect(row_b.locator('[data-task-action="airchina-recover"]')).to_have_count(0)
+                        assert state["verify_probe"]["cleared"] is False
+
+                        # Re-establish a stable waiting_user partial banner for downstream layout checks.
+                        task_b.update({
+                            "status": "error", "last_error": "国航安全验证未通过，需要人工在浏览器完成验证后重试",
+                            "error_kind": "verify", "recovery_mode": "verify_in_session",
+                        })
+                        state["verify_probe"] = {"cleared": False, "keys": [key_b]}
+                        prepare_cfg.update({"delay_s": 0, "async_preparing": False, "instant_message": "国航验证窗口仍在开启，可直接完成验证后点击继续"})
+                        await page.locator("#reloadBtn").click()
+                        await expect(row_b.locator('[data-task-action="airchina-recover"]')).to_be_visible()
+                        await row_b.locator('[data-task-action="airchina-recover"]').click()
+                        await expect(banner).to_be_visible()
+                        await expect(page.locator("#airchinaMonitorContinueBtn")).to_be_enabled()
 
                         # === Item 4: experiment -> route real click with flight_no and transfer direct_only ===
                         await page.locator('[data-workspace-tab="experiments"]').click()

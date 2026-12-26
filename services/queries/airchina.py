@@ -575,6 +575,147 @@ class AirChinaQueryMixin:
             "run_seq": run_seq,
         }
 
+    def _airchina_verify_probe_mutex(self) -> threading.Lock:
+        with self._monitor_lock():
+            lock = getattr(self, "_airchina_verify_probe_lock", None)
+            if lock is None:
+                lock = threading.Lock()
+                self._airchina_verify_probe_lock = lock
+            return lock
+
+    def _pending_airchina_verify_route_keys(self, config: AppConfig | None = None) -> list[str]:
+        try:
+            config = config or self.get_config()
+        except Exception:
+            config = None
+        if config is None:
+            return []
+        ac_cfg = (getattr(config, "providers", None) or {}).get("airchina")
+        if not (ac_cfg is not None and getattr(ac_cfg, "enabled", False)):
+            return []
+        routes_by_key = {route.route_key: route for route in (config.routes if config else [])}
+        summary_store = getattr(self, "summary_store", None)
+        summary = summary_store.get() if summary_store is not None else (getattr(self, "last_run_summary", {}) or {})
+        details = summary.get("route_error_details") if isinstance(summary, dict) else {}
+        keys: list[str] = []
+        for key, entry in (details.items() if isinstance(details, dict) else []):
+            if not str(key).startswith("airchina::") or not isinstance(entry, dict):
+                continue
+            if str(entry.get("recovery_mode") or "") != "verify_in_session":
+                continue
+            if str(entry.get("error_kind") or "") != "verify":
+                continue
+            rk = str(key)[len("airchina::"):]
+            route = routes_by_key.get(rk)
+            if route is None:
+                continue
+            providers = getattr(route, "providers", None) or []
+            if "airchina" not in providers:
+                continue
+            if rk not in keys:
+                keys.append(rk)
+        return keys
+
+    def probe_airchina_monitor_verify_cleared(self) -> dict[str, Any]:
+        """Read-only probe: did the human already pass verification in the monitor window?
+
+        Uses ExperimentalBrowserSession.peek_page_text (never pool.lease): never clicks,
+        navigates, opens, disposes or recreates the window even on key/revision changes.
+        """
+        with self._monitor_lock():
+            active = bool(getattr(self, "_airchina_monitor_query_active", False))
+            state = str(self._airchina_monitor_state.get("state") or "closed")
+        if active:
+            return {"cleared": False, "message": "国航后台查询正在运行中", "pending_route_keys": []}
+        if state not in {"waiting_user", "ready"}:
+            return {"cleared": False, "message": self._default_monitor_message(state), "pending_route_keys": []}
+
+        now = time.monotonic()
+        cached = getattr(self, "_airchina_verify_probe_cache", None)
+        if isinstance(cached, dict) and now - float(getattr(self, "_airchina_verify_probe_ts", 0.0) or 0.0) < 2.0:
+            return dict(cached)
+
+        lock = self._airchina_verify_probe_mutex()
+        if not lock.acquire(blocking=False):
+            return {"cleared": False, "message": "国航验证状态探测正在进行中", "pending_route_keys": self._pending_airchina_verify_route_keys()}
+        try:
+            now = time.monotonic()
+            cached = getattr(self, "_airchina_verify_probe_cache", None)
+            if isinstance(cached, dict) and now - float(getattr(self, "_airchina_verify_probe_ts", 0.0) or 0.0) < 2.0:
+                return dict(cached)
+            try:
+                runner = self._get_airchina_formal_session_runner()
+                if _on_runner_loop(runner):
+                    result = {
+                        "cleared": False,
+                        "message": "当前已在浏览器线程内，暂不执行同步探测",
+                        "pending_route_keys": self._pending_airchina_verify_route_keys(),
+                    }
+                else:
+                    result = runner.run(lambda pool: self._run_airchina_verify_probe(pool))
+                    if not isinstance(result, dict):
+                        raise RuntimeError("国航验证探测返回异常")
+            except (Exception, asyncio.CancelledError) as exc:
+                result = {
+                    "cleared": False,
+                    "message": f"国航验证状态暂时无法读取：{airchina_error_from_exception(exc) if not isinstance(exc, asyncio.CancelledError) else '读取被取消'}",
+                    "pending_route_keys": self._pending_airchina_verify_route_keys(),
+                }
+            with self._monitor_lock():
+                if not getattr(self, "_airchina_monitor_query_active", False):
+                    self._airchina_verify_probe_cache = dict(result)
+                    self._airchina_verify_probe_ts = time.monotonic()
+            return result
+        finally:
+            lock.release()
+
+    async def _run_airchina_verify_probe(self, pool) -> dict[str, Any]:
+        from providers.airchina.page import classify_page
+
+        pending_keys = self._pending_airchina_verify_route_keys()
+        config = self.get_config()
+        peek_fn = getattr(pool, "peek_page_text", None)
+        if (config.providers or {}).get("airchina") is None:
+            return {"cleared": False, "message": "配置缺少国航平台", "pending_route_keys": []}
+        if not pending_keys:
+            return {"cleared": False, "message": "无待自动恢复的国航安全验证航线", "pending_route_keys": []}
+        if not callable(peek_fn):
+            return {"cleared": False, "message": "当前会话服务不支持只读验证探测", "pending_route_keys": pending_keys}
+
+        peek = await peek_fn(timeout_ms=2000)
+        if not isinstance(peek, dict) or not peek.get("available"):
+            return {
+                "cleared": False,
+                "page_state": "unavailable",
+                "message": "国航窗口忙碌或页面暂不可读取，稍后自动重试",
+                "pending_route_keys": self._pending_airchina_verify_route_keys(config),
+            }
+        url = str(peek.get("url") or "")
+        text = str(peek.get("text") or "")
+        report = classify_page(url, text, url)
+        page_state = str(report.get("state") or "")
+        official = bool(report.get("official_host"))
+        pending_after = self._pending_airchina_verify_route_keys(config)
+        cleared = bool(official and page_state == "query_page_unverified" and pending_after)
+        if cleared:
+            message = "人工验证已通过，准备自动继续查询"
+        elif page_state in {"needs_verification", "blocked"}:
+            message = "仍在国航验证或访问限制页面，请在浏览器窗口继续完成验证"
+        elif page_state in {"needs_notice_confirmation", "stale_results"}:
+            message = "国航页面存在待确认提示或结果已过期，请先在浏览器窗口检查后手动继续"
+        elif not official:
+            message = "国航窗口尚未停留在官网页面，请继续完成验证"
+        elif not pending_after:
+            message = "无待自动恢复的国航安全验证航线"
+        else:
+            message = "国航页面尚未就绪，稍后自动重试"
+        return {
+            "cleared": cleared,
+            "page_state": page_state if official else "not_official_page",
+            "message": message,
+            "pending_route_keys": pending_after if cleared else [],
+        }
+
     def _coordinator_owner_label(self) -> str:
         try:
             owner = self.coordinator.active_owner()

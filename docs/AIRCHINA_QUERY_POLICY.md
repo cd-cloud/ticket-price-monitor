@@ -54,10 +54,29 @@
 - 进程异常退出后若遗留 running 标记，下次检查进入 interrupted 暂停，
   不把旧任务自动重新提交。正常取消等待浏览器清理后释放进程锁。
 
+## 人工过验证后的自动续查（不绕过验证码本身）
+
+滑块/点选等人机验证始终由用户本人在浏览器窗口中完成，程序不做图像识别、不模拟滑动轨迹、不接打码平台。
+为省去「滑完后还要切回网页再点一次继续」的操作，恢复横幅默认勾选「过验证后自动继续」（可取消勾选改回纯手动）：
+
+- `GET /api/airchina/monitor-session/verify-probe` 通过 `ExperimentalBrowserSession.peek_page_text` 做**非破坏只读探测**：
+  不进入 `lease`、不关闭或重建窗口、不打开新页、不导航页面，读取超时或任务取消也只返回未就绪而不触碰窗口
+  （因此档案页其它操作改变全局 `profile_state_revision` 也不会让正在验证的窗口被关掉）。服务端 2 秒缓存 + 非阻塞互斥防堆积。
+- 只有窗口仍在 `www.airchina.com.cn` 且页面状态严格为 `query_page_unverified`（不再出现安全验证/访问限制/过期提示/待确认弹窗）、
+  国航平台仍启用、且仍有 `error_kind=="verify"`（`recovery_mode=="verify_in_session"`）的待恢复航线时返回 `cleared:true`
+  与 `pending_route_keys`。登录失效、待确认提示、结果过期、限流保护仍交人工确认后手动继续，不被自动跳转导航冲掉登录页。
+- 前端最多每 2.5 秒探测一次，连续两次满足条件才自动调用既有 `/continue` 原地续读写入正式实时快照。
+  **防循环熔断**：若自动续查未能全部恢复（页面状态未再变化）或 `/continue` 被拒绝（400/409 等），进入
+  `autoVerifyHoldUntilChange` 保持态，停止继续自动发请求，直到探测到页面再次出现安全验证等非 clean 状态
+  （即人工开始新一轮验证）或用户手动操作/重新开关复选框才重新允许自动继续，绝不后台死循环或刷屏 toast。
+- 恢复横幅开启期间，即使工具网页标签页被切到后台或被验证窗口遮挡（`document.hidden`），自动探测与续查收尾仍继续运行；
+  监控恢复的「已结束」判定严格以后端 `/status` 的 `active: false` 为准（不用启动期滞后的 `run_summary.running` 提前收尾）。
+
 ## UI/API
 
 - `GET /api/experiments/airchina` 增加 `query_policy` 状态及累计计数。
 - `POST /api/experiments/airchina/policy/resume` 仅接受 `{"confirmed":true}`。
+- `GET /api/airchina/monitor-session/verify-probe` 返回 `{cleared, message, pending_route_keys}`（只读探测，见上节）。
 - `result.query_policy` 区分 live/cache/paused，缓存不伪造当次网络或会话诊断。
 - 累计 `browser_runs` 是流程准入次数，不是官网实际提交成功数。实际表单提交
   及页面导航仍需看原有 entry_evidence/network_diagnostics；缓存没有这些记录。
