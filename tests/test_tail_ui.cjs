@@ -1343,11 +1343,11 @@ test('completed jobs do not offer meaningless resume and failed jobs get targete
   loadFunctions(ctx,['renderTailJobProgress']);
   ctx.renderTailJobProgress({job_id:'done',status:'finished',progress:{saved:3}});
   assert.doesNotMatch(elements.tailJobSummary.innerHTML,/data-tail-action="resume"/);
-  assert.match(elements.tailJobSummary.innerHTML,/重新查价/);
+  assert.match(elements.tailJobSummary.innerHTML,/重查已命中/);
   assert.ok(elements.tailJobSummary.innerHTML.indexOf('<details') <
     elements.tailJobSummary.innerHTML.indexOf('data-tail-action="explore"'),
     'secondary completed-task operations are collapsed');
-  assert.match(elements.tailJobSummary.innerHTML,/重新查询此任务/);
+  assert.match(elements.tailJobSummary.innerHTML,/重新搜索/);
   ctx.renderTailJobProgress({job_id:'bad',status:'failed',progress:{failed:2}});
   assert.match(elements.tailJobSummary.innerHTML,/data-tail-action="retry-failed"/);
   assert.ok(elements.tailJobSummary.innerHTML.indexOf('data-tail-action="retry-failed"') <

@@ -95,7 +95,7 @@ export function renderTailOptionList(items, state = "") {
           <span class="tail-option-dest-label">买到</span><strong>${escapeHtml(tailPlaceLabel(destination))}</strong>
           <span class="tail-option-ride">只坐 ${escapeHtml(rideRoute)}</span>
           <span class="tail-option-date">${escapeHtml(first.departure_date || "日期未定")}</span>
-          <span class="tail-status ${valid && fresh ? "verified" : "review"}">${valid ? (fresh ? "航段已核对" : "较早检索") : "航段待核实"}</span>
+          <span class="tail-status ${!valid ? "review" : (fresh ? "verified" : "stale")}">${valid ? (fresh ? "航段已核对" : "较早检索") : "航段待核实"}</span>
         </div>
         ${featured.length > 1 ? `<span class="muted tail-option-platform-count">${featured.length} 个平台有报价</span>` : ""}
       </div>
@@ -270,16 +270,16 @@ export function renderTailResults(results) {
   const visible = prepareTailResults(results);
   renderTailSummary(visible, results);
   if (!visible.length) {
-    let title, message, action = "";
+    let title = "", message = "", action = "", loadingSkeleton = false;
     if (results.length) {
       title = "已有报价，但被列表筛选隐藏了";
       message = "调整上方平台、日期、价格或报价状态筛选即可，不需要重新搜索。";
       action = '<button type="button" class="ghost compact" data-tail-action="clear-filters">清除列表筛选</button>';
     } else if (tailState.results.view === "current" && !tailState.job.selectedId) {
       title = "先选择我要乘坐的行程";
-      message = "在上方填写出发地、抵达城市和日期开始查询，或切换到「历史方案」。";
+      message = "";
     } else if (!tailState.results.loaded) {
-      title = "正在读取已保存结果"; message = "这一步不会重新查询平台。";
+      loadingSkeleton = true;
     } else if (tailState.results.view === "current" && tailState.job.activeId === tailState.job.selectedId) {
       title = "正在查找，已完成的报价会逐步出现";
       message = tailState.connection.unknown ? "连接中断不代表任务已停止，正在重连。" : "你可以先查看任务进度，不必反复点击搜索。";
@@ -294,7 +294,12 @@ export function renderTailResults(results) {
         : "不代表没有航班。可查看上方任务原因，再决定重试或调整条件。";
       action = '<button type="button" class="ghost compact" data-tail-action="edit">查看查询条件</button>';
     }
-    replaceTailMarkup(container, `<div class="tail-empty-state"><strong>${title}</strong><span>${message}</span>${action}</div>`);
+    if (loadingSkeleton) {
+      const skCard = `<div class="tail-skeleton-card"><div class="tail-sk-head"><span class="sk-bar w-xs"></span><span class="sk-bar w-sm"></span><span class="sk-bar w-md"></span><span class="sk-pill-sm"></span></div><div class="tail-sk-legs"><span class="sk-bar w-lg"></span><span class="sk-bar w-md"></span></div><div class="tail-sk-quote"><span class="sk-price"></span><span class="sk-btn"></span></div><div class="tail-sk-foot"><span class="sk-bar w-xs"></span></div></div>`;
+      replaceTailMarkup(container, `<div class="tail-skeleton-list" aria-busy="true" aria-hidden="true">${skCard}${skCard}</div>`);
+    } else {
+      replaceTailMarkup(container, `<div class="tail-empty-state"><strong>${title}</strong>${message ? `<span>${message}</span>` : ""}${action}</div>`);
+    }
   } else {
     const trust = document.getElementById("tailTrustInput")?.value || "all";
     if (trust === "stale") {

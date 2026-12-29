@@ -15,20 +15,19 @@ export function ensureSettingsPanel() {
     <div class="panel-head">
       <div>
         <h2>设置</h2>
-        <p class="muted">管理降价通知、本机加密凭据与开机自启；密钥与密码只保存在这台电脑上。</p>
       </div>
-      <button id="settingsRefreshBtn" class="ghost" type="button">刷新状态</button>
+      <button id="settingsRefreshBtn" class="ghost" type="button">重新读取设置</button>
     </div>
     <div class="settings-grid">
       <section class="settings-card" aria-labelledby="settingsNotifyTitle">
         <div class="settings-card-head">
           <h3 id="settingsNotifyTitle">降价与达标通知</h3>
+        </div>
+        <form id="notifyForm" class="settings-form">
           <label class="inline-toggle">
             <input id="notifyEnabledInput" type="checkbox" />
             <span>启用通知</span>
           </label>
-        </div>
-        <div class="settings-form">
           <label>
             Bark 推送地址（iPhone）
             <input id="notifyBarkInput" type="url" placeholder="https://api.day.app/你的Key/" autocomplete="off" />
@@ -63,6 +62,16 @@ export function ensureSettingsPanel() {
             <button id="testNotificationBtn" class="ghost compact" type="button">发送测试通知</button>
           </div>
           <p id="notificationFeedback" class="settings-feedback" role="status" hidden></p>
+        </form>
+      </section>
+
+      <section class="settings-card" aria-labelledby="settingsPlatformToggleTitle">
+        <div class="settings-card-head">
+          <h3 id="settingsPlatformToggleTitle">查询平台启用</h3>
+        </div>
+        <p class="muted settings-card-note">开关立即生效 · 停用后不查价也不提示登录</p>
+        <div id="platformToggleList" class="platform-toggle-list">
+          <span class="platform-chip-skeleton" aria-hidden="true"></span><span class="platform-chip-skeleton" aria-hidden="true"></span><span class="platform-chip-skeleton" aria-hidden="true"></span><span class="platform-chip-skeleton" aria-hidden="true"></span>
         </div>
       </section>
 
@@ -71,38 +80,50 @@ export function ensureSettingsPanel() {
           <h3 id="settingsCredentialsTitle">平台凭据</h3>
           <span id="masterKeyBadge" class="status-badge idle">读取中</span>
         </div>
-        <div class="settings-platform-toggles-wrap">
-          <div class="settings-subhead"><span>查询平台启用</span><span class="muted">停用的平台不参与查价，也不提示登录</span></div>
-          <div id="platformToggleList" class="platform-toggle-list"></div>
+        <div id="masterKeyBlock" class="settings-master-key">
+          <div class="master-key-skeleton" aria-hidden="true"><span class="sk-label-bar"></span><div class="master-key-skeleton-row"><span class="sk-input-bar"></span><span class="sk-btn-bar"></span></div></div>
         </div>
-        <div id="masterKeyBlock" class="settings-master-key"></div>
-        <div id="credentialList" class="credential-list"></div>
+        <div id="credentialList" class="credential-list">
+          <div class="credential-row-skeleton" aria-hidden="true"><div class="credential-info"><span class="sk-line w-title"></span><span class="sk-line w-sub"></span></div><span class="row-chevron">›</span></div>
+          <div class="credential-row-skeleton" aria-hidden="true"><div class="credential-info"><span class="sk-line w-title"></span><span class="sk-line w-sub"></span></div><span class="row-chevron">›</span></div>
+        </div>
       </section>
 
       <section class="settings-card" aria-labelledby="settingsRuntimeTitle">
         <div class="settings-card-head">
-          <h3 id="settingsRuntimeTitle">开机自启与运行</h3>
+          <h3 id="settingsRuntimeTitle">运行与自启</h3>
           <span id="schedulerBadge" class="status-badge idle">调度器</span>
         </div>
         <div class="settings-form">
           <div class="settings-switch-row">
             <div>
-              <strong>开机自动启动控制台</strong>
+              <strong>开机自启</strong>
               <p id="autostartHint" class="muted">登录这台 Mac 后自动在后台启动本机服务（127.0.0.1:8765）。</p>
             </div>
             <button id="autostartSwitch" class="auto-switch" type="button" role="switch" aria-checked="false" aria-label="开机自动启动控制台">
               <span class="auto-switch-track" aria-hidden="true"><span class="auto-switch-thumb"></span></span>
-              <span class="auto-switch-label">开机自启</span>
+              <span class="auto-switch-label"></span>
             </button>
           </div>
-          <div id="runtimeInfoList" class="runtime-info-list"></div>
+          <details class="settings-secondary">
+            <summary>路径信息</summary>
+            <div id="runtimeInfoList" class="runtime-info-list"></div>
+          </details>
         </div>
       </section>
     </div>
   `;
   anchor.insertAdjacentElement("afterend", panel);
 
-  document.getElementById("settingsRefreshBtn")?.addEventListener("click", () => {
+  document.getElementById("settingsRefreshBtn")?.addEventListener("click", async () => {
+    if (notifyFormDirty || masterKeyFormDirty || credentialFormDirty || editingCredentialProvider) {
+      const ok = await confirmAction("有未保存的修改，重新读取将放弃这些修改。", { title: "放弃未保存修改", confirmText: "放弃修改" });
+      if (!ok) return;
+      editingCredentialProvider = "";
+      notifyFormDirty = false;
+      masterKeyFormDirty = false;
+      credentialFormDirty = false;
+    }
     fetchSettings(true).catch(() => {});
   });
   document.getElementById("saveNotificationsBtn")?.addEventListener("click", () => {
@@ -114,13 +135,29 @@ export function ensureSettingsPanel() {
   document.getElementById("autostartSwitch")?.addEventListener("click", () => {
     toggleAutostart().catch((error) => showSettingsError(error));
   });
-  panel.addEventListener("input", (event) => {
-    if (!event.target.closest("#platformToggleList")) settingsFormDirty = true;
-  });
-  panel.addEventListener("change", (event) => {
-    if (!event.target.closest("#platformToggleList")) settingsFormDirty = true;
-  });
+  const trackDirty = (event) => {
+    const target = event.target;
+    if (!target || target.closest?.("#platformToggleList")) return;
+    if (target.closest?.("#notifyForm")) notifyFormDirty = true;
+    else if (target.closest?.("#masterKeyForm")) masterKeyFormDirty = true;
+    else if (target.closest?.(".credential-edit-form")) credentialFormDirty = true;
+  };
+  panel.addEventListener("input", trackDirty);
+  panel.addEventListener("change", trackDirty);
   panel.addEventListener("click", (event) => handleSettingsClick(event).catch((error) => showSettingsError(error)));
+  panel.addEventListener("keydown", (event) => {
+    const row = event.target?.closest?.("[data-credential-open]");
+    if (row && event.target === row && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      openCredentialEditor(row.dataset.credentialOpen || "");
+      return;
+    }
+    const target = event.target;
+    if (event.key === "Enter" && target?.closest?.("#notifyForm") && target.tagName === "INPUT" && target.type !== "checkbox") {
+      event.preventDefault();
+      saveNotifications().catch((error) => showSettingsError(error));
+    }
+  });
   panel.addEventListener("submit", (event) => {
     event.preventDefault();
     handleSettingsSubmit(event).catch((error) => showSettingsError(error));
@@ -131,20 +168,49 @@ function showSettingsError(error) {
   notifyComplete(error?.message || "设置操作失败", { kind: "warning", durationMs: 4200 });
 }
 
-let settingsFormDirty = false;
+let notifyFormDirty = false;
+let masterKeyFormDirty = false;
+let credentialFormDirty = false;
+let notifySaving = false;
+
+function renderSettingsLoadError() {
+  const badge = document.getElementById("masterKeyBadge");
+  if (badge) {
+    badge.className = "status-badge warning";
+    badge.textContent = "读取失败";
+  }
+  const masterBlock = document.getElementById("masterKeyBlock");
+  if (masterBlock) masterBlock.innerHTML = '<p class="task-error-note">设置读取失败，请点击右上角「重新读取设置」重试。</p>';
+  const toggleList = document.getElementById("platformToggleList");
+  if (toggleList) toggleList.innerHTML = "";
+  const credentialList = document.getElementById("credentialList");
+  if (credentialList) credentialList.innerHTML = "";
+}
 
 export async function fetchSettings(announce = false, options = {}) {
   ensureSettingsPanel();
   const force = options?.force === true || announce;
-  const response = await fetchApi("/api/settings");
-  if (!response.ok) throw new Error(await responseErrorMessage(response, "读取设置失败"));
+  let response;
+  try {
+    response = await fetchApi("/api/settings");
+  } catch (error) {
+    if (!settingsData) renderSettingsLoadError();
+    throw error;
+  }
+  if (!response.ok) {
+    if (!settingsData) renderSettingsLoadError();
+    throw new Error(await responseErrorMessage(response, "读取设置失败"));
+  }
   settingsData = await response.json();
-  if (force || !settingsFormDirty) {
-    renderSettings(settingsData, { force });
-    if (force) settingsFormDirty = false;
-  } else {
-    renderPlatformToggles(settingsData.platforms || []);
-    renderRuntime(settingsData.runtime || {}, settingsData.autostart || {});
+  renderPlatformToggles(settingsData.platforms || []);
+  renderRuntime(settingsData.runtime || {}, settingsData.autostart || {});
+  if (force || !notifyFormDirty) renderNotificationInputs(settingsData.notifications || {}, true);
+  if (force || !masterKeyFormDirty) renderMasterKey(settingsData.master_key || {});
+  if (force || !credentialFormDirty) renderCredentials(settingsData.credentials || [], settingsData.platforms);
+  if (force) {
+    notifyFormDirty = false;
+    masterKeyFormDirty = false;
+    credentialFormDirty = false;
   }
   if (announce) notifyComplete("设置状态已刷新");
   return settingsData;
@@ -161,7 +227,14 @@ function renderEndpointStatus(el, configured, masked, provider) {
 }
 
 export function renderSettings(data, { force = false } = {}) {
-  const notify = data.notifications || {};
+  renderNotificationInputs(data.notifications || {}, force);
+  renderMasterKey(data.master_key || {});
+  renderPlatformToggles(data.platforms || []);
+  renderCredentials(data.credentials || [], data.platforms);
+  renderRuntime(data.runtime || {}, data.autostart || {});
+}
+
+function renderNotificationInputs(notify, force = false) {
   const enabledInput = document.getElementById("notifyEnabledInput");
   if (enabledInput) enabledInput.checked = Boolean(notify.enabled);
   const macosInput = document.getElementById("notifyMacosInput");
@@ -188,11 +261,6 @@ export function renderSettings(data, { force = false } = {}) {
   }
   renderEndpointStatus(document.getElementById("notifyBarkStatus"), notify.bark_configured, notify.bark_masked, "bark");
   renderEndpointStatus(document.getElementById("notifyWebhookStatus"), notify.webhook_configured, notify.webhook_masked, "webhook");
-
-  renderMasterKey(data.master_key || {});
-  renderPlatformToggles(data.platforms || []);
-  renderCredentials(data.credentials || [], data.platforms);
-  renderRuntime(data.runtime || {}, data.autostart || {});
 }
 
 function renderPlatformToggles(platforms) {
@@ -209,27 +277,32 @@ function renderMasterKey(masterKey) {
   const badge = document.getElementById("masterKeyBadge");
   const block = document.getElementById("masterKeyBlock");
   if (!badge || !block) return;
-  if (masterKey.configured && (masterKey.can_decrypt_credentials || !masterKey.credentials_file_exists)) {
+  const decryptable = masterKey.can_decrypt_credentials || !masterKey.credentials_file_exists;
+  if (masterKey.configured && decryptable) {
     badge.className = "status-badge ok";
     badge.textContent = "主密钥已配置";
     block.innerHTML = `
-      <p class="muted">主密钥保存在本机配置同目录 <code>.env</code>，平台密码均以此密钥加密存储。</p>
       <details class="settings-secondary">
         <summary>更换主密钥（自动重加密已有凭据）</summary>
-        <form id="masterKeyForm" class="settings-inline-form">
-          <input id="masterKeyInput" type="password" minlength="8" maxlength="128" placeholder="输入 8–128 位新主密钥" autocomplete="new-password" required />
-          <button class="ghost compact" type="submit">更新主密钥</button>
+        <form id="masterKeyForm">
+          <label class="settings-field-label" for="masterKeyInput">新主密钥（8–128 位）</label>
+          <div class="settings-inline-form">
+            <input id="masterKeyInput" type="password" minlength="8" maxlength="128" placeholder="输入新主密钥" autocomplete="new-password" required />
+            <button class="ghost compact" type="submit">更新主密钥</button>
+          </div>
         </form>
       </details>
     `;
   } else {
-    badge.className = "status-badge warning";
+    badge.className = masterKey.configured ? "status-badge error" : "status-badge warning";
     badge.textContent = masterKey.configured ? "主密钥无法解密旧凭据" : "未设置主密钥";
     block.innerHTML = `
-      <p class="muted">首次保存平台密码前，请先设置一个本机主密钥（8–128 位）。</p>
-      <form id="masterKeyForm" class="settings-inline-form">
-        <input id="masterKeyInput" type="password" minlength="8" maxlength="128" placeholder="设置 8–128 位本机主密钥" autocomplete="new-password" required />
-        <button class="primary compact" type="submit">保存主密钥</button>
+      <form id="masterKeyForm">
+        <label class="settings-field-label" for="masterKeyInput">本机主密钥（8–128 位）</label>
+        <div class="settings-inline-form">
+          <input id="masterKeyInput" type="password" minlength="8" maxlength="128" placeholder="输入主密钥" autocomplete="new-password" required />
+          <button class="primary compact" type="submit">保存主密钥</button>
+        </div>
       </form>
     `;
   }
@@ -243,13 +316,14 @@ function renderCredentials(credentials, platforms) {
   list.innerHTML = credentials.filter((item) => !disabledNames.has(item.provider)).map((item) => {
     const editing = editingCredentialProvider === item.provider;
     if (item.kind === "cli") {
+      const cliReady = Boolean(item.cli_installed ?? item.configured);
       return `
         <div class="credential-row">
           <div class="credential-info">
             <strong>${escapeHtml(item.label)}</strong>
             <span class="muted">${escapeHtml(item.detail || "")}</span>
           </div>
-          <span class="status-badge ${item.configured ? "ok" : "idle"}">${item.configured ? "已就绪" : "未安装"}</span>
+          <span class="status-badge ${cliReady ? "ok" : "warning"}">${cliReady ? "CLI 已就绪" : "CLI 未安装"}</span>
         </div>
       `;
     }
@@ -262,33 +336,43 @@ function renderCredentials(credentials, platforms) {
       const cliText = item.cli_installed
         ? `<span class="credential-cli-path" title="${escapeHtml(item.cli_command || "")}"><code>${escapeHtml(item.cli_command || "")}</code></span>`
         : `<span class="muted">可安装 @fly-ai/flyai-cli，或在下方指定可执行文件路径</span>`;
-      return `
-        <div class="credential-row">
-          <div class="credential-info">
-            <div class="credential-title-line">
-              <strong>${escapeHtml(item.label)}</strong>
-              <span class="status-badge ${item.cli_installed ? "ok" : "warning"}">${item.cli_installed ? "CLI 已就绪" : "CLI 未安装"}</span>
-            </div>
-            <span class="muted">${escapeHtml(keyText)}</span>
-            ${cliText}
+      const infoHtml = `
+        <div class="credential-info">
+          <div class="credential-title-line">
+            <strong>${escapeHtml(item.label)}</strong>
+            <span class="status-badge ${item.cli_installed ? "ok" : "warning"}">${item.cli_installed ? "CLI 已就绪" : "CLI 未安装"}</span>
           </div>
-          <div class="actions">
-            <button type="button" class="ghost compact" data-credential-action="edit" data-provider="${escapeHtml(item.provider)}">${item.configured ? "更新" : "填写 Key"}</button>
-            ${item.configured && item.source !== "env" ? `<button type="button" class="ghost compact danger subtle-action" data-credential-action="delete" data-provider="${escapeHtml(item.provider)}">删除</button>` : ""}
-          </div>
+          <span class="muted">${escapeHtml(keyText)}</span>
+          ${cliText}
         </div>
+      `;
+      const singleAction = !item.configured || item.source === "env";
+      const editLabel = item.configured ? `修改${item.label} API Key` : `配置${item.label} API Key`;
+      const rowHtml = !singleAction
+        ? `
+          <div class="credential-row">
+            ${infoHtml}
+            <div class="actions">
+              <button type="button" class="ghost compact" data-credential-action="edit" data-provider="${escapeHtml(item.provider)}">更新 API Key</button>
+              ${item.source !== "env" ? `<button type="button" class="ghost compact danger subtle-action" data-credential-action="delete" data-provider="${escapeHtml(item.provider)}">删除</button>` : ""}
+            </div>
+          </div>
+        `
+        : editing
+          ? `<div class="credential-row">${infoHtml}</div>`
+          : `<div class="credential-row credential-row-action" data-credential-open="${escapeHtml(item.provider)}" tabindex="0" role="button" aria-label="${escapeHtml(editLabel)}">${infoHtml}<span class="row-chevron" aria-hidden="true">›</span></div>`;
+      return `${rowHtml}
         ${editing ? `
           <form class="credential-edit-form" data-provider="${escapeHtml(item.provider)}" data-kind="api_key">
-            <input name="api_key" type="password" placeholder="${item.configured ? `已保存 ${escapeHtml(item.key_masked)}，输入新 Key 可替换` : "粘贴飞猪开放平台 FLYAI_API_KEY"}" maxlength="256" autocomplete="off" />
-            <input name="sign_secret" type="password" placeholder="${item.sign_secret_configured ? "签名密钥已保存，输入新值可替换（可选）" : "签名密钥 FLYAI_SIGN_SECRET（可选，一般留空）"}" maxlength="256" autocomplete="off" />
+            <label>API Key<input name="api_key" type="password" placeholder="${item.configured ? `已保存 ${escapeHtml(item.key_masked)}，输入新 Key 可替换` : "粘贴 FLYAI_API_KEY"}" maxlength="256" autocomplete="off" /></label>
+            <label>签名密钥（可选）<input name="sign_secret" type="password" placeholder="${item.sign_secret_configured ? "已保存，输入新值可替换" : "可选，一般留空"}" maxlength="256" autocomplete="off" /></label>
             <details class="settings-secondary">
               <summary>CLI 路径（${item.cli_installed ? "已自动识别" : "未识别，可手动指定"}）</summary>
-              <p class="muted">默认自动查找 flyai 命令；若未识别，可填写 flyai 可执行文件的完整路径。</p>
-              <input name="cli_path" type="text" value="${escapeHtml(item.cli_path || "")}" placeholder="例如 /usr/local/bin/flyai（留空自动查找）" maxlength="500" autocomplete="off" />
+              <label>CLI 路径<input name="cli_path" type="text" value="${escapeHtml(item.cli_path || "")}" placeholder="留空自动查找（或填 flyai 完整路径）" maxlength="500" autocomplete="off" /></label>
               <label class="inline-toggle settings-clear-toggle"><input type="checkbox" name="clear_cli_path" />清除自定义路径，恢复自动查找</label>
             </details>
             <div class="actions">
-              <button type="submit" class="primary compact">加密保存</button>
+              <button type="submit" class="primary compact">保存 API Key</button>
               <button type="button" class="ghost compact" data-credential-action="cancel">取消</button>
             </div>
           </form>
@@ -296,23 +380,34 @@ function renderCredentials(credentials, platforms) {
       `;
     }
     const sourceText = item.source === "env" ? "来自 .env 环境变量" : item.username_masked ? `账号 ${item.username_masked}` : "未保存账号密码";
-    return `
-      <div class="credential-row">
+    const infoHtml = `
         <div class="credential-info">
           <strong>${escapeHtml(item.label)}</strong>
           <span class="muted">${escapeHtml(sourceText)}</span>
         </div>
-        <div class="actions">
-          <button type="button" class="ghost compact" data-credential-action="edit" data-provider="${escapeHtml(item.provider)}">${item.configured ? "更新" : "填写"}</button>
-          ${item.configured && item.source !== "env" ? `<button type="button" class="ghost compact danger subtle-action" data-credential-action="delete" data-provider="${escapeHtml(item.provider)}">删除</button>` : ""}
+      `;
+    const singleAction = !item.configured || item.source === "env";
+    const editLabel = item.configured ? `修改${item.label}账号密码` : `填写${item.label}账号密码`;
+    const rowHtml = !singleAction
+      ? `
+        <div class="credential-row">
+          ${infoHtml}
+          <div class="actions">
+            <button type="button" class="ghost compact" data-credential-action="edit" data-provider="${escapeHtml(item.provider)}">修改账号密码</button>
+            ${item.source !== "env" ? `<button type="button" class="ghost compact danger subtle-action" data-credential-action="delete" data-provider="${escapeHtml(item.provider)}">删除</button>` : ""}
+          </div>
         </div>
-      </div>
+      `
+      : editing
+        ? `<div class="credential-row">${infoHtml}</div>`
+        : `<div class="credential-row credential-row-action" data-credential-open="${escapeHtml(item.provider)}" tabindex="0" role="button" aria-label="${escapeHtml(editLabel)}">${infoHtml}<span class="row-chevron" aria-hidden="true">›</span></div>`;
+    return `${rowHtml}
       ${editing ? `
         <form class="credential-edit-form" data-provider="${escapeHtml(item.provider)}">
-          <input name="username" placeholder="账号 / 手机号 / 邮箱" maxlength="200" autocomplete="off" required />
-          <input name="password" type="password" placeholder="密码（保存后不回显）" maxlength="200" autocomplete="new-password" required />
+          <label>登录账号<input name="username" placeholder="手机号 / 邮箱 / 账号" maxlength="200" autocomplete="off" required /></label>
+          <label>登录密码<input name="password" type="password" placeholder="密码（保存后不回显）" maxlength="200" autocomplete="new-password" required /></label>
           <div class="actions">
-            <button type="submit" class="primary compact">加密保存</button>
+            <button type="submit" class="primary compact">保存账号密码</button>
             <button type="button" class="ghost compact" data-credential-action="cancel">取消</button>
           </div>
         </form>
@@ -324,7 +419,7 @@ function renderCredentials(credentials, platforms) {
 function renderRuntime(runtime, autostart) {
   const badge = document.getElementById("schedulerBadge");
   if (badge) {
-    badge.className = `status-badge ${runtime.scheduler_running ? "ok" : "idle"}`;
+    badge.className = `status-badge ${runtime.scheduler_running ? "ok" : "warning"}`;
     badge.textContent = runtime.scheduler_running ? "自动调度运行中" : "调度器未运行";
   }
   const switchBtn = document.getElementById("autostartSwitch");
@@ -367,6 +462,8 @@ export function buildNotificationPayload() {
 }
 
 async function saveNotifications() {
+  if (notifySaving) return;
+  notifySaving = true;
   const button = document.getElementById("saveNotificationsBtn");
   if (button) button.disabled = true;
   try {
@@ -378,8 +475,8 @@ async function saveNotifications() {
     if (!response.ok) throw new Error(await responseErrorMessage(response, "保存通知设置失败"));
     const data = await response.json();
     if (settingsData) settingsData.notifications = data.notifications;
-    settingsFormDirty = false;
-    renderSettings(settingsData || { notifications: data.notifications });
+    notifyFormDirty = false;
+    renderNotificationInputs(data.notifications || {}, true);
     const feedback = document.getElementById("notificationFeedback");
     if (feedback) {
       feedback.hidden = false;
@@ -387,11 +484,16 @@ async function saveNotifications() {
     }
     notifyComplete("通知设置已保存");
   } finally {
+    notifySaving = false;
     if (button) button.disabled = false;
   }
 }
 
 async function testNotification() {
+  if (notifyFormDirty) {
+    notifyComplete("请先保存通知设置，再发送测试通知", { kind: "warning" });
+    return;
+  }
   const button = document.getElementById("testNotificationBtn");
   const feedback = document.getElementById("notificationFeedback");
   if (button) button.disabled = true;
@@ -436,6 +538,17 @@ async function toggleAutostart() {
   }
 }
 
+function openCredentialEditor(provider) {
+  if (!provider) return;
+  editingCredentialProvider = provider;
+  credentialFormDirty = false;
+  renderCredentials(settingsData?.credentials || []);
+  const escapedProvider = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(provider) : provider;
+  const selector = `.credential-edit-form[data-provider="${escapedProvider}"] input`;
+  const input = document.getElementById("credentialList")?.querySelector?.(selector) || document.querySelector?.(selector);
+  input?.focus?.({ preventScroll: true });
+}
+
 async function handleSettingsClick(event) {
   const platformBtn = event.target.closest("button[data-platform-name]");
   if (platformBtn) {
@@ -452,7 +565,7 @@ async function handleSettingsClick(event) {
       const data = await response.json();
       if (settingsData) settingsData.platforms = data.platforms;
       renderPlatformToggles(data.platforms || []);
-      renderCredentials(settingsData?.credentials || []);
+      if (!credentialFormDirty) renderCredentials(settingsData?.credentials || []);
       const label = (data.platforms.find((item) => item.name === name) || {}).label || name;
       notifyComplete(`${label}已${enabled ? "启用" : "停用"}`);
       const { fetchDashboard } = await import("./dashboard.js");
@@ -468,21 +581,32 @@ async function handleSettingsClick(event) {
     }
     return;
   }
+  const rowOpen = event.target.closest("[data-credential-open]");
+  if (rowOpen && !event.target.closest("button, input, select, a")) {
+    openCredentialEditor(rowOpen.dataset.credentialOpen || "");
+    return;
+  }
   const button = event.target.closest("button[data-credential-action]");
   if (!button) return;
   const action = button.dataset.credentialAction;
   if (action === "edit") {
-    editingCredentialProvider = button.dataset.provider || "";
-    renderCredentials(settingsData?.credentials || []);
+    openCredentialEditor(button.dataset.provider || "");
   } else if (action === "cancel") {
+    const cancelledProvider = button.dataset.provider || editingCredentialProvider || "";
     editingCredentialProvider = "";
+    credentialFormDirty = false;
     renderCredentials(settingsData?.credentials || []);
+    const escapedProvider = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(cancelledProvider) : cancelledProvider;
+    const list = document.getElementById("credentialList");
+    const focusTarget = list?.querySelector?.(`[data-credential-open="${escapedProvider}"]`)
+      || list?.querySelector?.(`button[data-credential-action="edit"][data-provider="${escapedProvider}"]`);
+    focusTarget?.focus?.({ preventScroll: true });
   } else if (action === "delete") {
     const provider = button.dataset.provider || "";
     const label = (settingsData?.credentials || []).find((item) => item.provider === provider)?.label || provider;
-    const ok = await confirmAction(`确定删除已保存的 ${label} 凭据？`, {
+    const ok = await confirmAction(`删除后需重新填写 ${label} 凭据才能使用该账号查询。`, {
       title: "删除平台凭据",
-      confirmText: "确认删除",
+      confirmText: "删除",
       danger: true,
     });
     if (!ok) return;
@@ -491,6 +615,7 @@ async function handleSettingsClick(event) {
     const data = await response.json();
     if (settingsData) settingsData.credentials = data.credentials;
     editingCredentialProvider = "";
+    credentialFormDirty = false;
     renderCredentials(data.credentials);
     notifyComplete("已删除平台凭据");
   }
@@ -498,6 +623,10 @@ async function handleSettingsClick(event) {
 
 async function handleSettingsSubmit(event) {
   const form = event.target;
+  if (form.id === "notifyForm") {
+    await saveNotifications();
+    return;
+  }
   if (form.id === "masterKeyForm") {
     const input = document.getElementById("masterKeyInput");
     const passphrase = input?.value || "";
@@ -511,8 +640,8 @@ async function handleSettingsSubmit(event) {
       });
       if (!response.ok) throw new Error(await responseErrorMessage(response, "保存主密钥失败"));
       if (input) input.value = "";
-      settingsFormDirty = false;
-      await fetchSettings(false, { force: true });
+      masterKeyFormDirty = false;
+      await fetchSettings(false);
       notifyComplete("主密钥已保存");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
@@ -543,7 +672,7 @@ async function handleSettingsSubmit(event) {
       if (!response.ok) throw new Error(await responseErrorMessage(response, "保存飞猪 API 配置失败"));
       const data = await response.json();
       editingCredentialProvider = "";
-      settingsFormDirty = false;
+      credentialFormDirty = false;
       if (settingsData) settingsData.credentials = data.credentials;
       renderCredentials(data.credentials);
       notifyComplete("飞猪 API 配置已加密保存");
@@ -566,7 +695,7 @@ async function handleSettingsSubmit(event) {
       if (!response.ok) throw new Error(await responseErrorMessage(response, "保存凭据失败"));
       const data = await response.json();
       editingCredentialProvider = "";
-      settingsFormDirty = false;
+      credentialFormDirty = false;
       if (settingsData) settingsData.credentials = data.credentials;
       renderCredentials(data.credentials);
       notifyComplete("平台凭据已加密保存");

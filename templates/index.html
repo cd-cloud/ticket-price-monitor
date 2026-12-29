@@ -24,7 +24,6 @@
           <div class="panel-head">
             <div>
               <h2 id="routeFormHeading" tabindex="-1">新增监控航线</h2>
-              <p class="muted panel-subtitle">设置要监控的航线、目标价与自动查询规则。</p>
             </div>
             <button id="resetRouteBtn" class="ghost compact" type="button" hidden>清空表单</button>
           </div>
@@ -34,10 +33,10 @@
           </div>
           <div id="routeFieldError" class="route-field-error" role="alert" hidden></div>
           <div id="routeSavedNextSteps" class="route-saved-next" hidden>
-            <span>航线已添加。下一步：准备登录态或直接获取首次报价。</span>
+            <span>航线已保存</span>
             <div class="actions">
-              <button id="savedGoTasksBtn" type="button" class="primary compact">前往查询任务</button>
-              <button id="savedPrepareProfilesBtn" type="button" class="ghost compact">准备登录态</button>
+              <button id="savedGoTasksBtn" type="button" class="primary compact">查看查询任务</button>
+              <button id="savedPrepareProfilesBtn" type="button" class="ghost compact">去浏览器档案登录</button>
             </div>
           </div>
           <form id="routeForm" class="route-form" novalidate>
@@ -76,7 +75,7 @@
               </label>
               <div class="quick-date-chips" role="group" aria-label="快捷选择出发日期">
                 <button type="button" class="quick-date-chip" data-date-offset="1">明天</button>
-                <button type="button" class="quick-date-chip" data-date-offset="7">下周</button>
+                <button type="button" class="quick-date-chip" data-date-offset="7">7天后</button>
                 <button type="button" class="quick-date-chip" data-date-offset="30">30天后</button>
               </div>
             </div>
@@ -90,22 +89,39 @@
               <div class="segment-builder-head">
                 <div>
                   <strong>多程分段</strong>
-                  <p class="muted">按实际行程顺序逐段填写出发地、目的地和日期。</p>
                 </div>
-                <button id="addSegmentBtn" class="ghost compact" type="button">+ 再加一程</button>
+                <button id="addSegmentBtn" class="ghost compact" type="button">添加一程</button>
               </div>
               <div id="segmentRows" class="segment-rows"></div>
+            </div>
+
+            <div class="span-2 route-core-extra">
+              <label>
+                人数
+                <input id="passengersInput" name="passengers" type="number" min="1" max="9" value="1" required />
+              </label>
+
+              <div class="target-price-field">
+                <span class="field-label">目标价（可选）</span>
+                <div class="target-price-input-wrap">
+                  <select id="targetCurrencyInput" aria-label="目标价币种">
+                    <option value="CNY" selected>¥</option>
+                    <option value="USD">$</option>
+                  </select>
+                  <input id="targetPriceInput" name="target_price" type="number" min="1" max="1000000" step="1" aria-label="目标价金额" placeholder="如 1200，低于此价高亮" />
+                </div>
+              </div>
             </div>
 
             <fieldset class="span-2 provider-fieldset">
               <legend>查询平台</legend>
               <div id="providerCheckboxes" class="provider-options"></div>
               <p id="providerCapabilityHint" class="muted provider-capability-hint" hidden></p>
-              <p id="airchinaRouteHint" class="muted provider-capability-hint" hidden>国航仅支持单程直飞、1 成人、明确机场三字码（如 PEK/PKX）；列表价为每成人不含税起价（机建燃油另计），低于目标价的不含税起价仅作参考提示，不计含税达标。</p>
+              <p id="airchinaRouteHint" class="muted provider-capability-hint" hidden>国航仅支持单程直飞、1 成人、明确机场三字码；报价为每成人不含税起价（机建燃油另计），低于目标价仅供参考、不计含税达标。</p>
             </fieldset>
 
             <details id="routeMoreOptions" class="span-2 route-more-options">
-              <summary>更多条件（舱位 / 目标价 / 航司 / 批量添加，可选）</summary>
+              <summary>更多条件（可选）</summary>
               <div class="route-more-body">
                 <div class="route-more-grid">
                   <label>
@@ -122,22 +138,6 @@
                     </select>
                   </label>
 
-                  <label>
-                    人数
-                    <input id="passengersInput" name="passengers" type="number" min="1" max="9" value="1" required />
-                  </label>
-
-                  <div class="target-price-field">
-                    <span class="field-label">目标价提醒（可选）</span>
-                    <div class="target-price-input-wrap">
-                      <select id="targetCurrencyInput" aria-label="目标价币种">
-                        <option value="CNY" selected>¥</option>
-                        <option value="USD">$</option>
-                      </select>
-                      <input id="targetPriceInput" name="target_price" type="number" min="1" max="1000000" step="1" aria-label="目标价金额" placeholder="如 1200，低于此价高亮" />
-                    </div>
-                  </div>
-
                   <label class="span-2">
                     航司偏好
                     <input id="airlinesInput" name="preferred_airlines" placeholder="如 CA, MU, CZ；留空不限" />
@@ -145,10 +145,10 @@
                 </div>
 
                 <fieldset class="route-group-fieldset">
-                  <legend>批量添加多条航线</legend>
+                  <legend>批量添加</legend>
                   <label class="inline-toggle">
                     <input id="routeGroupEnabled" type="checkbox" />
-                    <span>一次添加多条（出发地/目的地可填多个，用 / 或逗号分隔）</span>
+                    <span>按多个地点展开航线</span>
                   </label>
                   <p id="routeGroupLockHint" class="muted route-group-lock-hint" hidden></p>
                   <div id="routeGroupPanel" class="route-group-panel" hidden>
@@ -195,23 +195,21 @@
         <div class="panel-head task-panel-head">
           <div>
             <h2>查询任务</h2>
-            <p class="muted panel-subtitle">查看各航线最近报价与查询记录；修改航线日期和监控规则请到「航线配置」。</p>
           </div>
           <div class="actions">
             <button id="runAllBtn" class="primary" type="button">立即查询全部</button>
             <button id="cancelRunBtn" class="ghost danger" type="button" hidden>停止查询</button>
-            <button id="reloadBtn" class="ghost" type="button">刷新数据</button>
+            <button id="reloadBtn" class="ghost" type="button">刷新本地数据</button>
             <details class="export-menu">
               <summary class="ghost">导出报告与数据</summary>
               <div class="export-menu-body">
-                <button id="reportBtn" class="ghost compact" type="button">刷新报告</button>
                 <a class="ghost compact linkish" href="/download/report">下载报告 (Markdown)</a>
                 <a class="ghost compact linkish" href="{{ csv_url }}">下载全部历史 (CSV)</a>
               </div>
             </details>
           </div>
         </div>
-        <div id="monitorMetrics" class="monitor-metrics" hidden></div>
+        <div id="monitorMetrics" class="monitor-metrics"><div class="metric-card"><span class="metric-label">监控航线</span><strong class="metric-value">—</strong><span class="metric-sub">读取中</span></div><div class="metric-card"><span class="metric-label">当前最低</span><strong class="metric-value">—</strong><span class="metric-sub">读取中</span></div><div class="metric-card"><span class="metric-label">较上次降价</span><strong class="metric-value">—</strong><span class="metric-sub">读取中</span></div><div class="metric-card"><span class="metric-label">目标价达标</span><strong class="metric-value">—</strong><span class="metric-sub">读取中</span></div></div>
         <div id="airchinaGateBanner" class="airchina-gate-banner" hidden></div>
         <details id="dashboardOverviewDetails" class="dashboard-overview-details" open hidden>
           <summary id="dashboardOverviewSummary">本轮查询概况</summary>
@@ -236,7 +234,7 @@
             <label class="filter-search inline-filter">
               <input id="routeSearchInput" type="search" placeholder="搜索城市 / 机场码 / 日期" aria-label="搜索航线关键词" />
             </label>
-            <button id="clearTaskFiltersBtn" class="ghost compact" type="button">清除筛选</button>
+            <button id="clearTaskFiltersBtn" class="ghost compact" type="button" hidden>清除筛选</button>
           </div>
         </div>
         <div class="table-wrap">
@@ -301,20 +299,20 @@
         <header class="airchina-heading">
           <div>
             <h2>国航官网查询</h2>
-            <p>日常单程监控可直接在「航线配置」勾选国航；本页用于首次登录验证、指定航班产品查看与排障。</p>
+            <p>日常监控请在「航线配置」勾选国航；本页用于登录准备、指定航班查看与排障。</p>
           </div>
         </header>
 
         <ol id="airchinaWorkflow" class="airchina-workflow" aria-label="国航查询流程">
           <li data-step="prepare" class="active"><span>1</span>准备登录态</li>
           <li data-step="query"><span>2</span>查询条件</li>
-          <li data-step="run"><span>3</span>执行状态</li>
-          <li data-step="results"><span>4</span>结果与诊断</li>
+          <li data-step="run"><span>3</span>查询进度</li>
+          <li data-step="results"><span>4</span>查询结果</li>
         </ol>
 
         <section id="airchinaSessionCard" class="airchina-card">
           <div class="airchina-card-head">
-            <h3>1. 准备登录态</h3>
+            <h3>准备登录态</h3>
             <span id="airchinaSessionBadge" class="status-badge idle">未准备</span>
           </div>
           <div class="actions airchina-primary-actions">
@@ -325,37 +323,29 @@
           <p id="airchinaSessionStatus" role="status">正在读取会话状态。</p>
           <details class="airchina-secondary">
             <summary>备份、会话管理与查询保护</summary>
+            <label class="inline-toggle"><input id="airchinaSessionBackup" type="checkbox" checked />
+              <span>就绪后保存本机加密登录态备份</span>
+            </label>
             <div class="actions">
               <button id="airchinaSessionRestore" type="button" class="secondary">恢复本机备份</button>
               <button id="airchinaSessionClose" type="button" class="secondary">关闭会话</button>
               <button id="airchinaSessionBackupDelete" type="button" class="ghost danger">删除备份</button>
             </div>
-            <label class="inline-toggle"><input id="airchinaSessionBackup" type="checkbox" checked />
-              <span>就绪后保存本机加密登录态备份（需已配置项目主密钥，不导出 Cookie/token）</span>
-            </label>
             <p id="airchinaQueryPolicy" role="status">正在读取国航查询保护状态。</p>
-            <button id="airchinaQueryResume" type="button" class="secondary" hidden>已人工检查，解除国航查询暂停</button>
+            <button id="airchinaQueryResume" type="button" class="secondary" hidden>解除国航查询暂停</button>
           </details>
         </section>
 
         <section class="airchina-card">
           <div class="airchina-card-head">
-            <h3>2. 查询条件</h3>
-            <span class="airchina-card-note">基础项</span>
+            <h3>查询条件</h3>
           </div>
-          <p id="airchinaFormHint" class="airchina-muted">默认使用官网表单、等待人工和常驻会话。</p>
           <form id="airchinaExperimentForm" class="route-form">
             <div class="airchina-basic-fields">
               <label>出发机场码<input name="origin" placeholder="如 PEK" maxlength="3" pattern="[A-Za-z]{3}" title="请输入 3 位机场三字码（如 PEK、SHA）" required /></label>
               <label>到达机场码<input name="destination" placeholder="如 SHA" maxlength="3" pattern="[A-Za-z]{3}" title="请输入 3 位机场三字码（如 PEK、SHA）" required /></label>
               <label>出发日期<input name="departure_date" type="date" required /></label>
               <label>舱等<select name="cabin"><option value="economy">经济舱</option><option value="business">公务舱</option></select></label>
-            </div>
-            <p id="airchinaExperimentError" role="alert" aria-live="assertive"></p>
-            <div class="actions airchina-primary-actions">
-              <button type="submit" class="primary">开始查询</button>
-              <button id="airchinaFormReset" type="button" class="ghost">重置条件</button>
-              <button id="airchinaUseAsRouteBtn" type="button" class="ghost">将此条件加入航线监控</button>
             </div>
             <details id="airchinaAdvancedSettings" class="airchina-secondary">
               <summary id="airchinaAdvancedSettingsSummary">指定航班与通知（可选）</summary>
@@ -370,34 +360,40 @@
               <input type="hidden" name="interaction_mode" value="wait" />
               <input type="hidden" name="session_mode" value="persistent" />
             </details>
+            <details class="airchina-secondary">
+              <summary>限制与说明</summary>
+              <p>仅支持 1 成人单程（未来 365 天内）；单次查询最长等待 4 分钟。</p>
+            </details>
+            <p id="airchinaExperimentError" role="alert" aria-live="assertive"></p>
+            <div class="actions airchina-primary-actions">
+              <button type="submit" class="primary">开始查询</button>
+              <button id="airchinaFormReset" type="button" class="ghost">重置条件</button>
+              <button id="airchinaUseAsRouteBtn" type="button" class="ghost">带入航线配置表单</button>
+            </div>
           </form>
-          <details class="airchina-secondary">
-            <summary>使用说明</summary>
-            <p>先点「打开浏览器登录」完成登录（只开页不查票）；查询中若提示人工处理，在弹出的 Chrome 窗口完成后，回到本页点击「我已手动处理，继续读取」。全程上限 4 分钟，支持未来 365 天内、1 成人单程。</p>
-          </details>
         </section>
 
         <section id="airchinaTaskCard" class="airchina-card">
           <div class="airchina-card-head">
-            <h3>3. 执行状态</h3>
+            <h3>查询进度</h3>
             <span id="airchinaTaskBadge" class="status-badge idle">尚未选择任务</span>
           </div>
           <p id="airchinaNextAction" class="airchina-next-action">准备登录态后即可开始查询。</p>
-          <div class="actions">
-            <label>任务记录<select id="airchinaExperimentJobs" aria-label="国航实验任务记录"></select></label>
-            <button id="airchinaExperimentRefresh" type="button" class="secondary">刷新记录</button>
+          <div class="actions airchina-run-actions">
             <button id="airchinaExperimentContinue" type="button" class="primary" hidden>我已手动处理，继续读取</button>
             <button id="airchinaExperimentCancel" type="button" class="secondary" hidden>取消任务</button>
+            <label>任务记录<select id="airchinaExperimentJobs" aria-label="国航实验任务记录"></select></label>
+            <button id="airchinaExperimentRefresh" type="button" class="secondary">刷新任务记录</button>
           </div>
           <div id="airchinaExperimentStatus" role="status" aria-live="polite">尚未选择任务。</div>
         </section>
 
         <section class="airchina-card">
           <div class="airchina-card-head">
-            <h3>4. 结果与诊断</h3>
+            <h3>查询结果</h3>
             <span class="airchina-card-note">参考信息，不代表可出票</span>
           </div>
-          <div id="airchinaExperimentResults" class="airchina-experiment-results"></div>
+          <div id="airchinaExperimentResults" class="airchina-experiment-results"><div class="airchina-results-skeleton" aria-hidden="true"><table class="history-table airchina-skeleton-table"><thead><tr><th>航班</th><th>起飞 / 到达</th><th>舱等</th><th>不含税起价</th></tr></thead><tbody><tr><td><span class="sk-cell w-md"></span></td><td><span class="sk-cell w-md"></span></td><td><span class="sk-cell w-sm"></span></td><td><span class="sk-cell w-sm"></span></td></tr><tr><td><span class="sk-cell w-md"></span></td><td><span class="sk-cell w-md"></span></td><td><span class="sk-cell w-sm"></span></td><td><span class="sk-cell w-sm"></span></td></tr><tr><td><span class="sk-cell w-md"></span></td><td><span class="sk-cell w-md"></span></td><td><span class="sk-cell w-sm"></span></td><td><span class="sk-cell w-sm"></span></td></tr></tbody></table></div></div>
           <details id="airchinaNoticesDetails" class="airchina-secondary">
             <summary>官网提示记录</summary>
             <div id="airchinaExperimentNotices"></div>

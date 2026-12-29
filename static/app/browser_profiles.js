@@ -11,7 +11,6 @@ export const loginGuideState = {
   dismissedSignature: "",
   resolvedProvider: "",
   resolvedBlockedAt: "",
-  stepsExpanded: false,
 };
 
 export function isLoginBlockError(text) {
@@ -113,26 +112,20 @@ export function resolveLoginGuide({
     broken: `${chosen.label}浏览器档案异常`,
     missing: isAirchina ? `${chosen.label}尚未准备浏览器档案` : `${chosen.label}尚未登录`,
   };
-  const descriptions = {
-    login_required: isAirchina
-      ? `检测到${chosen.label}查询被验证拦截，可打开国航浏览器检查会话或完成验证：`
-      : `检测到${chosen.label}查询被登录验证拦截，按下面 3 步完成一次登录即可恢复查价：`,
-    broken: `当前保存的${chosen.label}浏览器档案不可用，按下面 3 步重新准备即可：`,
-    missing: isAirchina
-      ? `当前运行环境还没有${chosen.label}的浏览器档案目录，可先打开国航浏览器准备一次：`
-      : `当前运行环境还没有${chosen.label}的浏览器登录档案，按下面 3 步在新环境完成一次登录即可：`,
-  };
+  const description = chosen.mode === "waiting"
+    ? (isAirchina
+      ? "窗口已打开，完成验证后按页面提示继续即可。"
+      : "在 Chrome 窗口完成登录后关闭窗口，页面会自动恢复。")
+    : (isAirchina
+      ? "在窗口内完成验证后关闭窗口，页面会自动检测恢复。"
+      : "登录后关闭 Chrome 窗口即自动恢复查询。");
   return {
     ...chosen,
     signature,
     title: chosen.mode === "waiting"
       ? (isAirchina ? "国航浏览器窗口已打开，等待检查/验证" : `${chosen.label}登录窗口已打开，等待完成登录`)
       : (titles[chosen.kind] || (isAirchina ? `${chosen.label}需要验证或检查会话` : `${chosen.label}需要登录`)),
-    description: chosen.mode === "waiting"
-      ? (isAirchina
-        ? "国航浏览器窗口保持开启中；完成页面内验证或提示确认后可关闭窗口或刷新状态，页面会自动更新会话状态。"
-        : "在弹出的 Chrome 窗口完成扫码或短信登录，确认能正常看到机票页面后直接关闭该窗口，页面会在几秒内自动检测并恢复，无需重启服务。")
-      : (descriptions[chosen.kind] || ""),
+    description,
   };
 }
 
@@ -157,9 +150,6 @@ export function ensureLoginGuideBanner() {
       startProviderLogin(provider).catch((error) => {
         notifyComplete(error?.message || "打开登录窗口失败", { kind: "warning", durationMs: 4600 });
       });
-    } else if (action === "toggle-steps") {
-      loginGuideState.stepsExpanded = !loginGuideState.stepsExpanded;
-      renderLoginGuideBanner();
     } else if (action === "refresh") {
       const refreshProvider = guideBtn?.dataset.provider || inline?.dataset.provider || loginGuideState.awaitingProvider || "";
       fetchBrowserProfiles().then(() => {
@@ -228,42 +218,32 @@ export function renderLoginGuideBanner() {
   const waiting = guide.mode === "waiting";
   banner.dataset.mode = guide.mode;
   banner.dataset.provider = guide.provider;
-  banner.classList.toggle("is-expanded", Boolean(loginGuideState.stepsExpanded));
   banner.hidden = false;
   const iconSvg = waiting
     ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
     : '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8 2 2-2 2 2 2-3 3-2-2-3 3"/></svg>';
   const isAirchina = guide.provider === "airchina";
-  const stepsHtml = isAirchina
-    ? `<li><span>1</span>点击「打开国航浏览器」</li>
-       <li><span>2</span>在窗口内完成安全验证或提示确认</li>
-       <li><span>3</span>手动打开的窗口用完后可关闭，再刷新状态</li>`
-    : `<li><span>1</span>点击「立即登录${escapeHtml(guide.label)}」</li>
-       <li><span>2</span>在新弹出的 Chrome 窗口扫码 / 短信登录</li>
-       <li><span>3</span>关闭该窗口，页面自动恢复</li>`;
-  const waitingDesc = isAirchina
-    ? "手动打开的 Chrome 窗口保持开启中；完成页面内验证后可关闭窗口或刷新状态。"
-    : "在弹出的 Chrome 窗口完成扫码或短信登录，确认能正常看到机票页面后直接关闭该窗口，页面会在几秒内自动检测并恢复，无需重启服务。";
-  banner.innerHTML = `
+  const profilesBtnHtml = document.body?.dataset?.workspace !== "profiles"
+    ? `<button type="button" class="ghost compact" data-login-guide-action="profiles">管理浏览器档案</button>`
+    : "";
+  const html = `
     <div class="login-guide-icon" aria-hidden="true">${iconSvg}</div>
     <div class="login-guide-body">
       <strong>${escapeHtml(guide.title)}</strong>
-      <div class="login-guide-collapsible">
-        <p>${escapeHtml(waiting ? waitingDesc : guide.description)}</p>
-        ${waiting ? "" : `<ol class="login-guide-steps">${stepsHtml}</ol>`}
-      </div>
+      <p class="login-guide-desc">${escapeHtml(guide.description)}</p>
     </div>
     <div class="login-guide-actions">
-      ${waiting ? "" : `<button type="button" class="ghost compact login-guide-expand-btn" data-login-guide-action="toggle-steps" aria-expanded="${loginGuideState.stepsExpanded ? "true" : "false"}">${loginGuideState.stepsExpanded ? "收起步骤" : "操作步骤"}</button>`}
       ${waiting
         ? `<button type="button" class="secondary compact" data-login-guide-action="refresh" data-provider="${escapeHtml(guide.provider)}">我已完成，刷新状态</button>
-           <button type="button" class="ghost compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">重新打开窗口</button>
+           <button type="button" class="ghost compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">重新打开登录窗口</button>
+           ${profilesBtnHtml}
            <button type="button" class="ghost compact subtle-action" data-login-guide-action="dismiss" aria-label="收起登录提示">收起</button>`
         : `<button type="button" class="secondary compact" data-login-guide-action="open" data-provider="${escapeHtml(guide.provider)}">${isAirchina ? "打开国航浏览器" : `立即登录${escapeHtml(guide.label)}`}</button>
-           <button type="button" class="ghost compact" data-login-guide-action="profiles">浏览器档案</button>
+           ${profilesBtnHtml}
            <button type="button" class="ghost compact subtle-action" data-login-guide-action="dismiss" aria-label="暂时收起登录提示">收起</button>`}
     </div>
   `;
+  if (banner.innerHTML !== html) banner.innerHTML = html;
   if (waiting) scheduleProfileLockPolling();
 }
 
@@ -297,12 +277,17 @@ export function ensureBrowserProfilePanel() {
     <div class="panel-head">
       <div>
         <h2>浏览器档案</h2>
-        <p class="muted">管理各平台的 Chrome 档案与浏览器会话状态。</p>
       </div>
       <button id="browserProfileRefreshBtn" class="ghost" type="button">刷新状态</button>
     </div>
-    <div id="browserProfileSummary" class="profile-summary"></div>
-    <div id="browserProfileList" class="profile-list"></div>
+    <div id="browserProfileSummary" class="profile-summary"><div aria-hidden="true"><span>默认浏览器</span><strong>—</strong></div><div aria-hidden="true"><span>需登录平台</span><strong>—</strong></div></div>
+    <div id="browserProfileList" class="profile-list">${[0, 1].map(() => `
+      <div class="profile-card-skeleton" aria-hidden="true">
+        <div class="profile-sk-head"><span class="sk-bar sk-w-title"></span><span class="sk-pill"></span></div>
+        <div class="profile-sk-body"><span class="sk-bar sk-w-mid"></span><span class="sk-bar sk-w-sub"></span></div>
+        <div class="profile-sk-actions"><span class="sk-btn"></span><span class="sk-btn"></span></div>
+        <span class="sk-bar sk-w-tip"></span>
+      </div>`).join("")}</div>
   `;
   anchor.insertAdjacentElement("afterend", panel);
   document.getElementById("browserProfileRefreshBtn")?.addEventListener("click", () => {
@@ -327,10 +312,10 @@ export function ensureBrowserProfilePanel() {
         return;
       } else if (action === "clean") {
         const ok = await confirmAction(
-          `确定清理 ${providerName} 的站点数据、缓存和 Cookie？清理后需要重新登录。`,
+          `将删除 ${providerName} 的 Cookie 和缓存，清除后需重新登录。`,
           {
-            title: "清理并重新登录",
-            confirmText: "确认清理",
+            title: provider === "airchina" ? "清理档案数据" : "清除登录数据",
+            confirmText: "清除",
             danger: true,
           },
         );
@@ -397,15 +382,26 @@ export function scheduleProfileLockPolling() {
 }
 
 export async function fetchBrowserProfiles() {
-  const response = await fetchApi("/api/browser-profiles");
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.detail || "读取浏览器档案失败");
+  try {
+    const response = await fetchApi("/api/browser-profiles");
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || "读取浏览器档案失败");
+    }
+    browserProfileState.error = null;
+    browserProfileState.data = data;
+    renderBrowserProfiles(data);
+    renderLoginGuideBanner();
+    updateWorkspaceTabs();
+  } catch (error) {
+    browserProfileState.error = error;
+    const list = typeof document !== "undefined" ? document.getElementById?.("browserProfileList") : null;
+    if (list && !(browserProfileState.data?.providers || []).length) {
+      const html = '<p class="task-error-note">档案状态读取失败，请稍后刷新重试。</p>';
+      if (list.innerHTML !== html) list.innerHTML = html;
+    }
+    throw error;
   }
-  browserProfileState.data = data;
-  renderBrowserProfiles(data);
-  renderLoginGuideBanner();
-  updateWorkspaceTabs();
 }
 
 export async function postBrowserProfileAction(provider, action, payload = {}) {
@@ -425,15 +421,26 @@ export function renderBrowserProfiles(data) {
   const summary = document.getElementById("browserProfileSummary");
   const list = document.getElementById("browserProfileList");
   if (!summary || !list) return;
-  const providers = data.providers || [];
-  const backend = data.default_backend === "chrome" ? "Chrome" : (data.default_backend || "-");
+  const providers = data?.providers || [];
+  const backend = data?.default_backend === "chrome" ? "Chrome" : (data?.default_backend || "-");
   const feizhuEnabled = typeof dashboardState !== "undefined" && (dashboardState.data?.provider_options || []).includes("feizhu");
-  summary.innerHTML = `
+  const summaryHtml = `
     <div><span>默认浏览器</span><strong>${escapeHtml(backend)}</strong></div>
     <div><span>需登录平台</span><strong>${providers.filter((item) => item.chrome_enabled).length}</strong></div>
     ${feizhuEnabled ? '<p class="muted profile-feizhu-note">飞猪已启用：使用独立登录凭据，无需在此维护 Chrome 档案。</p>' : ""}
   `;
-  list.innerHTML = providers.map(renderBrowserProfileCard).join("");
+  if (summary.innerHTML !== summaryHtml) summary.innerHTML = summaryHtml;
+  const listHtml = providers.map(renderBrowserProfileCard).join("");
+  if (list.innerHTML !== listHtml) {
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    const focusAction = list.contains?.(activeEl) ? String(activeEl?.dataset?.profileAction || "") : "";
+    const focusProvider = focusAction ? String(activeEl?.dataset?.provider || "") : "";
+    list.innerHTML = listHtml;
+    if (focusAction && /^[\w-]+$/.test(focusAction) && /^[\w-]*$/.test(focusProvider)) {
+      const selector = `button[data-profile-action="${focusAction}"]${focusProvider ? `[data-provider="${focusProvider}"]` : ""}`;
+      list.querySelector?.(selector)?.focus?.({ preventScroll: true });
+    }
+  }
 }
 
 export function profileStateInfo(item) {
@@ -450,7 +457,7 @@ export function profileStateInfo(item) {
     manual_profile: "手动窗口打开中",
   };
   if (activeKind && activeKind !== "none" && activeKindLabels[activeKind]) {
-    return { label: activeKindLabels[activeKind], tone: "warn", locked: true };
+    return { label: activeKindLabels[activeKind], tone: "plain", locked: true };
   }
   if (profile.locked || item.login_state === "locked") {
     return { label: isAirchina ? "浏览器窗口占用中" : "Chrome 打开中（请先关闭窗口）", tone: "warn", locked: true };
@@ -459,12 +466,12 @@ export function profileStateInfo(item) {
     return { label: isAirchina ? "需验证或检查会话" : "登录已失效，需重新登录", tone: "warn", locked: false };
   }
   if (!profile.selected_exists) {
-    return { label: item.has_activity ? (isAirchina ? "切换部署后需检查会话" : "切换部署后待登录") : "未准备", tone: item.has_activity ? "warn" : "idle", locked: false };
+    return { label: item.has_activity ? (isAirchina ? "本机会话未就绪" : "本机尚未登录") : "未准备", tone: item.has_activity ? "warn" : "idle", locked: false };
   }
   if (!profile.selected_ok) {
     return { label: isAirchina ? "需检查会话档案" : "需要重新登录", tone: "warn", locked: false };
   }
-  return { label: isAirchina ? "会话档案就绪" : "已就绪", tone: "ok", locked: false };
+  return { label: isAirchina ? "会话档案就绪" : "已就绪", tone: "plain", locked: false };
 }
 
 export function renderBrowserProfileCard(item) {
@@ -490,7 +497,7 @@ export function renderBrowserProfileCard(item) {
   let lockGuideHtml = "";
   if (info.locked) {
     if (isAirchina && activeKind === "formal_query") {
-      lockGuideHtml = '<p class="profile-open-guide">国航自动查询正在使用该窗口，请勿关闭浏览器；查询完成后窗口会释放。</p>';
+      lockGuideHtml = '<p class="muted profile-open-guide is-neutral">国航自动查询正在使用该窗口，请勿关闭浏览器；查询完成后窗口会释放。</p>';
     } else if (isAirchina && activeKind === "monitor_verify") {
       lockGuideHtml = '<p class="profile-open-guide">国航验证恢复窗口已打开：请在窗口内完成验证或提示确认后，回页面恢复横幅点击「继续查询」，无需关闭窗口。</p>';
     } else if (isAirchina && activeKind === "experiment") {
@@ -498,12 +505,12 @@ export function renderBrowserProfileCard(item) {
     } else {
       lockGuideHtml = `<p class="profile-open-guide">${isAirchina
         ? "国航浏览器窗口当前处于打开/占用状态：手动打开的窗口用完后可正常关闭，自动或验证窗口请勿直接关闭。"
-        : "Chrome 窗口仍在打开：请在该窗口完成登录后正常关闭窗口，页面会自动检测并更新状态。"}</p>`;
+        : "窗口打开期间档案被占用，关闭窗口后自动更新状态。"}</p>`;
     }
   }
   const statusLabel = isAirchina ? "会话/验证状态" : "登录状态";
-  const openLabel = isAirchina ? "打开国航浏览器" : "登录 / 打开浏览器";
-  const cleanLabel = isAirchina ? "清理档案数据" : "清理并重新登录";
+  const openLabel = isAirchina ? "打开国航浏览器" : "打开浏览器登录";
+  const cleanLabel = isAirchina ? "清理档案数据" : "清除登录数据";
   return `
     <article class="profile-card ${info.locked ? "profile-card-locked" : ""}" data-provider="${escapeHtml(item.provider)}">
       <div class="profile-card-head">
@@ -512,7 +519,7 @@ export function renderBrowserProfileCard(item) {
       </div>
       ${windowOwnerHtml}
       ${activityHtml}
-      ${item.login_state === "disabled" ? '<p class="muted profile-open-guide">该平台当前已停用，可在「设置 → 查询平台启用」中开启。</p>' : ""}
+      ${item.login_state === "disabled" ? '<p class="muted profile-open-guide is-neutral">该平台当前已停用，可在「设置 → 查询平台启用」中开启。</p>' : ""}
       ${lockGuideHtml}
       <div class="profile-actions">
         <button class="primary compact" type="button" data-profile-action="open" data-profile="selected" data-provider="${escapeHtml(item.provider)}" ${item.login_state === "disabled" ? "disabled" : ""}>${openLabel}</button>

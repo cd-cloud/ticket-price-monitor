@@ -1,7 +1,7 @@
 import { airportCodeDisplayText, airportShortLabel } from "../airport_ui.js";
 import { responseErrorMessage, fetchApi } from "./api.js";
 import { dashboardState, workspaceState, tailState } from "./store.js";
-import { STATUS_LABELS, ACTIVE_TAIL_JOB_STATUSES, cabinLabel, formatCurrencyAmount, transferPolicyLabel, cleanDisplayText, escapeHtml, notifyComplete, renderSessionHints } from "./common.js";
+import { STATUS_LABELS, ACTIVE_TAIL_JOB_STATUSES, cabinLabel, formatCurrencyAmount, transferPolicyLabel, cleanDisplayText, escapeHtml, notifyComplete, renderSessionHints, closeActiveConfirm } from "./common.js";
 import { syncProviderCapabilities } from "./route_form.js";
 import { updateTailFormSummary, updateTailSearchScope } from "./tail_form.js";
 import { updateWorkspaceTabs } from "./workspace.js";
@@ -145,7 +145,7 @@ export function detailButton(task) {
   if (!hasDetails) return '<span class="muted">暂无详情</span>';
   return `
     <button class="ghost compact" type="button" data-task-action="show-detail" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}">
-      详情 / 走势
+      查看详情
     </button>
   `;
 }
@@ -221,7 +221,8 @@ export function formatBestFlight(task) {
 export function hideTaskDetailDrawer(drawer) {
   const returnFocus = drawer.returnFocus;
   drawer.hidden = true;
-  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  if (returnFocus?.isConnected && !returnFocus.closest?.("[hidden]")) returnFocus.focus({ preventScroll: true });
+  drawer.returnFocus = null;
 }
 
 export function ensureTaskDetailDrawer() {
@@ -270,13 +271,40 @@ export function ensureTaskDetailDrawer() {
   document.body.appendChild(drawer);
 }
 
+function renderHistoryShellHtml(chartInner, axisInner, tableInner) {
+  return `<div class="history-chart-wrap">${chartInner}</div><div class="history-chart-axis">${axisInner || "<span></span><span class=\"history-axis-mid\"></span><span></span>"}</div><div class="history-table-wrap">${tableInner}</div>`;
+}
+
+function renderHistoryLoadingHtml() {
+  const rows = [0, 1, 2].map(() => '<tr class="history-skeleton-tr"><td><span class="sk-cell w-md"></span></td><td><span class="sk-cell w-sm"></span></td><td><span class="sk-cell w-sm"></span></td></tr>').join("");
+  return renderHistoryShellHtml(
+    '<div class="history-chart-skeleton" aria-hidden="true"></div>',
+    '<span><i class="sk-bar-i"></i></span><span class="history-axis-mid"><i class="sk-bar-i"></i></span><span><i class="sk-bar-i"></i></span>',
+    `<table class="history-table history-table-skeleton"><thead><tr><th>查询时间</th><th>价格</th><th>航班</th></tr></thead><tbody>${rows}</tbody></table>`,
+  );
+}
+
+function renderHistoryEmptyHtml() {
+  return renderHistoryShellHtml(
+    '<div class="history-chart-placeholder" aria-hidden="true"></div>',
+    "",
+    '<table class="history-table"><thead><tr><th>查询时间</th><th>价格</th><th>航班</th></tr></thead><tbody><tr><td colspan="3" class="muted history-empty-cell">暂无历史价格快照。</td></tr></tbody></table>',
+  );
+}
+
+function renderHistoryErrorHtml() {
+  return renderHistoryShellHtml(
+    '<div class="history-chart-placeholder" aria-hidden="true"></div>',
+    "",
+    '<table class="history-table"><thead><tr><th>查询时间</th><th>价格</th><th>航班</th></tr></thead><tbody><tr><td colspan="3" class="history-error-cell"><span class="task-error-note">请稍后重新打开详情或刷新本地数据重试。</span></td></tr></tbody></table>',
+  );
+}
+
 export function renderPriceHistorySparkline(points, targetPrice = null) {
   const valid = (points || []).filter((item) => (
     item && item.in_scope !== false && item.price !== null && item.price !== undefined && item.price !== "" && Number.isFinite(Number(item.price))
   ));
-  if (!valid.length) {
-    return '<p class="muted">暂无历史价格快照。</p>';
-  }
+  if (!valid.length) return renderHistoryEmptyHtml();
   const hasTarget = targetPrice !== null && targetPrice !== undefined && targetPrice !== "" && Number.isFinite(Number(targetPrice));
   const numericTarget = hasTarget ? Number(targetPrice) : null;
   const prices = valid.map((item) => Number(item.price));
@@ -314,7 +342,7 @@ export function renderPriceHistorySparkline(points, targetPrice = null) {
     targetLine = `<line x1="${padX}" y1="${ty}" x2="${width - padRight}" y2="${ty}" class="history-target-line" />`;
   }
   const currency = valid[valid.length - 1].currency || "CNY";
-  const showScopeCol = valid.some((item) => item.price_scope_label);
+  const showScopeCol = new Set(valid.map((item) => item.price_scope_label || "")).size > 1;
   const recentRows = valid.slice(-10).reverse().map((item) => `
     <tr>
       <td>${escapeHtml(formatQueryTime(item.observed_at))}</td>
@@ -325,22 +353,24 @@ export function renderPriceHistorySparkline(points, targetPrice = null) {
   `).join("");
   return `
     <div class="history-chart-wrap">
-      <svg class="history-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="价格历史趋势图">
+      <svg class="history-chart" width="460" height="148" viewBox="0 0 ${width} ${height}" role="img" aria-label="价格历史趋势图">
         ${yTicks}
         ${targetLine}
         ${coords.length > 1 ? `<polyline fill="none" class="history-chart-line" points="${polyline}" />` : ""}
         ${dots}
       </svg>
-      <div class="history-chart-axis">
-        <span>${escapeHtml(formatQueryDate(valid[0].observed_at))}</span>
-        <span>区间 ${escapeHtml(formatCurrencyAmount(currency, Math.min(...prices)))} – ${escapeHtml(formatCurrencyAmount(currency, Math.max(...prices)))}${hasTarget ? ` · 目标 ≤ ${escapeHtml(formatCurrencyAmount(currency, numericTarget))}` : ""}</span>
-        <span>${escapeHtml(formatQueryDate(valid[valid.length - 1].observed_at))}</span>
-      </div>
     </div>
-    <table class="history-table">
-      <thead><tr><th>查询时间</th><th>价格</th>${showScopeCol ? "<th>口径</th>" : ""}<th>航班</th></tr></thead>
-      <tbody>${recentRows}</tbody>
-    </table>
+    <div class="history-chart-axis">
+      <span>${escapeHtml(formatQueryDate(valid[0].observed_at))}</span>
+      <span>区间 ${escapeHtml(formatCurrencyAmount(currency, Math.min(...prices)))} – ${escapeHtml(formatCurrencyAmount(currency, Math.max(...prices)))}${hasTarget ? ` · 目标 ≤ ${escapeHtml(formatCurrencyAmount(currency, numericTarget))}` : ""}</span>
+      <span>${escapeHtml(formatQueryDate(valid[valid.length - 1].observed_at))}</span>
+    </div>
+    <div class="history-table-wrap">
+      <table class="history-table">
+        <thead><tr><th>查询时间</th><th>价格</th>${showScopeCol ? "<th>口径</th>" : ""}<th>航班</th></tr></thead>
+        <tbody>${recentRows}</tbody>
+      </table>
+    </div>
   `;
 }
 
@@ -353,6 +383,19 @@ export function taskTransferDisplay(task) {
     return transferPolicyLabel(task.effective_transfer_policy || "direct_only");
   }
   return transferPolicyLabel(task.transfer_policy || "any");
+}
+
+const REDUNDANT_DIRECT_COVERAGE_RE = /^仅\s*\S+\s*–\s*\S+\s*直飞$/;
+
+function taskTransferShortAndCoverage(task) {
+  const isAirchina = task?.provider === "airchina";
+  const transferTitle = isAirchina ? String(task?.transfer_scope_note || "").trim() : "";
+  const transferText = isAirchina ? "仅直飞" : taskTransferDisplay(task);
+  const coverageNote = String(task?.coverage_note || "").trim();
+  const coverageNotes = coverageNote && !REDUNDANT_DIRECT_COVERAGE_RE.test(coverageNote)
+    ? [coverageNote]
+    : [];
+  return { transferText, transferTitle, coverageNotes };
 }
 
 export function isTaskTargetHit(task) {
@@ -383,9 +426,12 @@ export function showTaskDetail(routeKey, provider) {
   const priceLabel = hasStalePrice ? "上次报价（最近查询失败）" : "最新价格";
   const queryLabel = hasStalePrice && task.stale_last_query_time ? "上次报价时间" : "最近查询";
   const queryTime = formatQueryTime(hasStalePrice ? (task.stale_last_query_time || task.last_query_time) : task.last_query_time);
-  const transferPolicy = taskTransferDisplay(task);
-  const airlines = task.preferred_airlines?.length ? task.preferred_airlines.join(", ") : "不限";
-  const passengersText = task.passengers !== null && task.passengers !== undefined && task.passengers !== "" ? ` · ${task.passengers} 人` : "";
+  const { transferText, transferTitle, coverageNotes } = taskTransferShortAndCoverage(task);
+  const metaParts = [cabinLabel(task.cabin), transferText];
+  if (task.passengers !== null && task.passengers !== undefined && task.passengers !== "") metaParts.push(`${task.passengers} 人`);
+  if (task.preferred_airlines?.length) metaParts.push(task.preferred_airlines.join(", "));
+  metaParts.push(...coverageNotes);
+  const metaTitleAttr = transferTitle ? ` title="${escapeHtml(transferTitle)}"` : "";
   const targetMeta = task.target_price != null
     ? ` · 目标价 ${formatCurrencyAmount(task.target_currency || "CNY", task.target_price)}${task.target_currency_mismatch
       ? "（币种不同，未换算）"
@@ -393,8 +439,13 @@ export function showTaskDetail(routeKey, provider) {
         ? "（已达标）"
         : (task.target_price_reference_below ? "（参考低于目标，未含税费）" : ""))}`
     : "";
+  const taxScopeTitleText = task.target_price_scope_note
+    ? (String(task.target_price_scope_note).includes("不含税起价口径，机建燃油另计")
+      ? String(task.target_price_scope_note)
+      : `${task.target_price_scope_note}（不含税起价口径，机建燃油另计）`)
+    : "不含税起价口径，机建燃油另计";
   const taxScopeNotice = isTaxExcluded
-    ? '<p class="tax-scope-banner">价格口径：每成人不含税直飞起价（需另付机建燃油费，不与含税平台自动比价）。</p>'
+    ? `<p class="tax-scope-banner" title="${escapeHtml(taxScopeTitleText)}">价格口径：每成人不含税直飞起价（机建燃油另计，不与含税平台自动比价）。</p>`
     : "";
   const errorNotice = task.last_error
     ? `<p class="task-error-banner" role="alert">最近查询失败：${escapeHtml(task.last_error)}</p>`
@@ -403,16 +454,9 @@ export function showTaskDetail(routeKey, provider) {
   const scopeChangedHint = task.price_scope_changed
     ? '<div class="detail-scope-change"><span class="muted stale-price-hint">口径已变，不比较涨跌</span></div>'
     : "";
-  const scopeLabelNote = task.price_scope_label
-    ? `<p class="muted price-scope-label">价格口径：${escapeHtml(task.price_scope_label)}</p>`
-    : "";
-  const targetScopeNote = task.target_price_scope_note
-    ? `<p class="muted target-price-scope-note">${escapeHtml(task.target_price_scope_note)}</p>`
-    : "";
-  const coverageNote = task.coverage_note
-    ? `<p class="muted coverage-note">${escapeHtml(task.coverage_note)}</p>`
-    : "";
+  const historyLoadingHtml = renderHistoryLoadingHtml();
 
+  if (typeof closeActiveConfirm === "function") closeActiveConfirm();
   if (drawer.hidden) drawer.returnFocus = document.activeElement;
   document.getElementById("drawerTitle").textContent = cleanDisplayText(title);
   document.getElementById("drawerBody").innerHTML = `
@@ -425,18 +469,15 @@ export function showTaskDetail(routeKey, provider) {
     </div>
     ${scopeChangedHint}
     <div class="detail-meta">
-      <p>${escapeHtml(cabinLabel(task.cabin))} · ${escapeHtml(transferPolicy)}${escapeHtml(passengersText)} · ${escapeHtml(airlines)}${escapeHtml(targetMeta)}</p>
+      <p${metaTitleAttr}>${escapeHtml(metaParts.join(" · "))}${escapeHtml(targetMeta)}</p>
       <p>${escapeHtml(task.itinerary_summary || taskDateText(task))}</p>
-      ${coverageNote}
-      ${scopeLabelNote}
-      ${targetScopeNote}
     </div>
     <section class="detail-history-section">
       <div class="detail-section-head">
         <h3>历史价格走势</h3>
         <span id="drawerHistorySummary" class="muted">正在加载历史记录…</span>
       </div>
-      <div id="drawerHistoryBody" class="detail-history-body"></div>
+      <div id="drawerHistoryBody" class="detail-history-body">${historyLoadingHtml}</div>
     </section>
     ${details}
   `;
@@ -458,14 +499,13 @@ export function showTaskDetail(routeKey, provider) {
       const historyCurrency = stats.currency || task.currency;
       const excludedCount = Number(stats.excluded_count || 0);
       const currencyNote = stats.mixed_currencies ? `（仅统计 ${historyCurrency} 币种）` : "";
-      const scopeSuffix = stats.scope_label ? ` · ${stats.scope_label}` : "";
-      if (excludedCount > 0) {
-        summaryEl.textContent = `统计同口径同出发日 ${Number(stats.count || 0)} 条（已排除 ${excludedCount} 条其他口径/日期）${scopeSuffix}${currencyNote}`;
-      } else {
-        summaryEl.textContent = stats.count
-          ? `共 ${stats.count} 条 · 最低 ${formatCurrencyAmount(historyCurrency, stats.min_price)} · 均价 ${formatCurrencyAmount(historyCurrency, stats.avg_price)}${currencyNote}${scopeSuffix}`
-          : "暂无历史记录";
-      }
+      const summaryText = excludedCount > 0
+        ? `统计同口径同出发日 ${Number(stats.count || 0)} 条（已排除 ${excludedCount} 条其他口径/日期）${currencyNote}`
+        : stats.count
+          ? `共 ${stats.count} 条 · 最低 ${formatCurrencyAmount(historyCurrency, stats.min_price)} · 均价 ${formatCurrencyAmount(historyCurrency, stats.avg_price)}${currencyNote}`
+          : "共 0 条";
+      summaryEl.textContent = summaryText;
+      summaryEl.title = summaryText;
       const matchingTarget = history.target_currency && history.target_currency !== (stats.currency || task.currency)
         ? null
         : history.target_price;
@@ -475,7 +515,15 @@ export function showTaskDetail(routeKey, provider) {
     .catch((error) => {
       if (reqId !== taskDetailRequestId) return;
       const summaryEl = document.getElementById("drawerHistorySummary");
-      if (summaryEl) summaryEl.textContent = error.message || "历史记录加载失败";
+      const bodyEl = document.getElementById("drawerHistoryBody");
+      const summaryMessage = (error && error.message) || "历史记录加载失败";
+      if (summaryEl) {
+        summaryEl.textContent = "历史价格读取失败";
+        summaryEl.title = summaryMessage;
+      }
+      if (bodyEl) {
+        bodyEl.innerHTML = renderHistoryErrorHtml();
+      }
     });
 }
 
@@ -619,10 +667,7 @@ export function renderTaskSummary(tasks) {
   const container = document.getElementById("taskSummary");
   if (!container) return;
   const allTasks = dashboardState.data.tasks || [];
-  const allTotal = allTasks.length || tasks.length;
-  const totalLabel = tasks.length !== allTotal ? `${tasks.length} / ${allTotal} 项任务` : `${tasks.length} 项任务`;
   const queried = tasks.filter((task) => task.latest_price).length;
-  const autoEnabled = tasks.filter((task) => task.auto_query_enabled).length;
   const nextRuns = tasks
     .filter((task) => task.auto_query_enabled && task.auto_query_next_run_at)
     .sort((left, right) => new Date(left.auto_query_next_run_at) - new Date(right.auto_query_next_run_at));
@@ -640,9 +685,7 @@ export function renderTaskSummary(tasks) {
     ? `<span class="summary-inline-item muted">另有 ${disabledOnlyCount} 条航线因平台停用未列出</span>`
     : "";
   container.innerHTML = `
-    <span class="summary-inline-item"><strong>${escapeHtml(totalLabel)}</strong></span>
     <span class="summary-inline-item"><strong>${queried}</strong> 项有报价</span>
-    <span class="summary-inline-item"><strong>${autoEnabled}</strong> 项自动</span>
     ${nextRunText}
     ${disabledNote}
   `;
@@ -699,7 +742,7 @@ export function renderRunProgressSummary(progress = {}) {
     : "";
   const activeLabel = progress.running
     ? `${providerLabel(current.provider || "")} · ${cleanDisplayText(current.route_display || current.route_key || "正在准备任务")}`
-    : progress.cancelled ? "本轮查询已手动中止" : "最近一轮查询已完成";
+    : progress.cancelled ? "本轮查询已手动中止" : "最近一轮查询记录";
   const currentStage = progress.running
     ? String(progress.current_stage || dashboardState.data?.last_run?.current_stage || "").trim()
     : "";
@@ -727,7 +770,7 @@ export function renderRunProgressSummary(progress = {}) {
           <p class="muted">${escapeHtml(activeLabel)}</p>
           ${currentStage ? `<p class="muted progress-current-stage">当前阶段：${escapeHtml(currentStage)}</p>` : ""}
         </div>
-        <span class="progress-pill">${progress.running ? "查询进行中" : progress.cancelled ? "已中止" : "已完成"}</span>
+        <span class="progress-pill${progress.cancelled ? " is-warning" : ""}">${progress.running ? "查询进行中" : progress.cancelled ? "已中止" : "已完成"}</span>
       </div>
       <div class="progress-track"><div class="progress-bar" style="width:${percent}%"></div></div>
       <div class="progress-kpis">
@@ -789,8 +832,7 @@ export function renderResultChangeSummary(feedback = {}) {
     <div class="change-summary-card">
       <div class="change-head">
         <div>
-          <h3>本轮结果变化摘要</h3>
-          <p class="muted">基于最近一轮成功保存的航线，对比上一条历史快照。</p>
+          <h3>价格涨跌明细</h3>
           ${incomparableCount > 0 ? `<p class="muted change-incomparable-note">不可比 ${incomparableCount} 条（跨口径/改期不比较）</p>` : ""}
         </div>
       </div>
@@ -802,11 +844,11 @@ export function renderResultChangeSummary(feedback = {}) {
       </div>
       <div class="change-columns">
         <div class="change-list">
-          <strong>最值得关注的降价</strong>
+          <strong>降价较多</strong>
           ${renderChangeList(topDown, "这一轮没有出现明显降价。")}
         </div>
         <div class="change-list">
-          <strong>明显涨价</strong>
+          <strong>涨价较多</strong>
           ${renderChangeList(topUp, "这一轮没有出现明显涨价。")}
         </div>
       </div>
@@ -843,13 +885,22 @@ export function renderExpiredShiftBar(tasks = []) {
   if (typeof document === "undefined") return;
   let bar = document.getElementById("expiredShiftBar");
   if (!bar) {
-    const anchor = document.getElementById("loginGuideBanner") || document.getElementById("workspaceTabs");
-    if (!anchor) return;
+    const taskSection = typeof document.querySelector === "function" ? document.querySelector(".task-workspace") : null;
+    if (!taskSection) return;
+    const gateBanner = document.getElementById("airchinaGateBanner");
+    const afterGate = Boolean(gateBanner && gateBanner.parentNode === taskSection && typeof gateBanner.insertAdjacentElement === "function");
+    if (!afterGate && typeof taskSection.insertBefore !== "function" && typeof taskSection.appendChild !== "function") return;
     bar = document.createElement("div");
     bar.id = "expiredShiftBar";
     bar.className = "expired-shift-bar";
     bar.hidden = true;
-    anchor.insertAdjacentElement("afterend", bar);
+    if (afterGate) {
+      gateBanner.insertAdjacentElement("afterend", bar);
+    } else if (typeof taskSection.insertBefore === "function") {
+      taskSection.insertBefore(bar, taskSection.firstChild || taskSection.children?.[0] || null);
+    } else {
+      taskSection.appendChild(bar);
+    }
     bar.addEventListener("click", (event) => {
       const btn = event.target.closest?.("button[data-shift-expired]");
       if (!btn || btn.disabled) return;
@@ -869,7 +920,7 @@ export function renderExpiredShiftBar(tasks = []) {
   bar.innerHTML = `
     <div class="expired-shift-info">
       <strong>${expiredCount} 条监控航线日期已过</strong>
-      <span>可一键顺延到未来日期出发（保持往返 / 多程天数间隔不变）；顺延不会自动恢复 12h 自动开关，原已开自动的航线请确认自动开关。</span>
+      <span>顺延保持往返/多程间隔；不会自动恢复 12h 自动开关</span>
     </div>
     <div class="expired-shift-actions">
       <button type="button" class="ghost compact" data-shift-expired="7">顺延至 7 天后</button>
@@ -911,10 +962,12 @@ export function renderTaskViewTabs(tasks) {
   };
   tabs.querySelectorAll("button[data-task-view]").forEach((button) => {
     const view = button.dataset.taskView;
+    const count = counts[view] || 0;
     const label = button.textContent.replace(/\s+\d+$/, "");
     button.classList.toggle("active", view === dashboardState.activeTaskView);
     button.setAttribute("aria-pressed", String(view === dashboardState.activeTaskView));
-    button.textContent = `${label} ${counts[view] || 0}`;
+    button.textContent = `${label} ${count}`;
+    button.hidden = count === 0 && view !== dashboardState.activeTaskView;
   });
 }
 
@@ -1002,7 +1055,7 @@ export function groupProviderNames(routes) {
 
 export function groupStatusBadge(summary) {
   if (summary.errors.length) return statusBadge("error");
-  if (summary.mismatchCount && !summary.priced.length) return '<span class="status-badge idle">待查新日期</span>';
+  if (summary.mismatchCount && !summary.priced.length) return '<span class="scope-warn-text stale-date-label">待查新日期</span>';
   if (summary.priced.length && !summary.comparable) return statusBadge("warning");
   if (summary.best) return statusBadge("ok");
   if (summary.expired) return statusBadge("expired");
@@ -1035,23 +1088,23 @@ export function renderAirChinaGateBanner(policy) {
   const reasonLabel = reasons[policy.pause_reason] || "需人工检查";
   const waitText = policy.retry_after_seconds ? `（冷却剩余 ${policy.retry_after_seconds} 秒）` : "";
   banner.hidden = false;
-  banner.innerHTML = `
+  const html = `
     <div>
       <strong>国航查询保护已暂停</strong>
       <span>原因：${escapeHtml(reasonLabel)}${escapeHtml(waitText)}。携程与飞猪不受影响。</span>
     </div>
     <div class="actions">
-      <button type="button" class="ghost compact" data-airchina-banner-action="open-workspace">前往国航工具</button>
+      ${!policy.retry_after_seconds ? '<button type="button" class="ghost compact" data-airchina-banner-action="open-workspace">打开国航验证窗口</button>' : ""}
       <button type="button" class="secondary compact" data-airchina-banner-action="resume-policy" ${policy.active || policy.retry_after_seconds ? "disabled" : ""}>已人工检查，解除暂停</button>
     </div>
   `;
+  if (banner.innerHTML !== html) banner.innerHTML = html;
 }
 
 export function renderTargetPricePill(task) {
   if (task.target_price == null) return "";
   const targetText = escapeHtml(formatCurrencyAmount(task.target_currency || "CNY", task.target_price));
   const scopeNote = String(task.target_price_scope_note || "").trim();
-  const taxExcluded = task.quote_terms?.tax_included === false || task.price_kind === "starting_fare";
   const scopeAttr = scopeNote ? ` title="${escapeHtml(scopeNote)}"` : "";
   if (task.date_snapshot_mismatch) {
     return `<span class="muted target-hint"${scopeAttr}>目标 ${targetText}</span>`;
@@ -1065,10 +1118,7 @@ export function renderTargetPricePill(task) {
   if (isTaskTargetHit(task) && !task.last_error) {
     return `<span class="price-change-pill target-hit"${scopeAttr}>达标 · 目标 ${targetText}</span>`;
   }
-  const scopeHint = scopeNote
-    ? `<span class="muted target-hint target-scope-hint">${escapeHtml(scopeNote)}</span>`
-    : (taxExcluded ? '<span class="muted target-hint">不含税起价参考</span>' : "");
-  return `<span class="muted target-hint"${scopeAttr}>目标 ${targetText}</span>${scopeHint}`;
+  return `<span class="muted target-hint"${scopeAttr}>目标 ${targetText}</span>`;
 }
 
 export function toggleTaskGroupExpanded(groupKey) {
@@ -1261,7 +1311,6 @@ export function renderMonitorMetrics(tasks = []) {
     return;
   }
   const routeCount = new Set(active.map((task) => task.route_key)).size || new Set(tasks.map((task) => task.route_key)).size;
-  const autoCount = active.filter((task) => task.auto_query_enabled).length;
   const priced = active.filter((task) => (
     task.latest_price
     && Number.isFinite(Number(task.latest_price))
@@ -1282,24 +1331,25 @@ export function renderMonitorMetrics(tasks = []) {
     : refBelowCount
       ? `已低于设定目标价 · 另有 ${refBelowCount} 项参考低于目标（未含税费）`
       : "已低于设定目标价";
+  const autoOnCount = active.filter((task) => task.auto_query_enabled).length;
   container.hidden = false;
   container.innerHTML = `
     <div class="metric-card">
       <span class="metric-label">监控航线</span>
       <strong class="metric-value">${routeCount}</strong>
-      <span class="metric-sub">${autoCount ? `${autoCount} 项已开 12h 自动` : "手动查询模式"}</span>
+      <span class="metric-sub">${autoOnCount} 项已开 12h 自动</span>
     </div>
     <div class="metric-card">
       <span class="metric-label">当前最低</span>
       <strong class="metric-value">${lowest ? escapeHtml(formatCurrencyAmount("CNY", lowest.latest_price)) : "—"}</strong>
       <span class="metric-sub">${lowestSub}</span>
     </div>
-    <div class="metric-card${downCount ? " metric-positive" : ""}">
+    <div class="metric-card">
       <span class="metric-label">较上次降价</span>
       <strong class="metric-value">${downCount}</strong>
-      <span class="metric-sub">${downCount ? "条航线出现下调" : "价格暂无下调"}</span>
+      <span class="metric-sub">同口径对比上次报价</span>
     </div>
-    <div class="metric-card${hitCount ? " metric-positive" : ""}">
+    <div class="metric-card">
       <span class="metric-label">目标价达标</span>
       <strong class="metric-value">${hitCount}</strong>
       <span class="metric-sub">${hitSub}</span>
@@ -1313,13 +1363,16 @@ export function renderTaskRow(task) {
   row.className = "task-row";
   if (isTaskTargetHit(task)) row.classList.add("target-hit-row");
   if (task.is_expired) row.classList.add("is-expired");
-  const transferPolicy = taskTransferDisplay(task);
-  const airlines = task.preferred_airlines?.length ? task.preferred_airlines.join(", ") : "不限";
-  const metaParts = [taskTripTypeLabel(task), cabinLabel(task.cabin), transferPolicy];
+  const { transferText, transferTitle, coverageNotes } = taskTransferShortAndCoverage(task);
+  const metaTitleAttr = transferTitle ? ` title="${escapeHtml(transferTitle)}"` : "";
+  const metaParts = [];
+  const tripTypeLabel = taskTripTypeLabel(task);
+  if (tripTypeLabel && tripTypeLabel !== "单程") metaParts.push(tripTypeLabel);
+  metaParts.push(cabinLabel(task.cabin), transferText);
   if (task.passengers !== null && task.passengers !== undefined && task.passengers !== "") metaParts.push(`${task.passengers} 人`);
-  if (airlines !== "不限") metaParts.push(airlines);
+  if (task.preferred_airlines?.length) metaParts.push(task.preferred_airlines.join(", "));
   if (task.group_label) metaParts.push(task.group_label);
-  if (task.coverage_note) metaParts.push(task.coverage_note);
+  metaParts.push(...coverageNotes);
   const dateText = taskDateText(task);
   const runInProgress = Boolean(dashboardState.data?.run_feedback?.progress?.running || dashboardState.data?.last_run?.running);
   const runDisabled = (task.is_expired || runInProgress) ? "disabled" : "";
@@ -1333,12 +1386,12 @@ export function renderTaskRow(task) {
       ? `<strong class="muted">本次失败</strong><span class="muted stale-price-hint">上次：${escapeHtml(formatCurrencyAmount(task.currency, task.stale_latest_price))}</span>`
       : '<strong class="task-price-amount muted">暂无</strong>');
   row.innerHTML = `
-    <td data-label="状态" class="cell-status">${task.date_snapshot_mismatch ? '<span class="status-badge idle">待查新日期</span>' : statusBadge(task.status)}</td>
+    <td data-label="状态" class="cell-status">${task.date_snapshot_mismatch ? '<span class="scope-warn-text stale-date-label">待查新日期</span>' : statusBadge(task.status)}</td>
     <td data-label="平台" class="cell-provider"><span class="provider-tag">${escapeHtml(providerLabel(task.provider))}</span></td>
     <td data-label="航线与条件" class="cell-route">
       <div class="task-route-main">
         <strong title="${escapeHtml(taskRouteFullDisplay(task))}">${escapeHtml(taskRouteDisplay(task))}</strong>
-        <span class="muted task-route-meta">${escapeHtml(metaParts.join(" · "))}</span>
+        <span class="muted task-route-meta"${metaTitleAttr}>${escapeHtml(metaParts.join(" · "))}</span>
         ${renderTaskErrorSnippet(task)}
         ${renderAirchinaRecoverButton(task)}
       </div>
@@ -1348,10 +1401,10 @@ export function renderTaskRow(task) {
       <div class="price-cell">
         <div class="task-price-main">
           ${priceContent}
-          ${renderMiniSparkline(task)}
+          <span class="task-sparkline-slot">${renderMiniSparkline(task)}</span>
         </div>
         <div class="task-price-pills">
-          ${renderTaxScopePill(task)}
+          ${task.target_price_reference_below ? "" : renderTaxScopePill(task)}
           ${renderPriceChangePill(task)}
           ${task.price_scope_changed ? '<span class="muted stale-price-hint">口径已变，不比较涨跌</span>' : ""}
           ${renderTargetPricePill(task)}
@@ -1362,12 +1415,12 @@ export function renderTaskRow(task) {
     <td data-label="最低价航班" class="cell-flight">
       <div class="task-flight-mini">
         <span>${escapeHtml(taskFlightSummary(task))}</span>
-        ${detailButton(task)}
       </div>
     </td>
     <td data-label="自动查询" class="cell-auto">${renderTaskAutoCell(task)}</td>
     <td data-label="操作" class="cell-actions">
       <div class="task-action-stack">
+        ${detailButton(task)}
         <button class="secondary compact" type="button" data-task-action="run-route" data-key="${escapeHtml(task.route_key)}" data-provider="${escapeHtml(task.provider)}" ${runDisabled} ${runTitle}>查询</button>
         <button class="ghost compact subtle-action" type="button" data-task-action="edit-route" data-key="${escapeHtml(task.route_key)}">编辑</button>
         ${deleteAction}
@@ -1398,7 +1451,7 @@ export function renderTaskGroupRow(group) {
   const expanded = dashboardState.expandedTaskGroups instanceof Set && dashboardState.expandedTaskGroups.has(group.key);
   const hitCount = summary.tasks.filter((task) => isTaskTargetHit(task)).length;
   const refBelowCount = summary.tasks.filter((task) => task.target_price_reference_below && !task.date_snapshot_mismatch).length;
-  const hitBadge = hitCount ? `<span class="price-change-pill target-hit">${hitCount} 条已达标</span>` : "";
+  const hitBadge = hitCount ? `<span class="target-hit-text">${hitCount} 条已达标</span>` : "";
   const refBelowBadge = refBelowCount ? `<span class="muted target-ref-below-hint scope-warn-text">${refBelowCount} 项参考低于目标（未含税费）</span>` : "";
   const editGroupButton = isMultiCity
     ? ""
@@ -1439,7 +1492,7 @@ export function renderTaskGroupRow(group) {
     <td data-label="操作">
       <div class="task-action-stack">
         ${airchinaGroupRecoverButton}
-        <button class="ghost compact" type="button" data-task-action="run-group" data-group-id="${escapeHtml(group.group_id)}" data-provider="${escapeHtml(group.provider)}" ${runDisabled} ${runTitle}>查本平台</button>
+        <button class="ghost compact" type="button" data-task-action="run-group" data-group-id="${escapeHtml(group.group_id)}" data-provider="${escapeHtml(group.provider)}" ${runDisabled} ${runTitle}>查询${escapeHtml(providerLabel(group.provider))}</button>
         ${editGroupButton}
         <button class="ghost compact danger" type="button" data-task-action="delete-group" data-group-id="${escapeHtml(group.group_id)}">删除整组</button>
       </div>
@@ -1453,7 +1506,7 @@ export function renderTaskGroupDetailRow(group) {
   const runningNow = Boolean(dashboardState.data?.run_feedback?.progress?.running || dashboardState.data?.last_run?.running);
   const detailRows = summary.tasks.map((task) => `
     <div class="multi-city-detail-row${isTaskTargetHit(task) ? " target-hit-row" : ""}" role="group">
-      <div>${task.date_snapshot_mismatch ? '<span class="status-badge idle">待查新日期</span>' : statusBadge(task.status)}</div>
+      <div>${task.date_snapshot_mismatch ? '<span class="scope-warn-text stale-date-label">待查新日期</span>' : statusBadge(task.status)}</div>
       <div>
         <strong>${escapeHtml(taskRouteDisplay(task))}</strong>
         <span>${escapeHtml(taskDateText(task))}</span>
@@ -1545,6 +1598,16 @@ function restoreTaskTableFocus(body, desc) {
 }
 
 export function renderTasks(tasks) {
+  const clearFiltersBtn = document.getElementById("clearTaskFiltersBtn");
+  if (clearFiltersBtn) {
+    const hasFilter = Boolean(
+      document.getElementById("providerFilter")?.value
+      || document.getElementById("cabinFilter")?.value
+      || String(document.getElementById("routeSearchInput")?.value || "").trim()
+      || dashboardState.activeTaskView !== "all",
+    );
+    clearFiltersBtn.hidden = !hasFilter;
+  }
   const filtered = filteredTasks(tasks);
   const displayRows = collapseTaskGroups(filtered);
   const body = document.getElementById("taskTableBody");
@@ -1637,7 +1700,7 @@ export function renderRoutes(routes) {
         </ol>
         <div class="actions">
           <button type="button" class="primary compact" data-action="fill-example">填入示例航线</button>
-          <button type="button" class="ghost compact" data-action="goto-profiles">去准备登录态</button>
+          <button type="button" class="ghost compact" data-action="goto-profiles">去浏览器档案登录</button>
         </div>
       </div>
     `;
@@ -1664,18 +1727,18 @@ export function renderRoutes(routes) {
     const allProvidersOff = Boolean(enabledSet && providerNames.length && onProviders.length === 0);
     const disabledAttr = (isExpired || allProvidersOff) ? "disabled" : "";
     const airlines = route.preferred_airlines?.join(", ") || "";
-    const transferPolicy = transferPolicyLabel(route.transfer_policy || "any");
+    const transferPolicy = providerNames.length && providerNames.every((name) => name === "airchina")
+      ? "仅直飞"
+      : transferPolicyLabel(route.transfer_policy || "any");
     const autoEnabledCount = group.routes.filter((item) => item.auto_query_enabled).length;
     const groupAutoAllOn = group.routes.length > 1 && autoEnabledCount === group.routes.length;
-    const autoQueryStatus = isExpired
-      ? "日期已过，已停用"
-      : allProvidersOff
-        ? "平台已停用，暂不自动查询"
-        : group.routes.length > 1
-        ? (autoEnabledCount ? `已开启 ${autoEnabledCount}/${group.routes.length} 条（12h 自动）` : "未开启")
+    const autoLine = isExpired || allProvidersOff
+      ? ""
+      : group.routes.length > 1
+        ? (autoEnabledCount ? `<p class="muted">12h 自动：已开启 ${autoEnabledCount}/${group.routes.length} 条</p>` : "")
         : (route.auto_query_enabled
-          ? `每 ${route.auto_query_interval_hours || 12} 小时 · 下次 ${formatQueryTime(route.auto_query_next_run_at)}`
-          : "未开启");
+          ? `<p class="muted">下次自动：${escapeHtml(formatTimeUntil(route.auto_query_next_run_at))} · 每 ${escapeHtml(route.auto_query_interval_hours || 12)} 小时</p>`
+          : "");
     const targetLine = route.target_price != null
       ? `<p>目标价：${escapeHtml(formatCurrencyAmount(route.target_currency || "CNY", route.target_price))}</p>`
       : "";
@@ -1706,9 +1769,9 @@ export function renderRoutes(routes) {
       : `
         <button class="ghost compact" type="button" data-action="run-route" data-key="${escapeHtml(route.route_key)}" ${disabledAttr}>立即查询</button>
         <button class="ghost compact" type="button" data-action="toggle-auto" data-enabled="${route.auto_query_enabled ? "true" : "false"}" data-key="${escapeHtml(route.route_key)}" ${disabledAttr}>
-          ${route.auto_query_enabled ? "关自动" : "开 12h 自动"}
+          ${route.auto_query_enabled ? "关 12h 自动" : "开 12h 自动"}
         </button>
-        <button class="ghost compact" type="button" data-action="edit" data-key="${escapeHtml(route.route_key)}">${isExpired ? "改日期 / 编辑" : "编辑"}</button>
+        <button class="ghost compact" type="button" data-action="edit" data-key="${escapeHtml(route.route_key)}"${isExpired ? ' title="行程日期已过，请编辑更新日期"' : ""}>编辑</button>
         <button class="ghost compact danger" type="button" data-action="delete" data-key="${escapeHtml(route.route_key)}">删除</button>
       `;
     const dateLine = taskDateText(route);
@@ -1719,8 +1782,8 @@ export function renderRoutes(routes) {
         <p>${escapeHtml(dateLine)} · ${escapeHtml(providers)}</p>
         <p>${taskTripTypeLabel(route)} · ${escapeHtml(cabinLabel(route.cabin))} · ${escapeHtml(transferPolicy)} · ${escapeHtml(route.passengers)} 人${airlines ? ` · ${escapeHtml(airlines)}` : ""}</p>
         ${targetLine}
-        <p>自动查询：${escapeHtml(autoQueryStatus)}</p>
-        ${offProviders.length && !isExpired ? `<p class="muted route-off-provider-note">已停用平台暂不查询：${escapeHtml(offProviders.map(providerLabel).join("、"))}${allProvidersOff ? "（可在「设置」重新启用）" : ""}</p>` : ""}
+        ${autoLine}
+        ${offProviders.length && !isExpired ? `<p class="muted route-off-provider-note">已停用平台暂不查询：${escapeHtml(offProviders.map(providerLabel).join("、"))}</p>` : ""}
       </div>
       <div class="card-actions">
         ${routeActions}
@@ -1909,7 +1972,7 @@ export function ensureAirchinaMonitorRecoveryBanner() {
       <label class="airchina-auto-continue-toggle" title="人工在浏览器窗口完成验证后，自动检测并继续查询所有待恢复国航航线"><input type="checkbox" id="airchinaMonitorAutoContinueChk" checked /><span>过验证后自动继续</span><span id="airchinaAutoVerifyHint" class="muted"></span></label>
       <button type="button" class="secondary compact" id="airchinaMonitorContinueBtn" data-airchina-recovery-action="continue">我已完成验证，继续查询</button>
       <button type="button" class="ghost compact" id="airchinaMonitorContinueAllBtn" data-airchina-recovery-action="continue-all" hidden></button>
-      <button type="button" class="ghost compact" id="airchinaMonitorReopenBtn" data-airchina-recovery-action="reopen">重新打开窗口</button>
+      <button type="button" class="ghost compact" id="airchinaMonitorReopenBtn" data-airchina-recovery-action="reopen">重新打开国航窗口</button>
       <button type="button" class="ghost compact subtle-action" id="airchinaMonitorDismissBtn" data-airchina-recovery-action="dismiss" aria-label="收起国航恢复提示">收起</button>
     </div>
   `;
@@ -2597,8 +2660,10 @@ export function renderDashboard(data) {
       delete overviewDetails.dataset.userToggled;
     } else {
       overviewSummary.textContent = progress.running
-        ? `本轮概况：查询进行中（${progress.completed_targets || 0}/${progress.total_targets || 0}）`
-        : `本轮概况：降价 ${downCount} · 涨价 ${upCount} · 已保存 ${progress.saved || 0} 条`;
+        ? `本轮查询进行中（${progress.completed_targets || 0}/${progress.total_targets || 0}）`
+        : (downCount === 0 && upCount === 0 && !progress.saved
+          ? "上一轮查询已完成 · 无涨跌变化"
+          : `上一轮查询：降价 ${downCount} · 涨价 ${upCount} · 已保存 ${progress.saved || 0} 条`);
       const isMobile = window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
       if (!overviewDetails.dataset.userToggled && !isMobile) overviewDetails.open = Boolean(progress.running);
     }

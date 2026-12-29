@@ -13,6 +13,21 @@ export function handleUiError(error, fallback = "操作失败") {
   notifyComplete(error?.message || fallback, { kind: "warning", durationMs: 5200 });
 }
 
+function confirmDeleteRoute(label, count = 1) {
+  const message = count > 1
+    ? `${label}（关联 ${count} 个平台监控行一并移除），历史快照保留。`
+    : `${label} 的监控配置将移除，历史快照保留。`;
+  return confirmAction(message, { title: "删除航线", confirmText: "删除", danger: true });
+}
+
+function confirmDeleteRouteGroup() {
+  return confirmAction("组内全部候选航线将移除，历史快照保留在本地。", {
+    title: "删除整组航线",
+    confirmText: "删除",
+    danger: true,
+  });
+}
+
 (() => {
   const exportMenu = document.querySelector(".export-menu");
   if (!exportMenu) return;
@@ -68,10 +83,6 @@ document.getElementById("cancelRunBtn")?.addEventListener("click", async () => {
     if (btn) btn.disabled = false;
   }
 });
-document.getElementById("reportBtn")?.addEventListener("click", () => {
-  runAction("/api/report", "报告已刷新")
-    .catch((error) => handleUiError(error, "刷新报告失败"));
-});
 document.getElementById("reloadBtn")?.addEventListener("click", async () => {
   const btn = document.getElementById("reloadBtn");
   btn.dataset.busy = "true";
@@ -81,9 +92,9 @@ document.getElementById("reloadBtn")?.addEventListener("click", async () => {
   try {
     await fetchDashboard();
     await fetchLog();
-    notifyComplete("数据已刷新");
+    notifyComplete("本地数据已刷新");
   } catch (error) {
-    handleUiError(error, "刷新数据失败");
+    handleUiError(error, "刷新本地数据失败");
   } finally {
     delete btn.dataset.busy;
     btn.disabled = false;
@@ -177,6 +188,7 @@ document.getElementById("clearTaskFiltersBtn")?.addEventListener("click", () => 
   if (p) p.value = "";
   if (c) c.value = "";
   if (s) s.value = "";
+  dashboardState.activeTaskView = "all";
   renderTasks(dashboardState.data.tasks || []);
   s?.focus();
 });
@@ -185,13 +197,20 @@ document.getElementById("airchinaGateBanner")?.addEventListener("click", async (
   if (!button) return;
   const action = button.dataset.airchinaBannerAction;
   if (action === "open-workspace") {
-    setWorkspaceTab("experiments");
+    button.disabled = true;
+    try {
+      await handleAirchinaMonitorAction("airchina-recover", "");
+    } catch (error) {
+      handleUiError(error, "打开国航恢复窗口失败");
+    } finally {
+      button.disabled = false;
+    }
     return;
   }
   if (action === "resume-policy") {
     const ok = await confirmAction(
-      "确认已人工检查国航访问状态？解除本地暂停不会自动提交查询。",
-      { title: "解除国航查询暂停", confirmText: "确认解除" },
+      "解除本地暂停不会自动提交查询；请先确认已在浏览器完成人工检查。",
+      { title: "解除国航查询暂停", confirmText: "解除暂停" },
     );
     if (!ok) return;
     button.disabled = true;
@@ -317,12 +336,7 @@ document.getElementById("taskTableBody").addEventListener("click", async (event)
     const info = (dashboardState.data.routes || []).find(r => r.route_key === button.dataset.key);
     const label = info ? `${info.origin || ""} → ${info.destination || ""}` : "该航线";
     const count = Array.isArray(info?.providers) ? info.providers.length : 1;
-    const scope = count > 1 ? `（该行关联的 ${count} 个平台监控行将一并删除，历史快照保留）` : "（历史快照保留）";
-    const ok = await confirmAction(`确定删除航线 ${label}？${scope}`, {
-      title: "删除航线",
-      confirmText: "确认删除",
-      danger: true,
-    });
+    const ok = await confirmDeleteRoute(label, count);
     if (!ok) return;
     button.disabled = true;
     try {
@@ -335,11 +349,7 @@ document.getElementById("taskTableBody").addEventListener("click", async (event)
     return;
   }
   if (action === "delete-group") {
-    const ok = await confirmAction("确定删除整个航线组及其全部候选航线？历史快照仍保留在本地数据库中。", {
-      title: "删除整组航线",
-      confirmText: "确认删除",
-      danger: true,
-    });
+    const ok = await confirmDeleteRouteGroup();
     if (!ok) return;
     button.disabled = true;
     try {
@@ -394,11 +404,7 @@ document.getElementById("routeList").addEventListener("click", async (event) => 
   if (action === "delete") {
     const info = (dashboardState.data.routes || []).find(r => r.route_key === routeKey);
     const label = info ? `${info.origin || ""} → ${info.destination || ""}` : "该航线";
-    const ok = await confirmAction(`确定删除航线 ${label} 的监控配置？（历史快照保留）`, {
-      title: "删除航线",
-      confirmText: "确认删除",
-      danger: true,
-    });
+    const ok = await confirmDeleteRoute(label, 1);
     if (!ok) return;
     button.disabled = true;
     try {
@@ -411,11 +417,7 @@ document.getElementById("routeList").addEventListener("click", async (event) => 
     return;
   }
   if (action === "delete-group") {
-    const ok = await confirmAction("确定删除整个航线组及其全部候选航线？", {
-      title: "删除整组航线",
-      confirmText: "确认删除",
-      danger: true,
-    });
+    const ok = await confirmDeleteRouteGroup();
     if (!ok) return;
     button.disabled = true;
     try {

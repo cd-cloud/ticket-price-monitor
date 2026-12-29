@@ -83,7 +83,7 @@ export function updateTailFormSummary() {
         : airlineValue;
     const pax = Number(value("tailPassengersInput") || 1);
     filters.textContent = [
-      cabinLabel(value("tailCabinSelect")), airlineLabel, pax > 1 ? `${pax} 人` : "",
+      document.getElementById("tailCabinSelect")?.selectedOptions?.[0]?.textContent || cabinLabel(value("tailCabinSelect")), airlineLabel, pax > 1 ? `${pax} 人` : "",
     ].filter(Boolean).join(" · ");
     filters.title = filters.textContent;
   }
@@ -651,9 +651,8 @@ export function ensureTailDiscoveryPanel() {
     <div class="panel-head">
       <div class="tail-title-group">
         <div class="tail-title-row">
-          <h2>甩尾查询</h2>
-          <span class="tail-hero-tag">买联程只坐首段</span>
-          <p class="tail-intro-note muted">买 A→C 联程、只坐 A→B，后半段不坐，用组合低价到中转地。</p>
+          <h2>甩尾发现</h2>
+          <span class="tail-hero-tag" title="买 A→C 联程、只坐 A→B">买联程只坐首段</span>
         </div>
       </div>
       <div class="tail-subnav" role="group" aria-label="甩尾发现子页面">
@@ -770,16 +769,6 @@ export function ensureTailDiscoveryPanel() {
                 </div>
               </div>
             </details>
-            <details class="tail-settings accordion-item" id="tailScheduleSettings">
-              <summary class="accordion-button"><span class="tail-settings-title">定时监控</span> <span id="tailScheduleSummary" class="muted">未设置</span></summary>
-              <div class="tail-settings-grid accordion-body">
-                <label>查询频率<select id="tailScheduleIntervalInput"><option value="1">每天</option><option value="2">每 2 天</option><option value="3">每 3 天</option><option value="7">每周</option></select></label>
-                <label>查询时间<input id="tailScheduleTimeInput" type="time" value="09:00" /></label>
-                <div class="tail-wide tail-schedule-actions"><button id="tailScheduleSaveBtn" class="ghost" type="button">保存当前条件为定时查询</button></div>
-                <p class="muted tail-wide">需保持本机服务运行才会执行；出发日期过期后自动停用。</p>
-                <div id="tailScheduleList" class="tail-schedule-list tail-wide" aria-live="polite"></div>
-              </div>
-            </details>
           </div>
           </div>
         </fieldset>
@@ -792,6 +781,16 @@ export function ensureTailDiscoveryPanel() {
         <span id="tailRunHint" class="muted">填写出发地和实际到达地后开始查询；下方只坐这一段。</span>
         <p id="tailActionError" role="alert" hidden></p>
       </div>
+      <details class="tail-settings accordion-item" id="tailScheduleSettings">
+        <summary class="accordion-button"><span class="tail-settings-title">定时监控</span> <span id="tailScheduleSummary" class="muted">未设置</span></summary>
+        <div class="tail-settings-grid accordion-body">
+          <label>查询频率<select id="tailScheduleIntervalInput"><option value="1">每天</option><option value="2">每 2 天</option><option value="3">每 3 天</option><option value="7">每周</option></select></label>
+          <label>查询时间<input id="tailScheduleTimeInput" type="time" value="09:00" /></label>
+          <div class="tail-wide tail-schedule-actions"><button id="tailScheduleSaveBtn" class="ghost" type="button">保存为定时查询</button></div>
+          <p class="muted tail-wide">需保持本机服务运行才会执行；出发日期过期后自动停用。</p>
+          <div id="tailScheduleList" class="tail-schedule-list tail-wide" aria-live="polite"></div>
+        </div>
+      </details>
     </form>
     <p id="tailConnectionStatus" role="status" hidden></p>
     <div id="tailActiveRunBanner" class="tail-active-run-banner" role="status" hidden></div>
@@ -808,9 +807,8 @@ export function ensureTailDiscoveryPanel() {
           <label id="tailJobPickerLabel">切换任务<select id="tailJobPicker"><option value="">尚无任务</option></select></label>
         </div>
         <details id="tailTaskContextDetails">
-          <summary><span>下方结果的条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
+          <summary><span>任务条件</span><span id="tailTaskContextSummary" class="muted">选择已有任务</span></summary>
           <p id="tailTaskConditions" class="muted"></p>
-          <p id="tailResultScopeNote" class="muted">只显示该任务已保存的报价；改上方条件后需点击查询才会重查。</p>
         </details>
         <section id="tailHistoryPanel" class="tail-history-panel" aria-label="历史查询记录" hidden></section>
         <div id="tailAllHistoryHeading" class="tail-all-history-heading" hidden>
@@ -1044,9 +1042,9 @@ export function ensureTailDiscoveryPanel() {
     const action = button.dataset.tailScheduleAction;
     if (action === "delete") {
       const text = item.querySelector("strong")?.textContent?.trim() || "";
-      const ok = await confirmAction(`确定删除定时计划「${text}」吗？`, {
+      const ok = await confirmAction(`「${text}」删除后不再按该计划自动查询。`, {
         title: "删除定时计划",
-        confirmText: "确认删除",
+        confirmText: "删除",
         danger: true,
       });
       if (!ok) return;

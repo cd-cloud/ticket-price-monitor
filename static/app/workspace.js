@@ -1,6 +1,6 @@
 import { dashboardState, workspaceState, browserProfileState, tailState } from "./store.js";
 import { ACTIVE_TAIL_JOB_STATUSES } from "./common.js";
-import { ensureTaskDetailDrawer, renderGlobalRunStatus, fetchLog, scheduleDashboardPolling } from "./dashboard.js";
+import { ensureTaskDetailDrawer, renderGlobalRunStatus, fetchLog, scheduleDashboardPolling, ensureTaskViewTabs } from "./dashboard.js";
 import { ensureBrowserProfilePanel, ensureLoginGuideBanner, renderLoginGuideBanner } from "./browser_profiles.js";
 import { ensureTailDiscoveryPanel } from "./tail_form.js";
 import { ensureSettingsPanel, fetchSettings } from "./settings.js";
@@ -11,7 +11,9 @@ export function organizeDashboardLayout() {
   ensureBrowserProfilePanel();
   ensureSettingsPanel();
   ensureWorkspaceTabs();
+  if (typeof ensureTaskViewTabs === "function") ensureTaskViewTabs();
   setWorkspaceTab(workspaceState.activeTab, { persist: false });
+  fetchSettings(false).catch(() => {});
 }
 
 export function workspacePanelMap() {
@@ -141,6 +143,9 @@ export function setWorkspaceTab(tab, options = {}) {
     document.querySelectorAll(".export-menu[open]").forEach(menu => { menu.open = false; });
     const nextSteps = document.getElementById("routeSavedNextSteps");
     if (nextSteps) nextSteps.hidden = true;
+    const drawer = document.getElementById("taskDetailDrawer");
+    if (drawer && !drawer.hidden) { drawer.hidden = true; drawer.returnFocus = null; }
+    try { renderLoginGuideBanner(); } catch (_err) {}
     if (typeof window !== "undefined") window.dispatchEvent(new Event("workspace-tab-changed"));
   }
   syncWorkspaceStickyOffsets();
@@ -179,6 +184,7 @@ export function updateWorkspaceTabs() {
     if (!badge) return;
     badge.textContent = value;
     badge.hidden = !value;
+    badge.className = key === "profiles" && value ? "is-alert" : "";
     const button = tabs.querySelector(`[data-workspace-tab="${key}"]`);
     const option = tabs.querySelector(`[data-workspace-option="${key}"]`);
     if (button && option) option.textContent = `${button.firstChild.textContent.trim()}${value ? ` · ${value}` : ""}`;
