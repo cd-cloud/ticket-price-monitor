@@ -105,21 +105,27 @@ def build_dashboard_payload(
         ]
         expired = route_is_expired(route, today=current_day)
         legacy_key = getattr(route, "legacy_route_key", route.route_key)
+        other_route_keys = {getattr(r, "route_key", "") for r in config.routes if r is not route}
         for provider_name in providers:
             key = f"{provider_name}::{route.route_key}"
             fallback_key = f"{provider_name}::{legacy_key}"
-            latest = latest_by_pair.get(key) or (latest_by_pair.get(fallback_key) if fallback_key != key else None)
+            allow_legacy = (
+                fallback_key != key
+                and legacy_key not in other_route_keys
+                and bool(getattr(route, "allow_legacy_route_key", True))
+            )
+            latest = latest_by_pair.get(key) or (latest_by_pair.get(fallback_key) if allow_legacy else None)
             previous = previous_by_pair.get(key) if key in latest_by_pair else (
-                previous_by_pair.get(fallback_key) if fallback_key != key else None
+                previous_by_pair.get(fallback_key) if allow_legacy else None
             )
             expected_date = str(route.departure_date or "")
             legacy_error = route_errors.get((provider_name, route.route_key))
-            if legacy_error is None and fallback_key != key:
+            if legacy_error is None and allow_legacy:
                 legacy_error = route_errors.get((provider_name, legacy_key))
             error_entry: dict[str, Any] | None = None
             if isinstance(route_error_details, dict):
                 candidate = route_error_details.get(key)
-                if candidate is None and fallback_key != key:
+                if candidate is None and allow_legacy:
                     candidate = route_error_details.get(fallback_key)
                 if isinstance(candidate, dict):
                     error_entry = candidate

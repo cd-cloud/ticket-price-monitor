@@ -549,11 +549,25 @@ class FlightPriceApplication:
         if route is None:
             route = next((item for item in routes if getattr(item, "legacy_route_key", None) == route_key), None)
         legacy_key = getattr(route, "legacy_route_key", None) if route else None
+        if route:
+            other_route_keys = {getattr(item, "route_key", None) for item in routes if item is not route}
+            history_legacy_key = (
+                legacy_key
+                if (
+                    legacy_key
+                    and legacy_key != route.route_key
+                    and legacy_key not in other_route_keys
+                    and bool(getattr(route, "allow_legacy_route_key", True))
+                )
+                else None
+            )
+        else:
+            history_legacy_key = None
         expected_departure_date = str(getattr(route, "departure_date", "") or "") if route else ""
         rows = self.repository.fetch_route_price_history(
             route_key,
             provider=provider,
-            legacy_route_key=legacy_key,
+            legacy_route_key=history_legacy_key,
             limit=limit,
         )
         points: list[dict[str, Any]] = []

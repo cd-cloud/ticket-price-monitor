@@ -1080,6 +1080,7 @@ class AirChinaQueryMixin:
         recent_successes_seed: list[dict[str, Any]] | None = None,
         recent_failures_seed: list[dict[str, Any]] | None = None,
         prior_quote_scopes: dict[tuple[str, str], tuple[dict[str, Any] | None, str | None]] | None = None,
+        prior_currencies: dict[tuple[str, str], str | None] | None = None,
         monitor_session: bool = False,
     ) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         from providers import airchina
@@ -1276,11 +1277,16 @@ class AirChinaQueryMixin:
                             "provider": provider_name,
                             "route_key": route.route_key,
                             "price": outcome.price,
+                            "currency": snapshot_result.currency,
                             "observed_at": snapshot_result.observed_at,
                             "quote_terms": dict(terms_value) if isinstance(terms_value, dict) else None,
                             "price_kind": kind_value if isinstance(kind_value, str) else "starting_fare",
                             "prior_quote_terms": prior_terms,
                             "prior_price_kind": prior_kind,
+                            "prior_currency": (
+                                prior_currencies.get((route.route_key, provider_name))
+                                if prior_currencies is not None else None
+                            ),
                         }
                         saved_pairs.append(saved_pair)
                         recent_successes.append(

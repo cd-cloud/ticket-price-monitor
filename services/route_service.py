@@ -80,13 +80,102 @@ class RouteService:
         self.auto_query_interval_hours = auto_query_interval_hours
         self.rebind_snapshots = rebind_snapshots
 
-    def _rebind_route_history(self, previous_route: RouteQuery | None, previous_key: str, new_route: RouteQuery) -> None:
-        if not callable(self.rebind_snapshots):
+    def _rebind_route_history(
+        self,
+        previous_route: RouteQuery | None,
+        new_route: RouteQuery,
+        final_routes: list[RouteQuery],
+    ) -> None:
+        if not callable(self.rebind_snapshots) or not self._can_rebind_for_date_change(previous_route, new_route):
             return
-        prior_keys = [previous_key]
-        if previous_route is not None:
-            prior_keys.extend([previous_route.route_key, previous_route.legacy_route_key])
-        self.rebind_snapshots(prior_keys, new_route.route_key)
+        sources = [previous_route] if previous_route is not None else []
+        protected_keys = self._protected_rebind_keys(final_routes, sources, previous_route)
+        prior_keys = self._rebind_prior_keys(previous_route, new_route.route_key, protected_keys)
+        if prior_keys:
+            self.rebind_snapshots(prior_keys, new_route.route_key)
+
+    @staticmethod
+    def _protected_rebind_keys(
+        final_routes: list[RouteQuery],
+        source_routes: list[RouteQuery],
+        current_old: RouteQuery | None,
+    ) -> set[str]:
+        protected = {item.route_key for item in final_routes} | {
+            item.legacy_route_key for item in final_routes
+        }
+        for source in source_routes:
+            if source is not current_old:
+                protected.add(source.route_key)
+                protected.add(source.legacy_route_key)
+        if current_old is not None and current_old.route_key not in {item.route_key for item in final_routes}:
+            protected.discard(current_old.route_key)
+        return protected
+
+    @staticmethod
+    def _rebind_prior_keys(old_route: RouteQuery | None, new_key: str, protected_keys: set[str]) -> list[str]:
+        if old_route is None or not new_key:
+            return []
+        prior_keys: list[str] = []
+        if old_route.route_key and old_route.route_key != new_key and old_route.route_key not in protected_keys:
+            prior_keys.append(old_route.route_key)
+        legacy_key = old_route.legacy_route_key
+        if (
+            legacy_key
+            and legacy_key != old_route.route_key
+            and legacy_key != new_key
+            and legacy_key not in protected_keys
+        ):
+            prior_keys.append(legacy_key)
+        return prior_keys
+
+    @staticmethod
+    def _can_rebind_for_date_change(old_route: RouteQuery | None, new_route: RouteQuery) -> bool:
+        if old_route is None or old_route.route_key == new_route.route_key:
+            return False
+        if bool(old_route.is_multi_city) != bool(new_route.is_multi_city):
+            return False
+        if old_route.is_multi_city:
+            old_chain = [
+                (str(seg.origin or "").upper(), str(seg.destination or "").upper())
+                for seg in (old_route.segments or [])
+            ]
+            new_chain = [
+                (str(seg.origin or "").upper(), str(seg.destination or "").upper())
+                for seg in (new_route.segments or [])
+            ]
+            if len(old_chain) != len(new_chain) or old_chain != new_chain:
+                return False
+        elif (
+            str(old_route.origin or "").upper() != str(new_route.origin or "").upper()
+            or str(old_route.destination or "").upper() != str(new_route.destination or "").upper()
+        ):
+            return False
+        if str(old_route.cabin or "").strip().lower() != str(new_route.cabin or "").strip().lower():
+            return False
+        if str(old_route.transfer_policy or "").strip().lower() != str(new_route.transfer_policy or "").strip().lower():
+            return False
+        if int(old_route.passengers or 1) != int(new_route.passengers or 1):
+            return False
+        old_airlines = tuple(sorted({str(c).strip().upper() for c in (old_route.preferred_airlines or []) if str(c).strip()}))
+        new_airlines = tuple(sorted({str(c).strip().upper() for c in (new_route.preferred_airlines or []) if str(c).strip()}))
+        if old_airlines != new_airlines:
+            return False
+        return str(old_route.departure_date or "") != str(new_route.departure_date or "")
+
+    @staticmethod
+    def _shifted_route_copy(route: RouteQuery, target_date: date) -> RouteQuery:
+        old_departure = datetime.strptime(route.departure_date, "%Y-%m-%d").date()
+        delta = timedelta(days=(target_date - old_departure).days)
+        updated = deepcopy(route)
+        updated.departure_date = (old_departure + delta).isoformat()
+        if route.return_date:
+            old_return = datetime.strptime(route.return_date, "%Y-%m-%d").date()
+            updated.return_date = (old_return + delta).isoformat()
+        for segment in updated.segments or []:
+            seg_date = datetime.strptime(segment.departure_date, "%Y-%m-%d").date()
+            segment.departure_date = (seg_date + delta).isoformat()
+        updated.auto_query_next_run_at = None
+        return updated
 
     @staticmethod
     def _match_group_route(route: RouteQuery, candidates: list[RouteQuery], used: set[int]) -> RouteQuery | None:
@@ -172,17 +261,27 @@ class RouteService:
 
             routes = list(config.routes)
             replaced = False
+            replaced_old_route = None
             for index, existing in enumerate(routes):
                 if existing.route_key == previous_key or existing.route_key == route.route_key:
+                    replaced_old_route = existing
                     routes[index] = route
                     replaced = True
                     break
             if not replaced:
                 routes.append(route)
 
+            if replaced_old_route is not None:
+                route.allow_legacy_route_key = replaced_old_route.allow_legacy_route_key
+            if (
+                replaced_old_route is not None
+                and route.route_key != replaced_old_route.route_key
+                and not self._can_rebind_for_date_change(replaced_old_route, route)
+            ):
+                route.allow_legacy_route_key = False
+
             self._save_and_refresh(routes)
-            if existing_route is not None or previous_key:
-                self._rebind_route_history(existing_route, previous_key, route)
+            self._rebind_route_history(replaced_old_route, route, routes)
             saved_route = next((item for item in self.list_routes() if item["route_key"] == route.route_key), route.to_dict())
             return {"saved": True, "route": saved_route}
 
@@ -253,6 +352,20 @@ class RouteService:
                         route.auto_query_enabled = True
                         route.auto_query_interval_hours = self.auto_query_interval_hours
 
+            rebind_pairs: list[tuple[RouteQuery, RouteQuery]] = []
+            used: set[int] = set()
+            for old_route in replaced_group_routes:
+                matched = self._match_group_route(old_route, routes_to_add, used)
+                if matched is None:
+                    continue
+                matched.allow_legacy_route_key = old_route.allow_legacy_route_key
+                if matched.route_key == old_route.route_key:
+                    continue
+                if self._can_rebind_for_date_change(old_route, matched):
+                    rebind_pairs.append((old_route, matched))
+                else:
+                    matched.allow_legacy_route_key = False
+
             routes = [
                 route for route in config.routes
                 if not (
@@ -263,15 +376,13 @@ class RouteService:
             ]
             routes.extend(routes_to_add)
             self._save_and_refresh(routes)
-            if callable(self.rebind_snapshots) and existing_group_routes:
-                used: set[int] = set()
-                for old_route in existing_group_routes:
-                    matched = self._match_group_route(old_route, routes_to_add, used)
-                    if matched is not None and matched.route_key != old_route.route_key:
-                        self.rebind_snapshots(
-                            [old_route.route_key, old_route.legacy_route_key],
-                            matched.route_key,
-                        )
+            if callable(self.rebind_snapshots) and rebind_pairs:
+                source_routes = [old for old, _ in rebind_pairs]
+                for old_route, matched in rebind_pairs:
+                    protected_keys = self._protected_rebind_keys(routes, source_routes, old_route)
+                    prior_keys = self._rebind_prior_keys(old_route, matched.route_key, protected_keys)
+                    if prior_keys:
+                        self.rebind_snapshots(prior_keys, matched.route_key)
             saved_keys = {route.route_key for route in routes_to_add}
             saved_routes = [route for route in self.list_routes() if route["route_key"] in saved_keys]
             return {
@@ -311,37 +422,56 @@ class RouteService:
             today = self._today_for_config(config)
             target_date = today + timedelta(days=days)
             target_str = target_date.isoformat()
+            normalized_group = str(group_id or "").strip()
+            selected = [
+                route
+                for route in config.routes
+                if (not normalized_group or route.group_id == normalized_group)
+                and _route_completion_date(route, today=today)
+            ]
+            selected_ids = {id(route) for route in selected}
+            protected_keys = {route.route_key for route in config.routes if id(route) not in selected_ids}
+            shifted_by_id: dict[int, RouteQuery] = {}
+            for route in selected:
+                updated = self._shifted_route_copy(route, target_date)
+                if updated.route_key in protected_keys:
+                    occupier = next(
+                        (
+                            item for item in config.routes
+                            if id(item) not in selected_ids and item.route_key == updated.route_key
+                        ),
+                        None,
+                    )
+                    group_hint = f"（组 {occupier.group_id}）" if occupier is not None and occupier.group_id else ""
+                    raise ValueError(
+                        f"顺延后的航线 {route.origin}→{route.destination}（{updated.departure_date}）"
+                        f"与现有未顺延监控{group_hint}冲突，请调整对方日期或整组一起顺延。"
+                    )
+                shifted_by_id[id(route)] = updated
+
             new_routes: list[RouteQuery] = []
-            rebindings: list[tuple[list[str], str]] = []
-            seen_keys: set[str] = set()
+            rebind_pairs: list[tuple[RouteQuery, RouteQuery]] = []
+            seen_selected_keys: set[str] = set()
             shifted = 0
             for route in config.routes:
-                normalized_group = str(group_id or "").strip()
-                matches_group = not normalized_group or route.group_id == normalized_group
-                if not matches_group or not _route_completion_date(route, today=today):
-                    if route.route_key not in seen_keys:
-                        new_routes.append(route)
-                        seen_keys.add(route.route_key)
+                if id(route) not in selected_ids:
+                    new_routes.append(route)
                     continue
-                old_departure = datetime.strptime(route.departure_date, "%Y-%m-%d").date()
-                delta = timedelta(days=(target_date - old_departure).days)
-                updated = deepcopy(route)
-                updated.departure_date = (old_departure + delta).isoformat()
-                if route.return_date:
-                    old_return = datetime.strptime(route.return_date, "%Y-%m-%d").date()
-                    updated.return_date = (old_return + delta).isoformat()
-                for segment in updated.segments or []:
-                    seg_date = datetime.strptime(segment.departure_date, "%Y-%m-%d").date()
-                    segment.departure_date = (seg_date + delta).isoformat()
-                updated.auto_query_next_run_at = None
+                updated = shifted_by_id[id(route)]
                 shifted += 1
-                if updated.route_key not in seen_keys:
+                if updated.route_key not in seen_selected_keys:
                     new_routes.append(updated)
-                    seen_keys.add(updated.route_key)
+                    seen_selected_keys.add(updated.route_key)
                     if updated.route_key != route.route_key:
-                        rebindings.append(
-                            ([route.route_key, route.legacy_route_key], updated.route_key),
-                        )
+                        rebind_pairs.append((route, updated))
+
+            rebindings: list[tuple[list[str], str]] = []
+            source_routes = [old for old, _ in rebind_pairs]
+            for route, updated in rebind_pairs:
+                protected_keys = self._protected_rebind_keys(new_routes, source_routes, route)
+                prior_keys = self._rebind_prior_keys(route, updated.route_key, protected_keys)
+                if prior_keys:
+                    rebindings.append((prior_keys, updated.route_key))
 
             self._save_and_refresh(new_routes)
             if callable(self.rebind_snapshots):

@@ -86,16 +86,17 @@ class PriceAnalyzer:
             return pd.DataFrame()
 
         ordered = frame.sort_values("observed_at")
-        group_columns = ["provider", "route_key", "currency"]
+        date_columns = ["departure_date"] if "departure_date" in ordered.columns else []
         scope_columns = [
             col for col in ("price_scope_label", "price_basis", "price_kind")
             if col in ordered.columns
         ]
-        if scope_columns:
+        if scope_columns or date_columns:
             ordered = ordered.copy()
-            for col in scope_columns:
+            for col in (*date_columns, *scope_columns):
                 ordered[col] = ordered[col].fillna("").astype(str)
-            group_columns.extend(scope_columns)
+        group_columns = ["provider", "route_key", "currency", *date_columns]
+        group_columns.extend(scope_columns)
         summary = (
             ordered.groupby(group_columns, dropna=False)
             .agg(
@@ -130,14 +131,15 @@ class PriceAnalyzer:
             col for col in ("price_scope_label", "price_basis", "price_kind")
             if col in frame.columns
         ]
+        date_group = ["departure_date"] if "departure_date" in frame.columns else []
         has_scope = bool(scope_group)
-        if has_scope:
+        if scope_group or date_group:
             frame = frame.copy()
-            for col in scope_group:
+            for col in (*date_group, *scope_group):
                 frame[col] = frame[col].fillna("").astype(str)
         if summary is not None and not summary.empty:
             summary = summary.copy()
-            for col in scope_group:
+            for col in (*date_group, *scope_group):
                 if col in summary.columns:
                     summary[col] = summary[col].fillna("").astype(str)
 
@@ -146,12 +148,12 @@ class PriceAnalyzer:
             best_rows = frame.iloc[0:0].copy()
         else:
             indices = priced.groupby(
-                ["route_key", "provider", "currency", *scope_group], dropna=False
+                ["route_key", "provider", "currency", *date_group, *scope_group], dropna=False
             )["price"].idxmin()
             best_rows = frame.loc[indices].sort_values(
-                ["route_key", "provider", "currency", *scope_group, "price", "observed_at"]
+                ["route_key", "provider", "currency", *date_group, *scope_group, "price", "observed_at"]
             )
-        best_columns = ["provider", "route_key", "price", "currency", "observed_at", *scope_group]
+        best_columns = ["provider", "route_key", "price", "currency", *date_group, "observed_at", *scope_group]
         lines = [f"# {title}", ""]
         if has_scope:
             lines.extend([

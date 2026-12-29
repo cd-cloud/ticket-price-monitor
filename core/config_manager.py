@@ -605,4 +605,5 @@ class ConfigManager:
             group_label=_clean_optional_route_text(item.get("group_label")),
             target_price=_parse_target_price(item.get("target_price")),
             target_currency=str(item.get("target_currency") or "CNY").strip().upper() or "CNY",
+            allow_legacy_route_key=bool(item.get("allow_legacy_route_key", True)),
         )
