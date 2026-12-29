@@ -142,6 +142,8 @@ export function renderSessionHints(hints = []) {
 
 export let activeConfirmCleanup = null;
 
+export function closeActiveConfirm() { if (activeConfirmCleanup) activeConfirmCleanup(false); }
+
 export function confirmAction(message, options = {}) {
   if (typeof document === "undefined" || !document.body) {
     return Promise.resolve(typeof window !== "undefined" && typeof window.confirm === "function"
@@ -152,6 +154,13 @@ export function confirmAction(message, options = {}) {
     activeConfirmCleanup(false);
   }
   return new Promise((resolve) => {
+    const previousFocus = document.activeElement;
+    const openDrawer = typeof document !== "undefined" ? document.getElementById("taskDetailDrawer") : null;
+    const drawerReturnFocus = openDrawer && !openDrawer.hidden ? openDrawer.returnFocus : null;
+    if (openDrawer && !openDrawer.hidden) {
+      openDrawer.hidden = true;
+      openDrawer.returnFocus = null;
+    }
     let dialog = document.getElementById("appConfirmDialog");
     if (!dialog) {
       dialog = document.createElement("div");
@@ -171,7 +180,6 @@ export function confirmAction(message, options = {}) {
       `;
       document.body.appendChild(dialog);
     }
-    const previousFocus = document.activeElement;
     const titleEl = dialog.querySelector("#appConfirmTitle");
     const msgEl = dialog.querySelector("#appConfirmMessage");
     const okBtn = dialog.querySelector("[data-confirm-ok]");
@@ -190,9 +198,11 @@ export function confirmAction(message, options = {}) {
       dialog.hidden = true;
       dialog.removeEventListener("click", onClick);
       document.removeEventListener("keydown", onKeydown);
-      if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === "function") {
-        previousFocus.focus({ preventScroll: true });
-      }
+      const focusTarget = [previousFocus, drawerReturnFocus].find((target) => (
+        target && target !== document.body && target.isConnected
+        && !target.closest?.("[hidden]") && typeof target.focus === "function"
+      ));
+      if (focusTarget) focusTarget.focus({ preventScroll: true });
       resolve(accepted);
     };
     const onClick = (event) => {

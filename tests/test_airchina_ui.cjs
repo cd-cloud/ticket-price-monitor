@@ -440,7 +440,7 @@ test('airchina transfer/passenger/coverage meta never shows 可转机', async ()
     }))}).innerHTML`);
     assert.ok(html.includes('仅直飞'));
     assert.ok(html.includes('1 人'));
-    assert.ok(html.includes('仅 PEK–SHA 直飞'));
+    assert.ok(!html.includes('仅 PEK–SHA 直飞'));
     assert.ok(!html.includes('可转机'));
 
     const fallbackHtml = renderIn(ctx, `renderTaskRow(${JSON.stringify(baseTask({ transfer_policy: 'any' }))}).innerHTML`);
@@ -584,7 +584,7 @@ test('showTaskDetail renders stale price, targetMeta reference note and in-scope
     assert.ok(bodyHtml.includes('上次报价时间'));
     assert.ok(!bodyHtml.includes('暂无价格'));
     assert.ok(bodyHtml.includes('仅直飞') && !bodyHtml.includes('可转机'));
-    assert.ok(bodyHtml.includes('1 人') && bodyHtml.includes('仅 PEK–SHA 直飞'));
+    assert.ok(bodyHtml.includes('1 人') && !bodyHtml.includes('仅 PEK–SHA 直飞'));
     assert.ok(bodyHtml.includes('不含税起价口径，机建燃油另计'));
 
     await new Promise((resolve) => setImmediate(resolve));

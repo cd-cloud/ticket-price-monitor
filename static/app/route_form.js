@@ -52,7 +52,7 @@ export function renderRouteExpansionPreview() {
     detail.textContent = `${issue.replace(/^，/, "")}；可改用「全部组合」或减少多的一方。`;
   } else {
     strong.textContent = `预计创建 ${count} 条航线`;
-    detail.textContent = "，保存后作为同组展示（多个地点用 / 或逗号分隔）";
+    detail.textContent = "，保存后同组展示";
   }
   preview.append(strong, detail);
 }
@@ -292,7 +292,7 @@ export function syncRouteResetButton() {
   const hasInput = ["originInput", "destinationInput", "departureDateInput", "returnDateInput", "airlinesInput", "targetPriceInput"]
     .some((id) => Boolean(document.getElementById(id)?.value?.trim()))
     || Array.from(document.querySelectorAll(".segment-origin, .segment-destination, .segment-date")).some((input) => Boolean(input.value?.trim()));
-  resetBtn.hidden = !editing && !hasInput;
+  resetBtn.hidden = editing || !hasInput;
 }
 
 let activeTripMode = "one_way";
@@ -389,9 +389,7 @@ export function syncRouteTypeMode() {
   }
   const moreSummary = document.querySelector("#routeMoreOptions > summary");
   if (moreSummary) {
-    moreSummary.textContent = isMultiCity
-      ? "更多条件（舱位 / 目标价 / 航司，可选）"
-      : "更多条件（舱位 / 目标价 / 航司 / 批量添加，可选）";
+    moreSummary.textContent = "更多条件（可选）";
   }
   document.getElementById("multiCityBuilder").hidden = !isMultiCity;
   document.querySelectorAll("[data-single-route-field]").forEach((field) => {
@@ -430,8 +428,8 @@ export function syncRouteGroupToggleState() {
   if (hint) {
     hint.hidden = !checkbox.disabled;
     hint.textContent = editingGroup
-      ? "正在编辑整组，保存后更新组内全部航线；如只需修改一条，请取消编辑后点击组内单条的「编辑」。"
-      : "正在编辑单条航线，批量方式已锁定；如需调整分组，请取消编辑后重新添加。";
+      ? "整组更新，如需只改一条请取消编辑"
+      : "编辑中不能切换批量方式";
   }
 }
 

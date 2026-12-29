@@ -38,7 +38,7 @@ Python 测试报告只上传 `test-results/python.xml`，保留 7 天；
 python -m pip install -r requirements-dev.txt -c requirements-constraints.txt
 python -m pytest tests -q -ra --allow-hosts=127.0.0.1,::1 --allow-unix-socket --junitxml=test-results/python.xml
 for file in static/app.js static/app/*.js static/airchina_experiment.js; do node --check "$file"; done
-node --test tests/test_tail_ui.cjs tests/test_app_infrastructure.cjs tests/test_airchina_ui.cjs tests/test_airchina_frontend_parity.cjs tests/test_airchina_dashboard_r2.cjs tests/test_airchina_form_parity.cjs
+node --test tests/test_tail_ui.cjs tests/test_app_infrastructure.cjs tests/test_airchina_ui.cjs tests/test_airchina_frontend_parity.cjs tests/test_airchina_dashboard_r2.cjs tests/test_airchina_form_parity.cjs tests/test_ui_rules_workspace.cjs tests/test_ui_rules_common_profiles.cjs tests/test_ui_rules_settings.cjs tests/test_ui_rules_forms.cjs
 ```
 
 测试报告目录已加入 Git 忽略规则。上述 Python/Node 回归无需浏览器；可选的 patchright、rebrowser-playwright 未安装时会跳过。复现 CI 的离线浏览器 job：
@@ -48,7 +48,10 @@ python -m playwright install chromium
 FLIGHT_TRACKER_TEST_BROWSER_CHANNEL= python tests/browser_airchina_smoke.py --output-dir /tmp/airchina-smoke
 FLIGHT_TRACKER_TEST_BROWSER_CHANNEL= python tests/browser_airchina_formal_smoke.py --output-dir /tmp/airchina-formal-smoke
 FLIGHT_TRACKER_TEST_BROWSER_CHANNEL= python tests/browser_ui_stress.py --output-dir /tmp/ui-stress
+FLIGHT_TRACKER_TEST_BROWSER_CHANNEL= python tests/browser_ui_ten_rules.py --output-dir /tmp/ui-ten-rules
 ```
+
+`tests/browser_ui_ten_rules.py` 在隔离临时配置 + `TestClient` + Playwright 路由拦截下运行（不绑定端口、所有写请求仅本地桩接住），用真实浏览器逐项验收 10 条 UI 准则：无彩色左竖条、正常状态去胶囊且异常徽标醒目（同时保留达标绿行/绿胶囊与不含税琥珀参考胶囊）、无字段复述副文案与重复确认弹窗文案、任意时刻可见模态 ≤1（MutationObserver 峰值监测）、未配置凭据单动作行整行点击与键盘可达/多动作行不误加整行点击、0 计数未激活筛选标签隐藏、单操作确认放弃草稿与 dirty 拦截测试通知、表单与提交按钮顺序、抽屉历史与懒加载骨架固定容器零位移、日志框固定高度、禁用按钮中性灰底与 ≥4.5 对比度以及 390/320px 达标行浅绿底与零横向溢出。
 
 ## 甩尾折叠组件样式构建
 
