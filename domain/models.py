@@ -47,6 +47,7 @@ class RouteQuery:
     group_label: str | None = None
     target_price: float | None = None
     target_currency: str = "CNY"
+    allow_legacy_route_key: bool = True
 
     @property
     def route_key(self) -> str:
@@ -126,6 +127,7 @@ class RouteQuery:
             "group_label": self.group_label,
             "target_price": self.target_price,
             "target_currency": self.target_currency,
+            "allow_legacy_route_key": self.allow_legacy_route_key,
         }
 
     @property

@@ -33,6 +33,21 @@ _MACOS_SUMMARY_LINE_RE = re.compile(r"^另有\s+(\d+)\s+条航线")
 _TAX_EXCLUSIVE_TAG = "（不含税起价，机建燃油另计）"
 
 
+def _currency_symbol(currency: Any) -> str:
+    code = str(currency or "CNY").strip().upper() or "CNY"
+    if code == "CNY":
+        return "¥"
+    if code == "USD":
+        return "$"
+    return f"{code} "
+
+
+def _format_amount(value: Any, currency: Any) -> str:
+    num = float(value)
+    text = str(int(num)) if num.is_integer() else f"{num:.2f}"
+    return f"{_currency_symbol(currency)}{text}"
+
+
 def _macos_notification_body(body: str, *, limit: int = 200) -> str:
     text = str(body or "")
     if len(text) <= limit:
@@ -222,16 +237,35 @@ class NotificationService:
             cur_info = extract_quote_scope(cur_scope)
             cur_tax_included = cur_info["tax_included"]
             cur_price_kind = cur_info["price_kind"]
+            raw_q_cur = pair.get("currency") or cur_info.get("currency")
+            quote_currency = str(raw_q_cur).strip().upper() if raw_q_cur is not None and str(raw_q_cur).strip() else None
+            if quote_currency is None and provider == "priceline":
+                quote_currency = "USD"
             tax_exclusive_reference = bool(
                 cur_tax_included is False or cur_price_kind == "starting_fare" or provider == "airchina"
             )
+            prior_info = extract_quote_scope(prev_scope)
+            raw_prior_cur = pair.get("prior_currency") or prior_info.get("currency")
+            prior_currency = (
+                str(raw_prior_cur).strip().upper()
+                if raw_prior_cur is not None and str(raw_prior_cur).strip()
+                else None
+            )
             target = getattr(route, "target_price", None)
             target_currency = str(getattr(route, "target_currency", "CNY") or "CNY").upper()
+            target_currency_matches = bool(quote_currency is None or quote_currency == target_currency)
+            currency_matches_previous = (
+                previous is None
+                or prior_currency is None
+                or quote_currency is None
+                or quote_currency == prior_currency
+            )
             hit_target = bool(
                 settings.get("notify_target_hit")
                 and not tax_exclusive_reference
                 and target is not None
-                and target_currency == "CNY"
+                and target_currency_matches
+                and currency_matches_previous
                 and price <= float(target)
                 and (previous is None or price < previous)
             )
@@ -239,7 +273,7 @@ class NotificationService:
                 settings.get("notify_target_hit")
                 and tax_exclusive_reference
                 and target is not None
-                and target_currency == "CNY"
+                and target_currency_matches
                 and price <= float(target)
                 and (previous is None or price != previous)
             )
@@ -250,6 +284,7 @@ class NotificationService:
                 and previous is not None
                 and drop_amount >= min_drop
                 and drop_amount > 0
+                and currency_matches_previous
             )
             if not hit_target and not reference_below and not significant_drop:
                 continue
@@ -262,14 +297,15 @@ class NotificationService:
                 or cur_tax_included is False
                 or provider == "airchina"
             )
-            price_text = f"¥{price:g}（不含税起价，机建燃油另计）" if tax_exclusive_fare else f"¥{price:g}"
+            display_currency = quote_currency or target_currency
+            price_text = f"{_format_amount(price, display_currency)}（不含税起价，机建燃油另计）" if tax_exclusive_fare else _format_amount(price, display_currency)
             reasons = []
             if hit_target:
-                reasons.append(f"已达目标 ¥{float(target):g}")
+                reasons.append(f"已达目标 {_format_amount(float(target), target_currency)}")
             if reference_below:
-                reasons.append(f"参考价低于目标 ¥{float(target):g}（未含税费）")
+                reasons.append(f"参考价低于目标 {_format_amount(float(target), target_currency)}（未含税费）")
             if significant_drop:
-                reasons.append(f"较上次降 ¥{drop_amount:g}")
+                reasons.append(f"较上次降 {_format_amount(drop_amount, display_currency)}")
             alerts[(route_key, provider)] = {
                 "hit_target": hit_target,
                 "reference_below": reference_below,

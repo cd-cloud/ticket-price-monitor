@@ -291,6 +291,7 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
         current_details = dict(self.summary_store.get().get("route_error_details") or {})
         errors: list[str] = errors_from_route_error_details(current_details, [])
         prior_prices: dict[tuple[str, str], float | None] = {}
+        prior_currencies: dict[tuple[str, str], str | None] = {}
         prior_quote_scopes: dict[tuple[str, str], tuple[dict[str, Any] | None, str | None]] = {}
         for route, provider_name, _cfg in targets:
             previous = self.repository.latest_snapshot(provider_name, route.route_key)
@@ -304,6 +305,9 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 )
             prior_quote_scopes[(route.route_key, provider_name)] = (
                 quote_scope_from_snapshot(previous) if same_date else (None, None)
+            )
+            prior_currencies[(route.route_key, provider_name)] = (
+                (str(previous.get("currency") or "").strip().upper() or None) if same_date else None
             )
         total_targets = len(targets)
         completed_targets = 0
@@ -358,6 +362,7 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 recent_successes_seed=recent_successes,
                 recent_failures_seed=recent_failures,
                 prior_quote_scopes=prior_quote_scopes,
+                prior_currencies=prior_currencies,
             )
             saved += cli_saved
             completed_targets += cli_completed
@@ -410,11 +415,13 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                                 "provider": provider_name,
                                 "route_key": route.route_key,
                                 "price": result.price,
+                                "currency": getattr(result, "currency", None),
                                 "observed_at": result.observed_at,
                                 "quote_terms": browser_terms if isinstance(browser_terms, dict) else None,
                                 "price_kind": browser_kind if isinstance(browser_kind, str) else None,
                                 "prior_quote_terms": prior_terms,
                                 "prior_price_kind": prior_kind,
+                                "prior_currency": prior_currencies.get((route.route_key, provider_name)),
                             }
                             saved_pairs.append(saved_pair)
                             recent_successes.append(
@@ -512,6 +519,7 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
                 recent_successes_seed=recent_successes,
                 recent_failures_seed=recent_failures,
                 prior_quote_scopes=prior_quote_scopes,
+                prior_currencies=prior_currencies,
                 monitor_session=monitor_session,
             )
             saved += ac_saved

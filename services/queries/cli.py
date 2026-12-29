@@ -30,6 +30,7 @@ class CliQueryMixin:
         recent_successes_seed: list[dict[str, Any]] | None = None,
         recent_failures_seed: list[dict[str, Any]] | None = None,
         prior_quote_scopes: dict[tuple[str, str], tuple[dict[str, Any] | None, str | None]] | None = None,
+        prior_currencies: dict[tuple[str, str], str | None] | None = None,
     ) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         saved = 0
         completed_targets = 0
@@ -87,11 +88,16 @@ class CliQueryMixin:
                     "provider": provider_name,
                     "route_key": route.route_key,
                     "price": result.price,
+                    "currency": snapshot_result.currency,
                     "observed_at": snapshot_result.observed_at,
                     "quote_terms": quote_terms_value if isinstance(quote_terms_value, dict) else None,
                     "price_kind": price_kind_value if isinstance(price_kind_value, str) else None,
                     "prior_quote_terms": prior_terms,
                     "prior_price_kind": prior_kind,
+                    "prior_currency": (
+                        prior_currencies.get((route.route_key, provider_name))
+                        if prior_currencies is not None else None
+                    ),
                 }
                 saved_pairs.append(saved_pair)
                 recent_successes.append(
