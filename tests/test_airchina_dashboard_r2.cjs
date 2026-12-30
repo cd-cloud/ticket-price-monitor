@@ -1627,7 +1627,8 @@ test('R2 P1-5 metrics: renderMonitorMetrics 当前最低 only counts tax_include
     const taxedLower = { provider: 'ctrip', route_key: 'CT-L', origin: 'SHA', destination: 'PEK', departure_date: '2099-05-01', currency: 'CNY', latest_price: 760, quote_terms: { tax_included: true } };
     const mismatchCheap = { ...taxedLower, route_key: 'CT-M', latest_price: 300, date_snapshot_mismatch: true };
     const usdCheap = { ...taxedLower, route_key: 'CT-USD', latest_price: 90, currency: 'USD' };
-    ctx.renderMonitorMetrics([untaxedFalse, unknownNull, taxedHigh, taxedLower, mismatchCheap, usdCheap]);
+    const legacyCheap = { ...taxedLower, route_key: 'CT-OLD', latest_price: 50, legacy_reference: true };
+    ctx.renderMonitorMetrics([untaxedFalse, unknownNull, taxedHigh, taxedLower, mismatchCheap, usdCheap, legacyCheap]);
     cards = metricsEl.innerHTML.match(/<div class="metric-card[^"]*">[\s\S]*?<\/div>/g);
     assert.ok(cards[1].includes('¥760'), cards[1]);
     assert.ok(!cards[1].includes('¥300') && !cards[1].includes('¥90'));

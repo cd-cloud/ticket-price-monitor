@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from core.config_manager import AppConfig, ConfigManager, RouteQuery
 from core.data_storage import PriceRepository, PriceSnapshot
+from domain.snapshot_scope import consistent_snapshot, matches_travel_dates
 from providers.registry import provider_definition
 from providers.response_capture import sanitize_payload_urls, sanitize_sensitive_text
 from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
@@ -297,7 +298,9 @@ class QueryService(AirChinaQueryMixin, CliQueryMixin):
             previous = self.repository.latest_snapshot(provider_name, route.route_key)
             same_date = bool(
                 previous is not None
-                and str(previous.get("departure_date") or "") == str(route.departure_date or "")
+                and previous.get("departure_date")
+                and consistent_snapshot(previous)
+                and matches_travel_dates(previous, route)
             )
             if self.alert_dispatcher is not None:
                 prior_prices[(route.route_key, provider_name)] = (

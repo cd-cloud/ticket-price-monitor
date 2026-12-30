@@ -15,7 +15,7 @@
     return nodes.length === 1 ? nodes[0].innerText.trim() : null;
   };
   const text = document.body.innerText;
-  const verification = /安全验证|请点击上图中的|请完成验证|滑动滑块/.test(text);
+  const verification = /安全验证|人机验证|请点击上图中的|请完成验证|滑动滑块|拖动滑块|请完成拼图/.test(text);
   const blocked = /访问过于频繁|访问异常|访问被拒绝/.test(text);
   const stale = /停留时间过长/.test(text) && /价格/.test(text);
   const dialogs = all(document, '[class*="dialog_mainContent__"]');

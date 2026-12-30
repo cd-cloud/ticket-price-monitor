@@ -162,6 +162,12 @@ class AutoContinueAfterVerifyTests(unittest.TestCase):
                 entry_a = summary["route_error_details"][f"airchina::{r_a.route_key}"]
                 self.assertEqual("verify", entry_a["error_kind"])
                 self.assertEqual("verify_in_session", entry_a["recovery_mode"])
+                self.assertEqual("waiting_user", qs.airchina_monitor_session_status()["state"])
+                original_page, = world["pages"]
+                self.assertFalse(original_page.is_closed())
+                self.assertEqual([build_search_url(r_a)], original_page.goto_calls)
+                self.assertTrue(qs.airchina_query_gate().status()["paused"])
+                self.assertIsNone(service.repository.latest_snapshot("airchina", r_a.route_key))
                 # Also add a non-verify error on B -> must NOT appear in pending verify keys.
                 qs._record_route_error(
                     "airchina", r_b.route_key, "国航查询超时，可稍后重试",
@@ -170,6 +176,9 @@ class AutoContinueAfterVerifyTests(unittest.TestCase):
 
                 prep = client.post("/api/airchina/monitor-session/prepare", json={"route_key": r_a.route_key})
                 self.assertEqual(202, prep.status_code)
+                self.assertFalse(prep.json()["started"])
+                self.assertEqual([original_page], world["pages"])
+                self.assertEqual([build_search_url(r_a)], original_page.goto_calls)
                 deadline = time.monotonic() + 8
                 while time.monotonic() < deadline:
                     st = client.get("/api/airchina/monitor-session/status").json()
@@ -222,6 +231,32 @@ class AutoContinueAfterVerifyTests(unittest.TestCase):
                 self.assertFalse(qs.airchina_query_gate().status()["paused"])
                 # B's non-verify timeout error was not part of auto recovery and remains.
                 self.assertIsNotNone(next(t for t in d["tasks"] if t["route_key"] == r_b.route_key)["last_error"])
+
+    def test_batch_pauses_on_first_challenge_and_preserves_verified_route_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app, service, qs, world = self._make_app(Path(tmp), [
+                {"origin": "PEK", "destination": dest, "departure_date": cn_future_date(25),
+                 "providers": ["airchina"]} for dest in ("SHA", "CAN")
+            ])
+            with patch("providers.airchina.FormEntry", FakeFormEntry), TestClient(app):
+                first, second = service.config.routes
+                result = asyncio.run(qs.run_once(provider_filter="airchina"))
+                self.assertEqual(0, result["saved"])
+                page, = world["pages"]
+                self.assertEqual([build_search_url(first)], page.goto_calls)
+                self.assertTrue(qs.airchina_query_gate().status()["paused"])
+                self.assertEqual("waiting_user", qs.airchina_monitor_session_status()["state"])
+                # A second ordinary query must not hijack the page.
+                asyncio.run(qs.run_once(provider_filter="airchina"))
+                self.assertEqual([page], world["pages"])
+                self.assertEqual([build_search_url(first)], page.goto_calls)
+                self.assertFalse(page.is_closed())
+                world["challenge"] = False
+                page.url = build_search_url(second)
+                probe = qs.probe_airchina_monitor_verify_cleared()
+                self.assertEqual([second.route_key, first.route_key], probe["pending_route_keys"])
+                self.assertTrue(qs.airchina_query_gate().status()["paused"])
+                self.assertEqual(0, service.repository.count_snapshots())
 
     def test_probe_inactive_states_and_throttle_and_deleted_routes(self) -> None:
         dep = cn_future_date(25)
@@ -331,6 +366,16 @@ class AutoContinueAfterVerifyTests(unittest.TestCase):
                 self.assertFalse(p_notice["cleared"])
                 self.assertEqual("needs_notice_confirmation", p_notice.get("page_state"))
 
+                for content in ("", "请先登录 选择航班", "加载中…", "选择航班 请拖动滑块", "选择航班 人机验证"):
+                    page.locator = lambda _s: SimpleNamespace(inner_text=lambda timeout=None: asyncio.sleep(0, result=content))
+                    qs._airchina_verify_probe_ts = 0.0
+                    self.assertFalse(qs.probe_airchina_monitor_verify_cleared()["cleared"])
+                page.url = build_search_url(r_b)
+                page.locator = orig_locator
+                world["challenge"] = False
+                qs._airchina_verify_probe_ts = 0.0
+                self.assertFalse(qs.probe_airchina_monitor_verify_cleared()["cleared"])
+                page.url = build_search_url(r_a)
                 # Clean page -> only pure verify route A in pending keys (login B excluded), cleared True.
                 page.locator = orig_locator
                 world["challenge"] = False

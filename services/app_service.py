@@ -13,6 +13,7 @@ from services.execution_coordinator import ExecutionCoordinator, ExecutionLease
 from core.analyzer import flat_quote_scope_fields, quote_scope_source
 from core.config_manager import ConfigManager
 from domain.quotes import extract_quote_scope, same_quote_scope
+from domain.snapshot_scope import consistent_snapshot, matches_travel_dates
 from web.dashboard_builder import build_dashboard_payload, parse_json_field, safe_float
 from core.data_storage import PriceRepository
 from experiments.experimental_query_service import ExperimentalQueryService
@@ -572,7 +573,15 @@ class FlightPriceApplication:
         )
         points: list[dict[str, Any]] = []
         scope_sources: list[dict[str, Any]] = []
+        date_flags: list[bool] = []
         for row in rows:
+            # Retain the audit trail, but never use a contradictory or legacy
+            # row as the baseline for a different itinerary.
+            date_flags.append(consistent_snapshot(row) and (not route or (
+                row.get("route_key") == route.route_key
+                and row.get("departure_date") == expected_departure_date
+                and matches_travel_dates(row, route)
+            )))
             raw = parse_json_field(row.get("raw_payload"))
             best_offer = raw.get("best_offer") if isinstance(raw.get("best_offer"), dict) else {}
             details = raw.get("flight_details") if isinstance(raw.get("flight_details"), list) else []
@@ -600,10 +609,6 @@ class FlightPriceApplication:
 
         latest_currency = points[-1]["currency"] if points else self.config.default_currency
         scope_infos = [extract_quote_scope(source) for source in scope_sources]
-        date_flags = [
-            not expected_departure_date or str(point.get("departure_date") or "") == expected_departure_date
-            for point in points
-        ]
         preferred_ccy = str(getattr(self.config, "default_currency", "CNY") or "CNY").upper()
         def _ccy_matches(index: int) -> bool:
             ccy = str(points[index].get("currency") or "").upper()

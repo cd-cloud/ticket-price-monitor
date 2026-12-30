@@ -118,14 +118,8 @@ class RouteService:
         prior_keys: list[str] = []
         if old_route.route_key and old_route.route_key != new_key and old_route.route_key not in protected_keys:
             prior_keys.append(old_route.route_key)
-        legacy_key = old_route.legacy_route_key
-        if (
-            legacy_key
-            and legacy_key != old_route.route_key
-            and legacy_key != new_key
-            and legacy_key not in protected_keys
-        ):
-            prior_keys.append(legacy_key)
+        # A legacy key can be the exact key of a deleted unrestricted monitor.
+        # Compatibility lookups are read-only, never proof of ownership.
         return prior_keys
 
     @staticmethod
@@ -146,7 +140,8 @@ class RouteService:
             if len(old_chain) != len(new_chain) or old_chain != new_chain:
                 return False
         elif (
-            str(old_route.origin or "").upper() != str(new_route.origin or "").upper()
+            bool(old_route.return_date) != bool(new_route.return_date)
+            or str(old_route.origin or "").upper() != str(new_route.origin or "").upper()
             or str(old_route.destination or "").upper() != str(new_route.destination or "").upper()
         ):
             return False

@@ -7,6 +7,7 @@ from typing import Any
 
 from domain.models import AppConfig, RouteQuery
 from domain.sanitization import sanitize_sensitive_text
+from domain.snapshot_scope import quote_currency
 from services.queries.common import (
     CliProviderRuntime,
     ProviderSnapshotResult,
@@ -74,7 +75,7 @@ class CliQueryMixin:
                 snapshot_result = ProviderSnapshotResult(
                     provider=provider_name,
                     price=result.price,
-                    currency=config.default_currency,
+                    currency=quote_currency(raw_payload, config.default_currency),
                     observed_at=self.repository.now_iso(),
                     notes=[result.title] if result.title else [],
                     raw_payload=raw_payload,
@@ -106,7 +107,7 @@ class CliQueryMixin:
                         "route_key": route.route_key,
                         "route_display": getattr(route, "display_label", route.route_key),
                         "price": result.price,
-                        "currency": config.default_currency,
+                        "currency": snapshot_result.currency,
                         "observed_at": snapshot_result.observed_at,
                         "quote_terms": quote_terms_value if isinstance(quote_terms_value, dict) else None,
                         "price_kind": price_kind_value if isinstance(price_kind_value, str) else None,

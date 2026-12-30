@@ -6,6 +6,7 @@ from typing import Any
 
 from browser.browser_session_policy import BrowserSessionMetadata
 from core.config_manager import RouteQuery
+from domain.snapshot_scope import quote_currency
 from providers.base import ProviderQueryOutcome
 from providers.ctrip.network_parser import summarize_response_for_diagnostics
 from providers.response_capture import sanitize_url
@@ -83,7 +84,7 @@ def build_query_result(
         provider=provider_name,
         route=route,
         price=outcome.price,
-        currency="USD" if provider_name == "priceline" else default_currency,
+        currency="USD" if provider_name == "priceline" else quote_currency(raw_payload, default_currency),
         observed_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         notes=notes,
         raw_payload=raw_payload,

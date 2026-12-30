@@ -23,7 +23,7 @@
   return {
     schema: "airchina_visible_oneway_v1",
     url: location.origin + location.pathname, // Never capture tokenized URL fields.
-    verification_visible: /安全验证|请点击上图中的|请完成验证|滑动滑块/.test(body),
+    verification_visible: /安全验证|人机验证|请点击上图中的|请完成验证|滑动滑块|拖动滑块|请完成拼图/.test(body),
     blocked_visible: /访问过于频繁|访问异常|访问被拒绝/.test(body),
     stale_visible: /停留时间过长/.test(body) && /价格/.test(body),
     loading_visible: /正在加载中，请稍候/.test(body),

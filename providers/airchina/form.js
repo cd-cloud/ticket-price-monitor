@@ -65,7 +65,7 @@
   return {
     schema: "airchina_form_v1",
     url: location.origin + location.pathname,
-    verification: /安全验证|请点击上图中的|请完成验证|滑动滑块/.test(body),
+    verification: /安全验证|人机验证|请点击上图中的|请完成验证|滑动滑块|拖动滑块|请完成拼图/.test(body),
     blocked: /访问过于频繁|访问异常|访问被拒绝/.test(body),
     stale: /停留时间过长/.test(body) && /价格/.test(body),
     dialogs: all(document, '[class*="dialog_mainContent__"]').length,

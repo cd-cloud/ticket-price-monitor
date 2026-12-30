@@ -6,6 +6,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from backends import backend_registry_payload
+from domain.snapshot_scope import consistent_snapshot, matches_travel_dates
 from domain.quotes import extract_quote_scope, same_quote_scope
 from providers.registry import provider_definition, provider_registry_payload
 from providers.response_capture import sanitize_payload_urls
@@ -91,6 +92,18 @@ def build_dashboard_payload(
     session_hints: list[dict[str, Any]] | None = None,
     airchina_query_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    # Do not promote inconsistent pre-upgrade rows to current prices, feedback or charts.
+    routes_by_key = {r.route_key: r for r in config.routes}
+
+    def usable(row: dict[str, Any]) -> bool:
+        if not consistent_snapshot(row):
+            return False
+        route = routes_by_key.get(row.get("route_key"))
+        # Different outbound dates can be shown as explicitly dated references.
+        return (route is None or row.get("departure_date") != route.departure_date
+                or matches_travel_dates(row, route))
+
+    snapshots = [row for row in snapshots if usable(row)]
     latest_by_pair, previous_by_pair = build_snapshot_history_maps(snapshots)
 
     route_errors = summarize_route_errors(last_run_summary.get("errors", []))
@@ -105,19 +118,22 @@ def build_dashboard_payload(
         ]
         expired = route_is_expired(route, today=current_day)
         legacy_key = getattr(route, "legacy_route_key", route.route_key)
-        other_route_keys = {getattr(r, "route_key", "") for r in config.routes if r is not route}
         for provider_name in providers:
             key = f"{provider_name}::{route.route_key}"
             fallback_key = f"{provider_name}::{legacy_key}"
             allow_legacy = (
                 fallback_key != key
-                and legacy_key not in other_route_keys
+                and legacy_key not in routes_by_key
                 and bool(getattr(route, "allow_legacy_route_key", True))
             )
-            latest = latest_by_pair.get(key) or (latest_by_pair.get(fallback_key) if allow_legacy else None)
-            previous = previous_by_pair.get(key) if key in latest_by_pair else (
-                previous_by_pair.get(fallback_key) if allow_legacy else None
-            )
+            latest = latest_by_pair.get(key)
+            if latest is None and allow_legacy:
+                candidate = latest_by_pair.get(fallback_key)
+                # Only show a historical reference when its known facts are compatible.
+                if candidate and consistent_snapshot({**candidate, "route_key": route.route_key}):
+                    latest = candidate
+            legacy_reference = latest is not None and key not in latest_by_pair
+            previous = previous_by_pair.get(key)
             expected_date = str(route.departure_date or "")
             legacy_error = route_errors.get((provider_name, route.route_key))
             if legacy_error is None and allow_legacy:
@@ -220,6 +236,7 @@ def build_dashboard_payload(
             target_price_hit = bool(
                 not tax_exclusive_price
                 and not date_snapshot_mismatch
+                and not legacy_reference
                 and target_price is not None
                 and target_currency_matches
                 and last_error is None
@@ -230,6 +247,7 @@ def build_dashboard_payload(
             target_price_reference_below = bool(
                 tax_exclusive_price
                 and not date_snapshot_mismatch
+                and not legacy_reference
                 and target_price is not None
                 and target_currency_matches
                 and last_error is None
@@ -252,7 +270,8 @@ def build_dashboard_payload(
             )
             coverage_note = build_coverage_note(provider_name, route.origin, route.destination)
             delta_unavailable = bool(
-                display_latest is None
+                legacy_reference
+                or display_latest is None
                 or date_snapshot_mismatch
                 or previous_date_mismatch
                 or price_scope_changed
@@ -291,7 +310,8 @@ def build_dashboard_payload(
                     "recovery_mode": recovery_mode,
                     "retry_after_seconds": retry_after_seconds,
                     "last_error_at": last_error_at,
-                    "status": "idle" if date_snapshot_mismatch else build_task_status(display_latest, route.auto_query_enabled, last_error, expired),
+                    "legacy_reference": legacy_reference,
+                    "status": "idle" if date_snapshot_mismatch or legacy_reference else build_task_status(display_latest, route.auto_query_enabled, last_error, expired),
                     "date_snapshot_mismatch": date_snapshot_mismatch,
                     "is_expired": expired,
                     "lowest_departure_time": best_offer.get("departure_time"),
@@ -630,7 +650,7 @@ def build_task_groups(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         group_tasks = group["tasks"]
         priced = [
             task for task in group_tasks
-            if task.get("latest_price") and not task.get("date_snapshot_mismatch")
+            if task.get("latest_price") and not task.get("date_snapshot_mismatch") and not task.get("legacy_reference")
         ]
         comparison_keys = [task_comparison_key(task) for task in priced]
         comparable = bool(priced) and all(key is not None for key in comparison_keys) and len(set(comparison_keys)) == 1

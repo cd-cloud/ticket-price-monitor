@@ -43,6 +43,13 @@ def build_search_url(route: RouteQuery, *, today: date | None = None) -> str:
     return f"https://www.airchina.com.cn/flight/oneway/{origin.lower()}-{destination.lower()}/{departure.isoformat()}"
 
 
+def verification_visible(text: str) -> bool:
+    return any(marker in text for marker in (
+        "安全验证", "人机验证", "请点击上图中的", "请完成验证", "滑动滑块", "拖动滑块", "请完成拼图",
+    ))
+
+
+
 def classify_page(url: str, text: str, expected_url: str, *, http_status: int | None = None) -> dict:
     """Only classify access/evidence. Even a matching page is NOT a valid quote.
 
@@ -56,7 +63,7 @@ def classify_page(url: str, text: str, expected_url: str, *, http_status: int | 
         state = "blocked"
     elif not official:
         state = "unexpected_page"
-    elif any(marker in text for marker in ("安全验证", "请点击上图中的", "请完成验证", "滑动滑块")):
+    elif verification_visible(text):
         state = "needs_verification"
     elif any(marker in text for marker in ("访问过于频繁", "访问异常", "访问被拒绝")):
         state = "blocked"

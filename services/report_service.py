@@ -4,8 +4,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from core.analyzer import PriceAnalyzer, flat_quote_scope_fields
+from core.analyzer import PriceAnalyzer, flat_quote_scope_fields, parse_raw_payload
 from core.config_manager import AppConfig
+from domain.snapshot_scope import consistent_snapshot
 from core.data_storage import PriceRepository
 
 
@@ -28,7 +29,14 @@ class ReportService:
         )
         flat_snapshots: list[dict[str, Any]] = []
         for row in snapshots:
+            if not consistent_snapshot(row):
+                continue
             item = {key: value for key, value in dict(row).items() if key != "raw_payload"}
+            if str(row.get("route_key", "")).startswith("multi_city|"):
+                segments = parse_raw_payload(row.get("raw_payload")).get("segments") or []
+                item["segment_dates"] = " / ".join(
+                    str(seg.get("departure_date") or "") for seg in segments if isinstance(seg, dict)
+                )
             item.update(flat_quote_scope_fields(row))
             flat_snapshots.append(item)
         artifacts = analyzer.generate_report(flat_snapshots, route_key=route_key, provider=provider)

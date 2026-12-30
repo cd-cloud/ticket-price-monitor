@@ -423,7 +423,9 @@ export function showTaskDetail(routeKey, provider) {
     : hasStalePrice
       ? `${formatCurrencyAmount(task.currency, task.stale_latest_price)}${isTaxExcluded ? "（不含税起价）" : ""}`
       : "暂无价格";
-  const priceLabel = hasStalePrice ? "上次报价（最近查询失败）" : "最新价格";
+  const priceLabel = task.legacy_reference ? "旧记录（航司未核实）"
+    : task.date_snapshot_mismatch ? "改期前参考"
+    : hasStalePrice ? "上次报价（最近查询失败）" : "最新价格";
   const queryLabel = hasStalePrice && task.stale_last_query_time ? "上次报价时间" : "最近查询";
   const queryTime = formatQueryTime(hasStalePrice ? (task.stale_last_query_time || task.last_query_time) : task.last_query_time);
   const { transferText, transferTitle, coverageNotes } = taskTransferShortAndCoverage(task);
@@ -1020,7 +1022,7 @@ export function summarizeTaskGroup(group) {
   const tasks = group.tasks || [];
   const mismatchCount = tasks.filter((task) => task.date_snapshot_mismatch).length;
   const priced = tasks.filter((task) => {
-    if (task.date_snapshot_mismatch) return false;
+    if (task.date_snapshot_mismatch || task.legacy_reference) return false;
     if (task.latest_price === null || task.latest_price === undefined || task.latest_price === "") return false;
     return Number.isFinite(Number(task.latest_price));
   });
@@ -1304,7 +1306,7 @@ export function renderMiniSparkline(task) {
 export function renderMonitorMetrics(tasks = []) {
   const container = document.getElementById("monitorMetrics");
   if (!container) return;
-  const active = (tasks || []).filter((task) => !task.is_expired && !task.date_snapshot_mismatch);
+  const active = (tasks || []).filter((task) => !task.is_expired && !task.date_snapshot_mismatch && !task.legacy_reference);
   if (!tasks.length) {
     container.hidden = true;
     container.innerHTML = "";
@@ -1381,7 +1383,7 @@ export function renderTaskRow(task) {
     : runInProgress ? 'title="已有查询正在运行，请等待完成后再试"' : "";
   const deleteAction = `<button class="ghost compact danger subtle-action" type="button" data-task-action="delete-route" data-key="${escapeHtml(task.route_key)}">删除</button>`;
   const priceContent = task.latest_price
-    ? `<strong class="task-price-amount">${escapeHtml(formatCurrencyAmount(task.currency, task.latest_price))}</strong>${task.date_snapshot_mismatch ? '<span class="muted stale-price-hint">改期前参考</span>' : ""}`
+    ? `<strong class="task-price-amount">${escapeHtml(formatCurrencyAmount(task.currency, task.latest_price))}</strong>${task.legacy_reference ? '<span class="muted stale-price-hint">旧记录 · 航司未核实</span>' : task.date_snapshot_mismatch ? '<span class="muted stale-price-hint">改期前参考</span>' : ""}`
     : (task.last_error && task.stale_latest_price
       ? `<strong class="muted">本次失败</strong><span class="muted stale-price-hint">上次：${escapeHtml(formatCurrencyAmount(task.currency, task.stale_latest_price))}</span>`
       : '<strong class="task-price-amount muted">暂无</strong>');
@@ -1515,7 +1517,7 @@ export function renderTaskGroupDetailRow(group) {
       </div>
       <div class="price-cell">
         <strong>${task.latest_price ? escapeHtml(formatCurrencyAmount(task.currency, task.latest_price)) : "暂无"}</strong>
-        ${task.date_snapshot_mismatch ? '<span class="muted stale-price-hint">改期前参考</span>' : ""}
+        ${task.legacy_reference ? '<span class="muted stale-price-hint">旧记录 · 航司未核实</span>' : task.date_snapshot_mismatch ? '<span class="muted stale-price-hint">改期前参考</span>' : ""}
         ${task.price_scope_changed ? '<span class="muted stale-price-hint">口径已变，不比较涨跌</span>' : ""}
         ${renderTaxScopePill(task)}
         ${renderPriceChangePill(task)}
@@ -2286,7 +2288,8 @@ function maybeProbeAirchinaAutoContinue(gen) {
             && ["needs_verification", "blocked", "stale_results", "needs_notice_confirmation", "not_official_page"].includes(data.page_state)) {
           airchinaRecoverySession.autoVerifyHoldUntilChange = false;
         }
-        setAirchinaAutoVerifyHint("");
+        setAirchinaAutoVerifyHint(data?.page_state === "awaiting_confirmation"
+          ? "（请检查原窗口，确认完成验证后可手动继续）" : "");
       }
     })
     .catch(() => {

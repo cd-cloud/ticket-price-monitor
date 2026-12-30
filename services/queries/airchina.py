@@ -8,6 +8,7 @@ import re
 import threading
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 from domain.models import AppConfig, RouteQuery
 from domain.sanitization import sanitize_sensitive_text
@@ -293,7 +294,7 @@ class AirChinaQueryMixin:
         entry_mode="direct", entry_callback=None,
         session_mode="fresh", session_pool=None, session_callback=None,
         network_callback=None,
-        reference_cache=None, retain_on_block=False,
+        reference_cache=None, retain_on_block=False, retain_verification=False,
     ):
         """Caller owns shared run_lock; session lease is entered once inside this method.
 
@@ -395,6 +396,12 @@ class AirChinaQueryMixin:
                             "needs_verification", "needs_notice_confirmation", "blocked",
                             "form_entry_unverified", "stale_results",
                         }
+                        # An ordinary formal query must leave the actual challenge
+                        # visible for the human, without preserving an access denial.
+                        if (retain_verification and report["state"] == "needs_verification"
+                                and not rate_limited.is_set()
+                                and str(getattr(lease.page, "url", "")).startswith("https://www.airchina.com.cn/")):
+                            retain_blocked = True
                         lease.keep = not cancel_event.is_set() and (
                             reference_observed
                             or verification_cleared and safe_inconclusive
@@ -463,6 +470,7 @@ class AirChinaQueryMixin:
 
     def _set_airchina_monitor_state(self, state: str, message: str) -> None:
         with self._monitor_lock():
+            self._airchina_verify_probe_cache = None
             self._airchina_monitor_state = {
                 "state": state if state in MONITOR_STATES else "error",
                 "message": str(message or ""),
@@ -609,7 +617,7 @@ class AirChinaQueryMixin:
             route = routes_by_key.get(rk)
             if route is None:
                 continue
-            providers = getattr(route, "providers", None) or []
+            providers = getattr(route, "providers", None) or config.providers
             if "airchina" not in providers:
                 continue
             if rk not in keys:
@@ -670,7 +678,7 @@ class AirChinaQueryMixin:
             lock.release()
 
     async def _run_airchina_verify_probe(self, pool) -> dict[str, Any]:
-        from providers.airchina.page import classify_page
+        from providers.airchina.page import HOME_URL, build_search_url, classify_page
 
         pending_keys = self._pending_airchina_verify_route_keys()
         config = self.get_config()
@@ -696,6 +704,27 @@ class AirChinaQueryMixin:
         page_state = str(report.get("state") or "")
         official = bool(report.get("official_host"))
         pending_after = self._pending_airchina_verify_route_keys(config)
+        # A blank page, a login redirect, or an unrelated flight is not
+        # confirmation. Read only: never submit a form or navigate in a probe.
+        path = urlsplit(url).path
+        matching_keys = []
+        for route in config.routes:
+            if route.route_key not in pending_after:
+                continue
+            try:
+                if path == urlsplit(build_search_url(route)).path:
+                    matching_keys.append(route.route_key)
+            except ValueError:
+                continue
+        if matching_keys:
+            # Consume the verified page before visiting another pending route.
+            pending_after = matching_keys + [k for k in pending_after if k not in matching_keys]
+        if official and page_state == "query_page_unverified" and (
+            not report.get("selection_page_visible")
+            or not (matching_keys or path == urlsplit(HOME_URL).path)
+            or any(marker in text for marker in ("请先登录", "登录已失效", "请重新登录", "请输入验证码"))
+        ):
+            page_state = "awaiting_confirmation"
         cleared = bool(official and page_state == "query_page_unverified" and pending_after)
         if cleared:
             message = "人工验证已通过，准备自动继续查询"
@@ -703,6 +732,8 @@ class AirChinaQueryMixin:
             message = "仍在国航验证或访问限制页面，请在浏览器窗口继续完成验证"
         elif page_state in {"needs_notice_confirmation", "stale_results"}:
             message = "国航页面存在待确认提示或结果已过期，请先在浏览器窗口检查后手动继续"
+        elif page_state == "awaiting_confirmation":
+            message = "尚未确认目标航班页面，请在原窗口检查后手动继续"
         elif not official:
             message = "国航窗口尚未停留在官网页面，请继续完成验证"
         elif not pending_after:
@@ -744,7 +775,7 @@ class AirChinaQueryMixin:
         self._set_airchina_monitor_active(False)
 
     async def _open_monitor_pool_session(self, pool, route_key=None):
-        from providers.airchina.page import HOME_URL
+        from providers.airchina.page import HOME_URL, verification_visible
 
         config = replace(
             self.get_config(),
@@ -760,7 +791,7 @@ class AirChinaQueryMixin:
         ) as lease:
             page = lease.page
             current_url = str(getattr(page, "url", "") or "")
-            if not current_url.startswith("https://www.airchina.com.cn"):
+            if not current_url.startswith("https://www.airchina.com.cn/"):
                 await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=provider.timeout_ms)
             text = ""
             try:
@@ -769,7 +800,7 @@ class AirChinaQueryMixin:
                 text = ""
             lease.keep = True
             lease.retention_reason = "airchina_monitor_prepared"
-            if any(marker in text for marker in ("安全验证", "请点击上图中的", "请完成验证", "滑动滑块")):
+            if verification_visible(text):
                 return "waiting_user", "国航监控窗口已打开，请在浏览器中完成安全验证后点击「我已完成验证，继续查询」"
             if any(marker in text for marker in ("访问过于频繁", "访问异常", "访问被拒绝")):
                 return "waiting_user", "国航页面提示访问受限，请在浏览器窗口检查或稍后点击继续查询"
@@ -1092,6 +1123,9 @@ class AirChinaQueryMixin:
         recent_failures: list[dict[str, Any]] = []
 
         if not monitor_session:
+            # A user may have closed the window while the recovery banner was hidden.
+            # Refresh stale waiting_user state without acquiring a browser lease.
+            self.airchina_monitor_session_status()
             with self._monitor_lock():
                 monitor_conflict = (
                     bool(getattr(self, "_airchina_monitor_query_active", False))
@@ -1192,6 +1226,7 @@ class AirChinaQueryMixin:
                 "network_callback": None,
                 "reference_cache": False,
                 "retain_on_block": retain_on_block,
+                "retain_verification": not monitor_session,
             }
             if custom_pool is not None:
                 return await self.inspect_airchina_experiment(
@@ -1356,4 +1391,11 @@ class AirChinaQueryMixin:
             self._patch_summary(current_stage="")
             if monitor_session:
                 self._reconcile_airchina_monitor_after_run()
+            elif batch_needs_user_action and not self._cancel_event.is_set():
+                snapshot = self._airchina_formal_pool_snapshot()
+                if (snapshot.get("state") == "retained"
+                        and snapshot.get("retention_reason") == "awaiting_manual_verification"):
+                    self._set_airchina_monitor_state(
+                        "waiting_user", "已保留国航原窗口，请手动完成安全验证，再继续查询",
+                    )
         return saved, completed_targets, saved_pairs, recent_successes, recent_failures

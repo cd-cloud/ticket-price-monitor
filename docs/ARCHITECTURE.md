@@ -9,7 +9,8 @@ query results, reports, and schedule state on the user's machine.
   reports, recurring scheduler, and the local Web UI.
 - `domain/`: pure domain layer with zero upper-layer dependencies (`models.py` for route/config
   dataclasses, `providers.py` and `backends.py` for capability metadata, `quotes.py` for fare terms
-  and itinerary identity, `records.py` for tail records, `airlines.py` for airline groups/aliases,
+  and itinerary identity, `snapshot_scope.py` for original trip and currency checks,
+  `records.py` for tail records, `airlines.py` for airline groups/aliases,
   `sanitization.py` for URL/log redaction, `browser_environment.py` and `fingerprint.py` for
   validated emulation config). Enforced statically by `tests/test_domain_boundaries.py`.
 - `core/`: foundational persistence, configuration, and utilities depending only on `domain/` and

@@ -68,6 +68,16 @@ def flat_quote_scope_fields(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _date_columns(frame: pd.DataFrame) -> list[str]:
+    return [name for name in ("departure_date", "return_date", "segment_dates") if name in frame.columns]
+
+
+def _markdown_table(frame: pd.DataFrame) -> str:
+    # route_key itself contains pipes. Escape only the Markdown rendering.
+    return frame.map(lambda v: v.replace("|", r"\|") if isinstance(v, str) else v).to_markdown(index=False)
+
+
+
 class PriceAnalyzer:
     def __init__(self, output_dir: Path) -> None:
         self.output_dir = output_dir
@@ -86,7 +96,7 @@ class PriceAnalyzer:
             return pd.DataFrame()
 
         ordered = frame.sort_values("observed_at")
-        date_columns = ["departure_date"] if "departure_date" in ordered.columns else []
+        date_columns = _date_columns(ordered)
         scope_columns = [
             col for col in ("price_scope_label", "price_basis", "price_kind")
             if col in ordered.columns
@@ -131,7 +141,7 @@ class PriceAnalyzer:
             col for col in ("price_scope_label", "price_basis", "price_kind")
             if col in frame.columns
         ]
-        date_group = ["departure_date"] if "departure_date" in frame.columns else []
+        date_group = _date_columns(frame)
         has_scope = bool(scope_group)
         if scope_group or date_group:
             frame = frame.copy()
@@ -163,11 +173,11 @@ class PriceAnalyzer:
         lines.extend([
             "## Summary",
             "",
-            summary.to_markdown(index=False),
+            _markdown_table(summary),
             "",
             "## Lowest Price By Provider",
             "",
-            best_rows[best_columns].to_markdown(index=False),
+            _markdown_table(best_rows[best_columns]),
             "",
         ])
         return atomic_write_text(path, "\n".join(lines))
